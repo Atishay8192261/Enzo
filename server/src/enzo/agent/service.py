@@ -174,6 +174,9 @@ class Joined:
 
     message: uuid.UUID
     turn: uuid.UUID
+    #: Its words, for a window that never saw it wait.
+    text: str
+    images: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1320,7 +1323,8 @@ class ConversationService:
                 log.exception("turn.steer_failed")
                 return ()
             _heard([asked.text for _, asked in came])
-            self._joined(live, job.id, [turn for turn, _ in came])
+            self._joined(live, job.id, came)
+            live.saved(saved.held)  # a window that read them in the chat goes on after them
             return messages
 
         async for event in run_turn(
@@ -1391,15 +1395,18 @@ class ConversationService:
         return came
 
     def _joined(
-        self, live: LiveTurn[ServiceEvent], turn: uuid.UUID, messages: Sequence[uuid.UUID]
+        self,
+        live: LiveTurn[ServiceEvent],
+        turn: uuid.UUID,
+        messages: Sequence[tuple[uuid.UUID, Asked]],
     ) -> None:
         """Say so where the turn is followed, and to whoever waited with the message itself."""
         self._waiting[live.chat] -= len(messages)
-        for message in messages:
+        for message, asked in messages:
             waited = self._turns.pop(message, None)
             for window in (live, waited):
                 if window is not None:
-                    window.put(Joined(message, turn))
+                    window.put(Joined(message, turn, asked.text, tuple(asked.images)))
             if waited is not None:
                 waited.end()
         self._changed(live.chat)

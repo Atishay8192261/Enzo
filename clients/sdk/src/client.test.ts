@@ -1254,7 +1254,7 @@ describe("messages sent while Enzo works (ADR 0117)", () => {
     const seen: Seen[] = [];
     const began =
       'event: began\ndata: {"turn":"t","messages":["m1"],"origin":"user","text":"hi","images":[]}\n\n';
-    const joined = 'event: joined\ndata: {"message":"m2","turn":"t"}\n\n';
+    const joined = 'event: joined\ndata: {"message":"m2","turn":"t","text":"no","images":[]}\n\n';
     const client = line(() => sse(began + joined), seen);
     const events = [];
     for await (const e of client.live("c", 3)) events.push(e.type);

@@ -19,7 +19,6 @@ import {
   reduce,
   SHOWN_CHARS,
   SOME_STEP,
-  STILL_RUNNING,
   sessionChoice,
   showExactly,
   stepLine,
@@ -231,7 +230,7 @@ describe("chat reducer", () => {
     ]);
   });
 
-  it("a reopened chat shows its open approval and a reply still running (#39, #46)", () => {
+  it("a reopened chat shows its open approval (#39)", () => {
     const card = {
       id: "a1",
       tool: "delete_file",
@@ -247,10 +246,8 @@ describe("chat reducer", () => {
       brain: null,
       items: [],
       approvals: [card],
-      running: true,
     });
     expect(s.approvals).toEqual([card]);
-    expect(plain(s.items)).toEqual([{ role: "notice", text: STILL_RUNNING, offer: "stop" }]);
   });
 
   it("sending instead of answering a card says the action was not approved (#39)", () => {

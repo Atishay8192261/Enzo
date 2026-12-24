@@ -2,7 +2,7 @@
 
 import uuid
 
-from enzo.agent.service import Began
+from enzo.agent.service import Began, Joined
 from enzo.brain import TextDelta
 from enzo.store.repository import Store
 from tests.agent.test_line import HI, chat_of, names, one, says, until
@@ -69,6 +69,26 @@ async def test_another_window_follows_a_reply_and_hears_nothing_twice(store: Sto
     ]
     await idle(svc, chat)
     assert svc.follow(chat, read) is None
+
+
+async def test_a_window_that_read_a_joined_message_does_not_hear_it_again(store: Store) -> None:
+    """It would show the same message twice: once from the chat, once from the reply."""
+    svc, brain = await working(store, *says("With tea."))
+    go = brain.hold(HI, 2)
+    chat = await store.create_conversation()
+    reading = await in_step(svc, chat)
+    await svc.send(chat, "and tea")
+    await until(brain=brain, asked=2)
+    read = await store.history(chat)
+    assert [m.role for m in read] == ["user", "assistant", "tool", "user"]
+    late, early = svc.follow(chat, len(read)), svc.follow(chat, 1)
+    assert late is not None
+    assert early is not None
+    go.set()
+    assert "Joined" not in names([e async for e in late])
+    (joined,) = [e async for e in early if isinstance(e, Joined)]
+    assert joined.text == "and tea"  # the window has its words even if it never saw it wait
+    await reading
 
 
 async def test_a_late_stop_never_stops_the_next_turn(store: Store) -> None:

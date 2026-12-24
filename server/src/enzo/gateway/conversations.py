@@ -831,10 +831,14 @@ def _line_event(event: Began | Joined | TakenBack | AlreadyAnswered) -> ServerSe
                 "images": list(images),
             }
             return ServerSentEvent(event="began", data=data)
-        case Joined(message=message, turn=turn):  # sent while Enzo worked: it has it now
-            return ServerSentEvent(
-                event="joined", data={"message": str(message), "turn": str(turn)}
-            )
+        case Joined(message=message, turn=turn, text=text, images=images):
+            data = {
+                "message": str(message),
+                "turn": str(turn),
+                "text": text,
+                "images": list(images),
+            }
+            return ServerSentEvent(event="joined", data=data)
         case TakenBack():
             return ServerSentEvent(event="taken_back", data={})
         case AlreadyAnswered():  # the app reads the chat again

@@ -92,7 +92,7 @@ export type AgentEvent =
       images: string[];
     }
   /** A message sent while Enzo worked is in the running job now (ADR 0117): `turn` answers it. */
-  | { type: "joined"; message: string; turn: string }
+  | { type: "joined"; message: string; turn: string; text: string; images: string[] }
   /** The message this stream was for was taken back before Enzo had it: nothing ran. */
   | { type: "taken_back" }
   /** Enzo answered this message before (it was sent twice): the chat holds the reply. */
@@ -277,7 +277,7 @@ const SHAPES: Record<AgentEvent["type"], Shape> = {
     text: "string",
     images: "string[]",
   },
-  joined: { message: "string", turn: "string" },
+  joined: { message: "string", turn: "string", text: "string", images: "string[]" },
   taken_back: {},
   answered: {},
 };

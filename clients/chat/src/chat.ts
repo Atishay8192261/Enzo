@@ -16,6 +16,7 @@ import type {
   StoredPart,
   Usage,
   Used,
+  WaitingMessage,
   WorkflowNotice,
 } from "@enzo/sdk";
 import { reasonOf } from "./present.ts";
@@ -38,6 +39,10 @@ export type ChatClient = Pick<
   | "stop"
   | "usage"
   | "conversationScheduled"
+  | "live"
+  | "queue"
+  | "takeBack"
+  | "reorderWaiting"
 > &
   /** Answering a one-time sign-in card (reference-app gap 2); older surfaces leave it out. */
   Partial<Pick<GatewayClient, "signInOnce">>;
@@ -275,10 +280,33 @@ export type PeopleClient = Pick<GatewayClient, "people" | "person" | "tracked">;
 /** How a step went: running now, done, failed, not run (declined, moved on) or stopped. */
 export type StepStatus = "running" | "ok" | "failed" | "skipped" | "stopped";
 
+/** A message the user sent while Enzo works, and Enzo has not started on (ADR 0117). */
+export interface WaitingItem extends WaitingMessage {
+  /** Why Enzo does not have it: its words are still only in this app. */
+  unsent?: string;
+}
+
+/** When a waiting message goes, in plain words. */
+export function waitingWords(
+  item: Pick<WaitingItem, "later" | "unsent">,
+  streaming = true,
+): string {
+  if (item.unsent) return `Not sent: ${item.unsent}`;
+  if (!streaming) return "Goes after you answer";
+  return item.later ? "Goes when Enzo is done" : "Joins this job after its current step";
+}
+
+/** Said under a message that joined a job while Enzo worked on it. */
+export const JOINED = "Enzo got this while working";
+
 export interface ChatItem {
   /** A step is one thing Enzo did for the reply, in plain words: "Reading plan.md" (#40). */
   role: "user" | "assistant" | "notice" | "step";
   text: string;
+  /** For a message sent from this window: the id it went with (sent again, it never runs twice). */
+  id?: string;
+  /** For a user message: Enzo got it while working on what was asked before (ADR 0117). */
+  joined?: true;
   /** For a step: the tool call it was, how it went, and how long it took. */
   callId?: string;
   /** For a step of a tool a surface draws the result of (`make_panel`): which one. */
@@ -501,6 +529,8 @@ export interface ChatState {
   pinned: boolean;
   /** How full the chat is before its next message (EZ-12); null: not known yet. */
   context: ContextUse | null;
+  /** What the user sent and Enzo has not started on, in the order it goes (ADR 0117). */
+  waiting: WaitingItem[];
 }
 
 /** The line every surface shows above a temporary chat (ADR 0065). */
@@ -540,6 +570,7 @@ export const initialState: ChatState = {
   temporary: false,
   pinned: false,
   context: null,
+  waiting: [],
 };
 
 export type ChatAction =
@@ -553,8 +584,7 @@ export type ChatAction =
       items: ChatItem[];
       /** Cards still open in this chat (a reopened app shows them, #39). */
       approvals?: PendingApproval[];
-      /** A reply is still being written by an earlier session. */
-      running?: boolean;
+      waiting?: WaitingItem[];
       /** What this chat used before it was opened here. */
       totals?: Usage;
       temporary?: boolean;
@@ -576,7 +606,9 @@ export type ChatAction =
   | { type: "unsent"; reason: "busy" | "failed" | "unreachable"; message?: string }
   | { type: "stream_lost" }
   /** `at`: when (ms since 1970), so the chat can say how long replies took. */
-  | { type: "user_sent"; text: string; at?: number; images?: string[] }
+  | { type: "user_sent"; text: string; at?: number; images?: string[]; id?: string }
+  /** What waits in this chat now. */
+  | { type: "waiting"; chat: string | null; waiting: WaitingItem[] }
   | { type: "resuming"; at?: number }
   | { type: "brain_chosen"; brain: string | null }
   | { type: "brains_loaded"; brains: Brain[] }
@@ -594,9 +626,8 @@ export type ChatAction =
 
 /** Said when a message is refused because a reply is still being written (HTTP 409). */
 export const BUSY = "Not sent: Enzo is still finishing the last reply.";
-export const STILL_RUNNING = "Enzo is still finishing a reply in this chat.";
 export const LOST =
-  "Lost the connection to Enzo mid-reply. What arrived is kept above; send again to continue.";
+  "Lost the connection to Enzo mid-reply. What arrived is kept above; Enzo goes on, and the rest shows here once it can be reached.";
 /** Said when a message could not be sent because the gateway did not answer at all (#44). */
 export const UNREACHABLE = "Not sent: Enzo can't be reached right now.";
 export const BACK_ONLINE = "Connected to Enzo again.";
@@ -698,14 +729,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         title: action.title ?? null,
         brains: action.brains,
         brain: action.brain,
-        items: [
-          ...action.items,
-          ...(action.running
-            ? [{ role: "notice" as const, text: STILL_RUNNING, offer: "stop" as const }]
-            : []),
-          ...early,
-          ...unsent,
-        ],
+        items: [...action.items, ...early, ...unsent],
         draft: "",
         working: 0,
         online: true,
@@ -721,6 +745,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         temporary: action.temporary ?? false,
         pinned: action.pinned ?? false,
         context: action.context ?? null,
+        waiting: action.waiting ?? [],
       };
     }
     case "created":
@@ -754,13 +779,11 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     case "user_sent": {
       // Sending a message instead of answering a card means "not this": the gateway closes it
       // as not run (#39), and the chat says so.
-      const skipped: ChatItem[] = state.approvals.map((a) => ({
-        role: "notice",
-        text: `Not approved: ${describeApproval(a)} (you sent a new message)`,
-      }));
+      const skipped = state.approvals.map(movedOn);
       const sent: ChatItem = {
         role: "user",
         text: action.text,
+        ...(action.id ? { id: action.id } : {}),
         ...(action.at === undefined ? {} : { at: new Date(action.at).toISOString() }),
         ...(action.images?.length ? { images: action.images } : {}),
       };
@@ -807,6 +830,11 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       items.push({ role: "notice", text: LOST });
       return { ...state, status: "ready", draft: "", working: 0, items };
     }
+    case "waiting":
+      // Null: for a chat that is being made.
+      return action.chat === null || action.chat === state.conversationId
+        ? { ...state, waiting: action.waiting }
+        : state;
     case "resuming":
       return {
         ...state,
@@ -855,6 +883,24 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       if (action.chat && action.chat !== state.conversationId) return state;
       return onEvent(state, action.event, action.at);
   }
+}
+
+/** A card the user wrote past instead of answering. */
+const movedOn = (a: PendingApproval): ChatItem => ({
+  role: "notice",
+  text: `Not approved: ${describeApproval(a)} (you sent a new message)`,
+});
+
+/** What a turn was asked, as the chat keeps it. */
+function asked(event: AgentEvent & { type: "began" }): StoredMessage {
+  return {
+    role: "user",
+    parts: [
+      { type: "text", text: event.text },
+      ...event.images.map((id) => ({ type: "image" as const, id })),
+    ],
+    ...(event.origin === "user" ? {} : { origin: event.origin as StoredMessage["origin"] }),
+  } as StoredMessage;
 }
 
 function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
@@ -981,6 +1027,45 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         computer: event.stop === "approval_pending" ? state.computer : null,
       };
     }
+    case "began": {
+      // Another window's message, one that waited, or a run of Enzo's own: this is its turn.
+      const items = [...state.items];
+      if (event.origin === "user" && state.approvals.length > 0) {
+        for (const a of state.approvals) items.push(movedOn(a));
+      }
+      const sent = at === undefined ? {} : { at: new Date(at).toISOString() };
+      for (const i of toItems([asked(event)]))
+        items.push(i.role === "user" ? { ...i, ...sent } : i);
+      const waiting = state.waiting.filter((w) => !event.messages.includes(w.id));
+      return { ...state, items, waiting, approvals: [] };
+    }
+    case "joined": {
+      const index = state.items.findIndex((i) => i.id === event.message);
+      const waiting = state.waiting.filter((w) => w.id !== event.message);
+      if (index >= 0) {
+        const items = [...state.items];
+        items[index] = { ...(items[index] as ChatItem), joined: true };
+        return { ...state, items, waiting };
+      }
+      // Words written before it came stay above it, in the order they happened.
+      const items = keepDraft(state, [...state.items]);
+      items.push({
+        role: "user",
+        text: event.text,
+        id: event.message,
+        joined: true,
+        ...(at === undefined ? {} : { at: new Date(at).toISOString() }),
+        ...(event.images.length ? { images: event.images } : {}),
+      });
+      return { ...state, items, waiting, draft: "" };
+    }
+    case "taken_back": {
+      // Taken back in another window before Enzo had it: it is not in this chat.
+      const last = state.items.findLastIndex((i) => i.role === "user");
+      return { ...state, status: "ready", items: state.items.filter((_, n) => n !== last) };
+    }
+    case "answered":
+      return { ...state, status: "ready" }; // the reply is in the chat, which is read again
     case "compacted":
       // Before the reply: older messages were summarized (or could not be) for this reply.
       return { ...state, items: [...state.items, { role: "notice", text: event.text }] };
@@ -1048,6 +1133,7 @@ export function workflowItems(n: Pick<WorkflowNotice, "text" | "run" | "result">
 
 /** What a live event says in the chat on screen; null when it should not interrupt. */
 export function eventText(event: GatewayEvent): string | null {
+  if (event.kind === "chat") return null; // the chat on screen follows it itself
   if (event.kind === "panel") return null; // Home redraws; the chat has nothing to say
   if (event.kind === "helper" || event.kind === "workflow") return event.words;
   if (event.kind === "reminder") return `Reminder: ${event.words}`;
@@ -1190,6 +1276,7 @@ export function toItems(
         items.push({
           role: "user",
           text,
+          ...(m.joined ? { joined: true as const } : {}),
           ...(sent ? { at: sent } : {}),
           ...(images.length ? { images } : {}),
         });
