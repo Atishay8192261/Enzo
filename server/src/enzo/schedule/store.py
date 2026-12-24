@@ -518,11 +518,14 @@ class Schedule:
         outcome: Outcome,
         summary: str,
         outage: bool = False,
+        cut: bool = False,
         now: datetime | None = None,
     ) -> TaskEnd:
         """Record how a task run went; stop the task when its stop was met or it keeps failing.
         ``outage``: no model could answer (no internet, a limit, signed out; ADR 0122). That is
-        not the task's failure: it counts neither toward stopping it nor as one of its runs."""
+        not the task's failure: it counts neither toward stopping it nor as one of its runs.
+        ``cut``: Enzo closed during the run. No failure of the task's either, but the run is
+        used: what it did stays done."""
         now = now or datetime.now(UTC)
         async with self._sessions.begin() as session:
             row = await session.get(JobRow, job_id, with_for_update=True)
@@ -533,7 +536,8 @@ class Schedule:
             if outage:
                 _give_back(row, now)
             else:
-                row.failures = row.failures + 1 if outcome == "failed" else 0
+                failed = row.failures + 1 if outcome == "failed" else 0
+                row.failures = row.failures if cut else failed
             active = row.status == "active"
             if active and (outcome == "finished" or row.failures >= MAX_FAILURES):
                 row.status, row.next_run_at = "done", None
@@ -581,6 +585,7 @@ class Schedule:
                     outcome="failed",
                     summary="Enzo stopped while this run was going; the next run will try again.",
                     now=now,
+                    cut=True,
                 )
             )
         return ended

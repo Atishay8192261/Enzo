@@ -477,3 +477,15 @@ async def test_a_gateway_running_a_task_is_never_idle(schedule: Schedule) -> Non
     finally:
         await runner.stop()
     assert idle
+
+
+async def test_closing_enzo_in_the_middle_of_runs_never_ends_the_task(
+    schedule: Schedule, store: Store
+) -> None:
+    """The computer was shut down during three runs in a row: the task did not fail."""
+    await task(schedule, repeat="hourly", max_runs=9)
+    for hour in (8, 9, 10):
+        assert await schedule.claim_tasks(la(21, hour))
+        (ended,) = await Schedule(store.engine).recover(la(21, hour, 30))
+        assert ended.job.status == "active"
+    assert await schedule.claim_tasks(la(21, 11))
