@@ -144,6 +144,7 @@ from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
+from enzo.spending_limit import SpendingLimit
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.cards import card_tools
@@ -483,6 +484,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         discretion=discretion,
         images=images,
         workspace=cfg.workspace_dir,
+        limit=SpendingLimit(store.engine, cfg.config_dir / "spending.json"),
     )
     service.add_notes(memory.name_note)  # what the user is called, with every message
     _surfaces(app, service, store, cfg, images)

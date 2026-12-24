@@ -13,13 +13,15 @@ from typing import Annotated, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query, params
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from enzo.agent.service import ConversationService
 from enzo.gateway.conversations import ServiceDep
 from enzo.store.repository import SpentCall
 
 #: The chats listed, most spent first.
 TOP_CHATS = 8
+MAX_LIMIT_USD = 1000
 
 
 class _Call(Protocol):
@@ -194,6 +196,28 @@ def window(instant: datetime, tz: ZoneInfo, days: int) -> tuple[datetime, dateti
     return since, instant.astimezone(UTC) + timedelta(seconds=1)
 
 
+class DailyLimitIn(BaseModel):
+    #: USD a day; null turns the limit off.
+    daily_usd: float | None = Field(ge=0, le=MAX_LIMIT_USD)
+
+
+class DailyLimitOut(BaseModel):
+    #: None: no limit.
+    daily_usd: float | None
+    #: Today's limit, with what a yes on the card added.
+    today_usd: float | None
+    spent_usd: float
+
+
+async def _limit(s: ConversationService) -> DailyLimitOut:
+    limit = s.limit
+    if limit is None:
+        return DailyLimitOut(daily_usd=None, today_usd=None, spent_usd=0)
+    return DailyLimitOut(
+        daily_usd=limit.daily_usd, today_usd=limit.today_usd(), spent_usd=await limit.spent()
+    )
+
+
 def spending_routes(auth: params.Depends) -> APIRouter:
     router = APIRouter(prefix="/usage", tags=["usage"], dependencies=[auth])
 
@@ -213,5 +237,16 @@ def spending_routes(auth: params.Depends) -> APIRouter:
         since, until = window(instant, tz, days)
         calls = await s.store.calls_between(since, until)
         return spending(calls, instant.astimezone(tz), tz, days)
+
+    @router.get("/limit")
+    async def limit(s: ServiceDep) -> DailyLimitOut:
+        """The most Enzo spends on models in a day before it asks (ADR 0125)."""
+        return await _limit(s)
+
+    @router.put("/limit")
+    async def set_limit(body: DailyLimitIn, s: ServiceDep) -> DailyLimitOut:
+        if s.limit is not None:
+            s.limit.set_daily(body.daily_usd)
+        return await _limit(s)
 
     return router
