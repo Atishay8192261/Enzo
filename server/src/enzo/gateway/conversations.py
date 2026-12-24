@@ -481,9 +481,11 @@ async def _erase(
     """Chats in the trash, deleted for good with what they kept on disk and the work only they
     started (see Store.erase_trashed). Memories, people, goals and the files in the user's Enzo
     folder stay. Helpers and workflow runs still at work stop first, each after the step it is
-    in: nothing is cut off in the middle of an approved action."""
-    await _stop_owned(s, request, await s.store.trashed_ids(conversation_id))
-    gone, _loose = await s.store.erase_trashed(conversation_id)
+    in: nothing is cut off in the middle of an approved action. That can take a while, so only
+    the chats in the trash now go, and only if they are still there."""
+    chats = await s.store.trashed_ids(conversation_id)
+    await _stop_owned(s, request, chats)
+    gone, _loose = await s.store.erase_trashed(chats)
     stored = s.outputs.root if s.outputs is not None else None
     await remove_pending(s.store, stored=stored, images=s.images, now=datetime.now(UTC))
     if gone:
