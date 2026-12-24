@@ -13,6 +13,9 @@ enzo backup
 - `--keep N`: keep only the newest N backups in that folder. Only files `enzo backup` named are removed.
 - It works while Enzo is running.
 
+Enzo also makes one by itself once a day while it runs, when something was said since the last. The last three are in
+`~/Enzo-backups/automatic`, on this same drive: keep your own on another one. `ENZO_AUTO_BACKUP=off` turns this off.
+
 **In it:** your chats and everything Enzo remembers (memories, goals, people, reminders and tasks, the Library, Ideas),
 the Enzo folder (`~/Enzo`), long results and pictures kept with chats, your playbooks, About you, your own connectors'
 settings, quiet hours, how you arranged Home (and the weather's place), and what the Feed has shown you.
