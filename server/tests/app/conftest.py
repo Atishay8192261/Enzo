@@ -13,7 +13,8 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -72,7 +73,15 @@ class Enzo:
 def enzo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Enzo]:
     if not (resources.files("enzo") / "webapp" / "index.html").is_file():
         _need("the web app is not built into the package (see tests/app/conftest.py)")
-    home = tmp_path_factory.mktemp("home")
+    with running_enzo(
+        tmp_path_factory.mktemp("home"), [sys.executable, "-m", "enzo.cli", "serve"]
+    ) as running:
+        yield running
+
+
+@contextmanager
+def running_enzo(home: Path, serve: Sequence[str], **more: str) -> Iterator[Enzo]:
+    """An Enzo of its own, started with ``serve`` and ``more`` in its environment."""
     port = free_port()
     name, url = create_database()
     command.upgrade(alembic_config(url), "head")
@@ -94,11 +103,10 @@ def enzo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Enzo]:
             "ENZO_EMBEDDINGS": "off",
             "ENZO_UPDATE_CHECK": "off",
             "ENZO_NOTIFY": "0",
+            **more,
         }
         log = (home / "gateway.log").open("wb")
-        gateway = subprocess.Popen(
-            [sys.executable, "-m", "enzo.cli", "serve"], env=env, stdout=log, stderr=log
-        )
+        gateway = subprocess.Popen(serve, env=env, stdout=log, stderr=log)  # noqa: S603
         try:
             running = Enzo(f"http://127.0.0.1:{port}", _token(gateway, home, port))
             with running.http() as http:
