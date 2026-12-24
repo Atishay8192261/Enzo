@@ -78,8 +78,10 @@ def test_a_code_instead_and_cancel(open_enzo: Open) -> None:
     tab.get_by_role("link", name="Authorize").wait_for()
     page.get_by_role("button", name="Use a code instead").click()
     expect(page.get_by_text("WDJB-0001")).to_be_visible()
-    if not tab.is_closed():
-        tab.wait_for_event("close")
+    # The page left open connects nothing now, even when approved.
+    tab.get_by_role("link", name="Authorize").click()
+    expect(tab.get_by_role("heading", name="This sign-in is unknown or expired")).to_be_visible()
+    expect(page.get_by_text("WDJB-0001")).to_be_visible()
     page.get_by_role("button", name="Cancel", exact=True).click()
     expect(page.get_by_text("GitHub sign-in cancelled.")).to_be_visible()
 

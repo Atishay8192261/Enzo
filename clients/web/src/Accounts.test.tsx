@@ -399,7 +399,7 @@ describe("Accounts", () => {
       await screen.findByText("ABCD-1234");
       expect(start.mock.calls.map(([browser]) => browser)).toEqual([true, false]);
       expect(cancel).toHaveBeenCalledWith("gh1"); // the page left open connects nothing
-      expect(tab.close).toHaveBeenCalled();
+      expect(tab.close).not.toHaveBeenCalled(); // the browser forbids it there, with an error
       open.mockRestore();
     });
 

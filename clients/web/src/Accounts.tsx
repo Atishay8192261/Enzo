@@ -262,7 +262,8 @@ export function Accounts({
           cancelLabel: "Not now",
         }),
     });
-    if (!sent || result.cancelled) tab?.close(); // it never got a page to show, or no longer
+    // Once it is on GitHub's page the browser won't let Enzo close it; approving there does nothing.
+    if (!sent) tab?.close();
     if (useCode && result.cancelled) return signInToGitHub(null, true);
     return {
       text: result.text,
