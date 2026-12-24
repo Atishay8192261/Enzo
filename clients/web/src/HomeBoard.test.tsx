@@ -222,6 +222,13 @@ describe("Home's bands (ADR 0101)", () => {
     expect(onAccounts).toHaveBeenCalled();
   });
 
+  it("leaves the next account to the chat's welcome when that shows beside it (ADR 0130)", async () => {
+    const home = homeOf({ setup: { step: "model", text: "Connect a model.", connect: [] } });
+    board(fake(home), { askedInChat: true });
+    await screen.findByRole("region", { name: "New panel" });
+    expect(screen.queryByRole("region", { name: "Enzo can do more" })).toBeNull();
+  });
+
   it("offers ChatGPT in one press where no model is connected, and the other accounts beside it", async () => {
     const { tab } = fakeTab();
     const onOpenAccounts = vi.fn();
