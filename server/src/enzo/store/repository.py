@@ -48,6 +48,7 @@ from enzo.store.schema import (
     HelperRow,
     HookRow,
     JobRow,
+    LibraryItemRow,
     MediaGenerationRow,
     MessageRow,
     PanelRow,
@@ -55,6 +56,8 @@ from enzo.store.schema import (
     ReplyRecallRow,
     StartedCallRow,
     ToolCallRow,
+    WorkflowRunRow,
+    WorkflowStepRow,
 )
 from enzo.store.turns import Ended, go_on_after, join_turn, keep_turn
 from enzo.tools.registry import ToolOutcome
@@ -631,16 +634,35 @@ class Store:
         self, conversation_id: uuid.UUID | None = None
     ) -> tuple[list[uuid.UUID], set[str]]:
         """Delete for good one chat in the trash, or every chat in it (``None``): what
-        ``expire_temporary`` deletes with a chat goes with it, and memories, people, goals,
-        scheduled tasks, Library files and the spending ledger stay, with no chat. A chat not in
-        the trash is never touched. Returns their ids, and the images only they held."""
+        ``expire_temporary`` deletes with a chat goes with it, and so does the work only it
+        started (``owned_work``: helpers, their own chats, workflow runs). Memories, people,
+        goals, scheduled tasks, Library files and the spending ledger stay, with no chat. A chat
+        not in the trash is never touched. Returns the chats the user had (not the helpers'),
+        and the images only they held. Stop what is still working first (``owned_work``)."""
+        chats = await self.trashed_ids(conversation_id)
+        if not chats:
+            return [], set()
+        async with self._sessions() as session:
+            owned = await _owned(session, chats)
+        ids = [*chats, *owned.chats]
+        gone, loose = await self._erase(Conversation.id.in_(ids), owned=owned)
+        return [c for c in gone if c in set(chats)], loose
+
+    async def trashed_ids(self, conversation_id: uuid.UUID | None = None) -> list[uuid.UUID]:
+        """The chats in the trash (or this one, if it is there)."""
         due = [Conversation.archived_at.is_not(None), ~Conversation.temporary]
         if conversation_id is not None:
             due.append(Conversation.id == conversation_id)
-        return await self._erase(*due)
+        async with self._sessions() as session:
+            return list(await session.scalars(select(Conversation.id).where(*due)))
+
+    async def owned_work(self, chats: Sequence[uuid.UUID]) -> "Owned":
+        """What only these chats started: see ``_owned``."""
+        async with self._sessions() as session:
+            return await _owned(session, chats)
 
     async def _erase(
-        self, *due: ColumnElement[bool] | InstrumentedAttribute[bool]
+        self, *due: ColumnElement[bool] | InstrumentedAttribute[bool], owned: "Owned | None" = None
     ) -> tuple[list[uuid.UUID], set[str]]:
         """Delete the chats that match ``due``: their messages, steps, approvals, summaries and
         search chunks go with them (the foreign keys cascade); rows that only point at a chat
@@ -669,6 +691,8 @@ class Store:
                 .where(theirs)
                 .values(prompt="", revised_prompt=None, image_id=None)
             )
+            if owned is not None:  # before the pictures are checked: they no longer hold any
+                await _delete_owned(session, owned)
             gone = list(
                 await session.scalars(delete(Conversation).where(*due).returning(Conversation.id))
             )
@@ -1442,3 +1466,126 @@ def _rule(request: ApprovalRequest) -> dict[str, str] | None:
     if rule is not None:
         return {"key": rule.key, "words": rule.words}
     return {"always": request.always} if request.always else None
+
+
+@dataclass(frozen=True, slots=True)
+class Owned:
+    """Work that only the chats being deleted started (Atishay, 2026-12-23: "wipe that too")."""
+
+    #: Helpers (with the helpers they started), and their own working chats.
+    helpers: tuple[int, ...] = ()
+    chats: tuple[uuid.UUID, ...] = ()
+    #: Workflow runs started from those chats (not by a scheduled task).
+    runs: tuple[int, ...] = ()
+    #: Of those, the ones still working or waiting: stopped before the delete.
+    open_helpers: tuple[int, ...] = ()
+    open_runs: tuple[int, ...] = ()
+
+
+#: A helper (working, waiting) or a run (running, waiting) still at work.
+_AT_WORK = ("working", "running", "waiting")
+
+
+async def _owned(session: AsyncSession, chats: Sequence[uuid.UUID]) -> Owned:
+    """The helpers and workflow runs only ``chats`` started, with their own chats.
+
+    A workflow run started from one of them goes, unless a scheduled task started it or a
+    Library file came from one of its steps. A helper goes when the chat that asked for it, or
+    the user's chat at its top, goes, and so do the helpers it asked in turn; it stays when
+    another chat still asks for it, its workflow run stays, or a Library file came from its own
+    chat. What stays keeps its row, with no chat (the foreign keys set it to nothing)."""
+    deleting = set(chats)
+    library = set(
+        await session.scalars(
+            select(LibraryItemRow.conversation_id).where(
+                LibraryItemRow.conversation_id.is_not(None)
+            )
+        )
+    )
+    helpers = {
+        h.id: h
+        for h in await session.scalars(
+            select(HelperRow).where(
+                or_(HelperRow.root_id.in_(deleting), HelperRow.parent_id.in_(deleting))
+            )
+        )
+    }
+    runs = {
+        r.id: r
+        for r in await session.scalars(
+            select(WorkflowRunRow).where(
+                WorkflowRunRow.conversation_id.in_(deleting),
+                WorkflowRunRow.started_by != "schedule",
+            )
+        )
+    }
+    steps = (
+        {
+            st.id: st.run_id
+            for st in await session.scalars(
+                select(WorkflowStepRow).where(WorkflowStepRow.run_id.in_(sorted(runs)))
+            )
+        }
+        if runs
+        else {}
+    )
+    while True:  # helpers asked by the helpers found, until no new one turns up
+        mine = sorted(helpers)
+        more = (
+            list(
+                await session.scalars(
+                    select(HelperRow).where(
+                        or_(
+                            HelperRow.coordinator_id.in_(mine),
+                            HelperRow.step_id.in_(sorted(steps)),
+                        ),
+                        HelperRow.id.not_in(mine),
+                    )
+                )
+            )
+            if mine or steps
+            else []
+        )
+        if not more:
+            break
+        helpers |= {h.id: h for h in more}
+    while True:  # what something still uses stays, and so does what hangs on it
+        kept_runs = {
+            r
+            for r in runs
+            if any(
+                h.chat_id in library
+                for h in helpers.values()
+                if h.step_id is not None and steps.get(h.step_id) == r
+            )
+        }
+        dropping = deleting | {h.chat_id for h in helpers.values() if h.chat_id is not None}
+        kept = {
+            h.id
+            for h in helpers.values()
+            if h.chat_id in library
+            or (h.parent_id is not None and h.parent_id not in dropping)
+            or (h.step_id is not None and steps.get(h.step_id) in kept_runs)
+            or (h.step_id is not None and h.step_id not in steps)
+        }
+        if not kept and not kept_runs:
+            break
+        for r in kept_runs:
+            runs.pop(r)
+        for h in kept:
+            helpers.pop(h)
+    return Owned(
+        helpers=tuple(sorted(helpers)),
+        chats=tuple(sorted(h.chat_id for h in helpers.values() if h.chat_id is not None)),
+        runs=tuple(sorted(runs)),
+        open_helpers=tuple(sorted(h.id for h in helpers.values() if h.status in _AT_WORK)),
+        open_runs=tuple(sorted(r.id for r in runs.values() if r.status in _AT_WORK)),
+    )
+
+
+async def _delete_owned(session: AsyncSession, owned: Owned) -> None:
+    """The helpers and runs go (their notices and steps cascade); their chats go with the rest."""
+    if owned.helpers:
+        await session.execute(delete(HelperRow).where(HelperRow.id.in_(owned.helpers)))
+    if owned.runs:
+        await session.execute(delete(WorkflowRunRow).where(WorkflowRunRow.id.in_(owned.runs)))

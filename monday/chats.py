@@ -746,6 +746,56 @@ async def case_stop_helpers(enzo: Enzo) -> None:
     check(len(enzo.files()) == had < 12, f"no file came after Stop: {had}, then {len(enzo.files())}")
 
 
+async def tables_with(enzo: Enzo, word: str) -> list[str]:
+    """The tables of Enzo's database that hold ``word`` anywhere."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(enzo.job["db"])
+    async with engine.connect() as db:
+        names = (await db.execute(text("select tablename from pg_tables where schemaname = 'public'"))).scalars()
+        found = []
+        for name in names.all():
+            n = await db.scalar(text(f'select count(*) from "{name}" t where t::text ilike :w'), {"w": f"%{word}%"})
+            found += [name] if n else []
+    await engine.dispose()
+    return sorted(found)
+
+
+async def case_delete_forever(enzo: Enzo) -> None:
+    """The chat is deleted for good in the middle of its helper's allowed command (PR 482)."""
+    other = await enzo.chat()
+    await other.turn("say hi in one word")
+    chat = await enzo.chat()
+    await chat.turn(
+        "give this to a helper and dont wait for it: run exactly this command in my enzo folder, nothing else:\n"
+        "echo started > began.txt && sleep 12 && echo zircon-42 > zircon.txt"
+    )
+    helper = None
+    for _ in range(180):
+        helpers = (await enzo.http.get("/helpers")).json()["helpers"]
+        if helpers and helpers[0]["chat_id"]:
+            helper = Chat(enzo, helpers[0]["chat_id"])
+            await helper.yes()
+        if "began.txt" in enzo.files():
+            break
+        await asyncio.sleep(0.5)
+    if helper is None or "began.txt" not in enzo.files():
+        return check(None, "a helper runs the command")
+    say("ME     (deletes the chat, then presses Delete forever, twice)")
+    (await enzo.http.delete(chat.url)).raise_for_status()
+    presses = [enzo.http.delete(f"/conversations/trash/{chat.id}") for _ in range(2)]
+    answers = [r.status_code for r in await asyncio.gather(*presses)]
+    check("zircon.txt" in enzo.files(), f"the allowed command ran to its end first (HTTP {answers})")
+    check(200 in answers, "and then the chat was deleted")
+    gone = [(await enzo.http.get(c.url)).status_code for c in (chat, helper)]
+    check(gone == [404, 404], f"the chat and its helper's chat are gone: {gone}")
+    check(not (await enzo.http.get("/helpers")).json()["helpers"], "no helper is listed")
+    left = await tables_with(enzo, "zircon")
+    check(not left, f"nothing it said is left in the database: {left or 'no table has it'}")
+    check(len(await other.replies()) == 1, "the other chat is still there")
+
+
 async def case_yes_and_gone(enzo: Enzo) -> None:
     chat = await enzo.chat()
     await chat.turn("run this command in my enzo folder: echo yes >> done.txt")
@@ -964,6 +1014,7 @@ CASES = {
     "two-windows": case_two_windows,
     "stop": case_stop,
     "stop-helpers": case_stop_helpers,
+    "delete-forever": case_delete_forever,
     "yes-and-gone": case_yes_and_gone,
 }
 
