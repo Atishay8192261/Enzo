@@ -1,6 +1,6 @@
 # ADR 0118 — Every command and browser job runs in a box Enzo manages
 
-- **Status:** Accepted (2026-12-23); built so far: the command box (2, 6). Next: how many (4), browsers (3, 5), what the user sees (7). Asked for by Atishay, 2026-12-22: "how many sandboxes are spun, when they are killed,
+- **Status:** Accepted (2026-12-23); built so far: the command box (2, 6), how many commands and how much one may use (4). Next: browsers (3, 5), what the user sees (7). Asked for by Atishay, 2026-12-22: "how many sandboxes are spun, when they are killed,
   replaced, respawned, and how many are for one job".
 - **Spec:** §7.2.2 (shell), §7.2.4 (browser), §9.5 (helpers), §12.2–12.4 (authority, gating, outside content), §14 (honest limits)
 - **Changes:** ADR 0027 #12 (one browser task at a time), ADR 0039 #3 and #5 (a command reaches everything the user can; clean-up).
@@ -100,11 +100,13 @@ kept in memory; active work is never reaped; every ending has a name; a command 
   the first and 60 to 110 MB for each more; real pages need far more, so the limit is set by memory, not by that number.
 - **Commands:** as many as the computer has processors, from 2 to 8.
 - **Memory:** a command box may use a quarter of the computer's memory (at least 1 GB). Past it the box is stopped, and the
-  answer says why. Neither Seatbelt nor Landlock does this: Enzo adds up the box's processes every second, on both systems. On Linux a full memory takes the command first, never Enzo or its database.
+  answer says why. Neither Seatbelt nor Landlock does this: Enzo adds up the box's processes every second, on both systems (memory that they share counts once; on macOS it is what Activity Monitor shows, compressed memory too). On Linux a full memory takes the command first, never Enzo or its database.
+- **Disk:** a command that took more than 200 MB and left less than 1 GB free is stopped, before Enzo's database has no room.
 - **Computer nearly full:** with less than 1.5 GB free, no second browser starts and no more than two commands run; the
-  rest wait. Work already running is never stopped to make room.
+  rest wait, and look again every second. Work already running is never stopped to make room.
 - **In line:** when all are busy the job waits, first come first served, the user's own chats before background work. The
-  chat says "Waiting for a free browser: 2nd in line". Waiting does not use up the step's time, and Stop leaves the line.
+  step's own line says "waits for a free place: number 2 in line". Waiting does not use up the step's time, and Stop leaves the
+  line. The line is in memory only: after a restart the queue (ADR 0117) decides what goes on.
 
 ### 5. The life of a box
 
@@ -194,6 +196,8 @@ person once ("a program it started may still run: go on?") and goes on with thei
 - **Ways out that must fail, each with its test** (`tests/boxes/test_box.py`, `test_ways_out.py`: 31 of its 32 failed on the first version), on Linux and in CI on macOS: reading files and keys without naming them, by
   a glob, a link, a parent folder or a comment; Enzo's own folders; writing elsewhere; start files, LaunchAgents and `PATH`; a local port; a
   socket file; killing Enzo or the keeper; Enzo's settings through `/proc`; changing Memory.md; git hooks and settings; a link changed after the yes.
+- **The line and the limits** (`tests/boxes/test_line.py`, real processes): order, the user first, one of a job at a time, Stop, low memory,
+  too much memory, a nearly full disk.
 - **Everyday work that must not break:** files, `mktemp`, Python with `multiprocessing`, git, a named file outside the folder, the internet.
 - **Leftovers:** programs that left the group in three ways, one with a cleared environment; an endless fork loop; the keeper killed too.
 - **Cost, Linux:** 42 ms to start and stop a boxed command, 58 ms with everything around it (83 ms with 20,000 files in the folder); 3 ms before. macOS 26 on an

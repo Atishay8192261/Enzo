@@ -615,6 +615,7 @@ def code_tools(  # noqa: PLR0915 - closures
         summary=lambda a: f"Run this in {_where(a)}: {a.command}",
         activity=lambda a: plain_words(f"Running {a.command.strip().splitlines()[0][:80]}"),
         ended=how_it_ended,
+        line=boxes.line.place,
         prepare=prepare_command,
         outbound=lambda a: [Outgoing(text=a.command, channel="message")],
     )
