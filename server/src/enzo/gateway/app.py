@@ -348,7 +348,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(mcp_sign_in_routes())
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
-    app.include_router(github_routes(auth))
+    app.include_router(github_routes(auth, cfg.port))
     app.include_router(tavily_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
@@ -855,8 +855,8 @@ def enable_github(acct: AccountsService, cfg: Settings, http: httpx2.AsyncClient
     """Sign in with GitHub, through the user's own OAuth App when they set one, else Enzo's App."""
     if cfg.github_client_id and cfg.github_client_id.strip():
         acct.enable_github(cfg.github_client_id, http)
-    elif (app := shipped.GITHUB_APP) is not None:
-        acct.enable_github(app.client_id, http, app=app)
+    elif (app := shipped.shipped_github(cfg.github_client_secret)) is not None:
+        acct.enable_github(app.client_id, http, app=app, port=cfg.port)
 
 
 def _google_client(cfg: Settings) -> GoogleClient | None:
