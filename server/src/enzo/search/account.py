@@ -60,13 +60,13 @@ class AccountSearch:
         """The fast model, of the provider this chat's AI is on, that can search the web."""
         brains = self._router.config.brains
         here = brains.get(brain_var.get() or "")
-        if here is None or not here.web_search:
+        if here is None or not here.searches_web:
             return None
         fits = [
             (c.tier != "fast", not c.recommended, name)
             for name, c in brains.items()
             if c.provider_name == here.provider_name
-            and c.web_search
+            and c.searches_web
             and self._router.available(name)
         ]
         return min(fits)[2] if fits else None
