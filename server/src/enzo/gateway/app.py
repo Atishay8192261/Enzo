@@ -32,6 +32,7 @@ from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
+from enzo.awake import Awake
 from enzo.boxes.manager import Boxes
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
@@ -517,6 +518,8 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     unsure = await service.recover(await helpers.chats())
     runner.unsure = unsure
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
+    awake = Awake(lambda: bool(service.working()))  # a Mac does not sleep in the middle of a job
+    awake.start()
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
@@ -537,6 +540,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             app.state.background.close,  # watches and briefs
             functools.partial(_close_apps, browsers, desktops),
             connectors.close,
+            awake.stop,
             http.aclose,
             web.aclose,
             store.close,
