@@ -101,7 +101,7 @@ uv run python -m tests.real.all --list                             # what there 
 ### On Gemini, with a stop at a sum
 
 ```bash
-security add-generic-password -U -s enzo-gemini-test -a enzo -w              # once: asks for the key
+security add-generic-password -U -a "$USER" -s enzo-gemini-test -w           # once: asks for the key
 uv run python -m tests.real.all --gemini --big --must --list                 # the order, and a guessed cost
 uv run python -m tests.real.all --gemini asks:ten-days                       # first try: about one cent
 uv run python -m tests.real.all --gemini --big --must --budget 6             # the run
