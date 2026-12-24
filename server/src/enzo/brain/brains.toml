@@ -171,7 +171,7 @@ note = "Superseded by Kimi K3.1 Pro, a post-trained upgrade that is faster and c
 source = "https://www.kimi.ai/blog/kimi-k3 via search, read 2026-11-17"
 rates = { input = 3.00, output = 15.00, cached_input = 0.30 }
 
-# ---------- Google (Gemini), Generate Content API (ADR 0130) ----------
+# ---------- Google (Gemini), Generate Content API (ADR 0131) ----------
 # From Jan 12, 2027 Google charges 1.25x for new input that it writes to its cache, and no field
 # says how much that was. `later` counts all new input so: at most 25% of it too high. Google does
 # not say whether Helium is part of this; it is counted as if.
