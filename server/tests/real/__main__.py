@@ -65,6 +65,8 @@ async def main() -> int:
     for name in [n for n in os.environ if n.startswith("ENZO_")]:
         del os.environ[name]
     os.environ["ENZO_UPDATE_CHECK"] = "off"
+    # A test's Enzo must not put its backups among the person's own in ~/Enzo-backups.
+    os.environ["ENZO_AUTO_BACKUP"] = "off"
 
     started, results = datetime.now(UTC), list[Result]()
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False) as http:

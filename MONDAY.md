@@ -10,7 +10,7 @@ That shows that the scripts work. It proves nothing about Enzo.
 
 - One test at a time, from the top. Stop anywhere: the list is in order of importance.
 - Luna first (`gpt-luna`, the default). A failure runs twice more on Luna, then once on Sol (`--model gpt-sol`).
-- Test databases and folders only: the scripts make their own. They share only the ChatGPT sign-in. Never his own Enzo.
+- Test databases, folders and backups only: the scripts make their own, and each checks at its end that nothing came into the real `~/Enzo-backups`. They share only the ChatGPT sign-in. Never his own Enzo.
 - `NOT PASSED` stays `NOT PASSED`. `NOT SHOWN`: the AI did not do what the case needs, so run that case once more.
 - Read every reply marked `READ IT`. A right record with a bad reply is still bad.
 - Paste each whole output on issue 129, with the commit.

@@ -30,6 +30,8 @@ import httpx2
 
 sys.path.insert(0, os.getcwd())
 
+import safe  # noqa: E402 - beside this file
+
 T0 = time.monotonic()
 #: Only to try this script itself, with no real AI: the port of a scripted model.
 SCRIPTED = os.environ.get("MONDAY_SCRIPTED_AI")
@@ -71,7 +73,7 @@ async def serve(job: dict) -> None:
 
     own = Path(job["own"])
     folders = {
-        "ENZO_UPDATE_CHECK": "off",
+        **safe.OFF,
         "ENZO_DATA_DIR": str(own / "data"),
         "ENZO_STATE_DIR": str(own / "state"),
     }
@@ -1028,6 +1030,7 @@ async def main() -> int:
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--model", default="gpt-luna")
     args = parser.parse_args()
+    theirs = safe.their_backups()
     own = Path(tempfile.mkdtemp(prefix="enzo-queue-")).resolve()
     folder = own / "Enzo"
     folder.mkdir()
@@ -1048,6 +1051,7 @@ async def main() -> int:
         finally:
             await enzo.close()
     shutil.rmtree(own, ignore_errors=True)
+    check(safe.their_backups() == theirs, "nothing came into the person's own ~/Enzo-backups")
     print()
     for ok, words in CHECKS:
         print({True: "HOLDS    ", False: "FAILS    ", None: "NOT SHOWN"}[ok], words)

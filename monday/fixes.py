@@ -22,6 +22,8 @@ from pathlib import Path
 import httpx2
 
 sys.path.insert(0, os.getcwd())
+
+import safe  # noqa: E402 - beside this file
 T0 = time.monotonic()
 ENV = dict(os.environ)  # what the Enzo under test starts with: it finds the real sign-in there
 #: Cards the person says yes to here. Any other card ends the case.
@@ -81,7 +83,7 @@ def own_folders(own: Path, port: int) -> None:
     for name in [n for n in os.environ if n.startswith("ENZO_") and n not in keep]:
         del os.environ[name]
     os.environ |= {
-        "ENZO_UPDATE_CHECK": "off",
+        **safe.OFF,
         "ENZO_DATA_DIR": str(own / "data"),
         "ENZO_STATE_DIR": str(own / "state"),
         "ENZO_CONFIG_DIR": str(own / "config"),
@@ -510,6 +512,7 @@ async def main() -> int:
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--model", default="gpt-luna")
     args = parser.parse_args()
+    theirs = safe.their_backups()
     from enzo.paths import data_dir
 
     real = data_dir()  # this computer's own Enzo: only its search model is used
@@ -526,6 +529,7 @@ async def main() -> int:
             await CASES[args.case](enzo)
     finally:
         await enzo.stop()
+    check(safe.their_backups() == theirs, "nothing came into the person's own ~/Enzo-backups")
     print()
     for ok, words in CHECKS:
         print(MARK[ok], words)
