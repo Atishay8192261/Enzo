@@ -262,6 +262,19 @@ async def test_a_cancelled_or_unknown_return_connects_nothing(
             assert (await c.get("/connections/tavily/sign-in/nope")).status_code == 404
 
 
+async def test_cancelling_ends_the_sign_in_in_enzo_too(database_url: str, tmp_path: Path) -> None:
+    async with running(Tavily()) as url:
+        accounts = accounts_on(tmp_path, url)
+        async with gateway(database_url, accounts) as c:
+            login = (await c.post("/connections/tavily/sign-in")).json()["login_id"]
+            away = (await c.get(f"/auth/tavily/{login}")).headers["location"]
+            out = await c.delete(f"/connections/tavily/sign-in/{login}")
+            assert (out.status_code, out.json()["status"]) == (200, "failed")
+            page = await c.get("/auth/tavily/callback", params=await consent(away))
+            assert page.status_code == 400
+            assert (await row(c))["connected"] is False
+
+
 async def test_tavily_out_of_reach_is_said_plainly(database_url: str, tmp_path: Path) -> None:
     accounts = accounts_on(tmp_path, f"http://127.0.0.1:{free_port()}/mcp")
     async with gateway(database_url, accounts) as c:

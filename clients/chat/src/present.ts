@@ -251,6 +251,14 @@ function codeWords(code: number): string {
   return `Something went wrong (error ${code}). Try again.`;
 }
 
+/** After removing a connector: what is gone, and what only its own service can end. */
+export function removedWords(c: { label: string; has_key: boolean; sign_in: boolean }): string {
+  if (c.sign_in) {
+    return `Removed ${c.label} and its sign-in from this computer. To end Enzo's access there too, remove Enzo in ${c.label}'s own settings.`;
+  }
+  return `Removed ${c.label}: its tools${c.has_key ? " and its key" : ""} are gone.`;
+}
+
 /** "1 tool", "3 tools". */
 export const toolsWord = (n: number) => `${n} tool${n === 1 ? "" : "s"}`;
 

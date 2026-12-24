@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from enzo import __version__, cli, rosetta, updates
+from enzo import __version__, cli, rosetta, tui, updates
 from enzo.semantic.index import IndexStatus, status_line
 
 
@@ -108,6 +108,18 @@ def test_update_moves_enzo_to_a_native_python_under_rosetta(
 
 def test_update_elsewhere_upgrades_in_place(monkeypatch: pytest.MonkeyPatch) -> None:
     assert updating(monkeypatch, translated=False) == [("9.9.9", False)]
+
+
+def test_the_terminal_app_says_the_one_step_under_rosetta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """There is no Intel Mac build of it any more: never "doesn't run on Darwin x86_64"."""
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    as_mac(monkeypatch, machine="x86_64", arm64="1")
+    with pytest.raises(tui.TuiError, match="Run `enzo update`") as said:
+        tui.current_platform()
+    assert "x86_64" not in str(said.value)
+    as_mac(monkeypatch, machine="x86_64", arm64=None)  # a real Intel Mac
+    with pytest.raises(tui.TuiError, match="It runs on macOS \\(Apple silicon\\)"):
+        tui.current_platform()
 
 
 def test_the_arm64_request_is_one_uv_understands() -> None:

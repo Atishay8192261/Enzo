@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 SCRIPT = Path(__file__).parents[2] / ".github" / "release" / "check_wheel.py"
-TARGETS = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64")
+TARGETS = ("darwin-arm64", "linux-arm64", "linux-x64")
 FILES = ("enzo/webapp/index.html", "enzo/migrations/env.py", "enzo/brain/brains.toml")
 GOOGLE = {"client_id": "made-up-id", "client_secret": "made-up-value"}
 
@@ -40,7 +40,7 @@ def test_a_whole_wheel_passes(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("bad", "says"),
-    [({"tui": TARGETS[:3]}, "tui has builds for"), ({"files": FILES[1:]}, "index.html missing")],
+    [({"tui": TARGETS[:2]}, "tui has builds for"), ({"files": FILES[1:]}, "index.html missing")],
 )
 def test_a_bad_wheel_stops_the_release_without_printing_the_values(
     tmp_path: Path, bad: dict[str, tuple[str, ...]], says: str
