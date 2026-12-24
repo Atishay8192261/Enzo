@@ -12,15 +12,16 @@ from tests.app import github as stand_in
 from tests.app.conftest import DESKTOP, Enzo, Open, _need, running_enzo
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def github() -> Iterator[stand_in.GitHub]:
     with stand_in.github() as fake:
         yield fake
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def enzo(github: stand_in.GitHub, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Enzo]:
-    """An Enzo whose GitHub is the stand-in; ``open_enzo`` opens this one here."""
+    """An Enzo whose GitHub is the stand-in; ``open_enzo`` opens this one here. For the session, as
+    the browser is: it comes first then, so a run without the web app skips before Chrome starts."""
     if not (resources.files("enzo") / "webapp" / "index.html").is_file():
         _need("the web app is not built into the package (see tests/app/conftest.py)")
     with running_enzo(

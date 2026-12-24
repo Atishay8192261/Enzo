@@ -5,20 +5,24 @@ at GitHub must say, where the secret lives, and how to change it.
 
 ## What the app's page must say
 
-**Settings → Developer settings → GitHub Apps → Enzo Personal Agent → Edit → General**. The client secrets are on the
-app's **Credentials** page (seen 2026-12-24).
+**Settings → Developer settings → GitHub Apps → Enzo Personal Agent → Edit → General**, with the names seen there on
+2026-12-24. The client secrets are on the app's **Credentials** page.
 
 | Setting | Value |
 | --- | --- |
-| Callback URL, first | `http://127.0.0.1:8787/auth/github/callback` |
-| Callback URL, second | `http://127.0.0.1:8788/auth/github/callback` |
-| Wildcard matching, if shown, for both | off |
-| Expire user authorization tokens | on |
+| Redirect URI, first | `http://127.0.0.1:8787/auth/github/callback` |
+| Redirect URI, second (**Add redirect URI**) | `http://127.0.0.1:8788/auth/github/callback` |
+| Allow wildcard matching, for both | off |
 | Request user authorization (OAuth) during installation | off: it would switch the setup URL off |
 | Enable Device Flow | on: the code is the backup |
 | Setup URL | `http://127.0.0.1:8787/auth/github/installed` |
 | Redirect on update | off |
+| Webhook | not active |
 | Private keys | none: Enzo needs none, and one could act as the app everywhere |
+
+The first Redirect URI matters: GitHub uses it when an app names none. GitHub's documents still call it the callback URL.
+Sign-ins should run out after 8 hours and be renewed. That setting (Expire user authorization tokens) is not on this page
+any more: look under **Optional features**. Enzo works either way.
 
 `enzo.accounts.github` holds the same addresses (`CALLBACK_PORTS`, `CALLBACK_PATH`, `INSTALLED_PATH`). A port that is
 missing here ends on an error page at GitHub, so change both together.
