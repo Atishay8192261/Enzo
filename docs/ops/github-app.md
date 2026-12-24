@@ -5,7 +5,8 @@ at GitHub must say, where the secret lives, and how to change it.
 
 ## What the app's page must say
 
-**Settings → Developer settings → GitHub Apps → Enzo Personal Agent → Edit → General**
+**Settings → Developer settings → GitHub Apps → Enzo Personal Agent → Edit → General**. The client secrets are on the
+app's **Credentials** page (seen 2026-12-24).
 
 | Setting | Value |
 | --- | --- |
@@ -34,7 +35,7 @@ ADR 0127 says what that allows.
 
 An app can have more than one client secret, so nobody has to be cut off.
 
-1. On the app's page, press **Generate a new client secret**. The old one keeps working. GitHub shows the new one once.
+1. On the app's **Credentials** page, press **New secret**. The old one keeps working. GitHub shows the new one once.
 2. Put it in `ENZO_GITHUB_CLIENT_SECRET` in the `release` environment.
 3. Release a new version, and check a sign-in with it.
 4. Give people time to update. Then delete the old one.
@@ -45,4 +46,5 @@ and say to run `enzo update` or to sign in with a code.
 ## Trying a build that ships no secret
 
 A clone, or a build from a pull request, has none and signs in with a code. To try one click there, set
-`ENZO_GITHUB_CLIENT_SECRET` for that one run, and run it on port 8787 or 8788.
+`ENZO_GITHUB_CLIENT_SECRET` for that one run, and run it on port 8787 or 8788. The one in the `release` environment can't
+be read back: make a second secret for the test, and delete it after.
