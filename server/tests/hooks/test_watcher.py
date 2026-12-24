@@ -22,6 +22,7 @@ from enzo.tools.registry import ToolRegistry
 from tests.agent.test_loop import run
 from tests.gateway.test_api import client, config, events, new_conversation
 from tests.hooks.test_sources import SHOP, URL, Site
+from tests.schedule.test_tasks import nothing_said
 
 
 class Clock:
@@ -200,6 +201,30 @@ async def test_a_rate_limit_stops_it_and_says_so(store: Store, site: Site) -> No
 
 ROUTER = "http://router.home/status"
 ROUTER_PAGE = "<html><body><p>Admin password: hunter2-router</p><p>Uptime 4 days</p></body></html>"
+
+
+async def test_a_change_the_model_answered_with_nothing_is_not_done(
+    store: Store, site: Site
+) -> None:
+    world = World(store, ScriptedBrain([nothing_said()]), site)
+    hooks = world.watcher.hooks
+    made = await hooks.create(
+        what="the kettle",
+        target=PageTarget(url=URL, selector=".price"),
+        rule="changes",
+        instruction="Tell me",
+        interval_s=600,
+        timezone="UTC",
+        max_wakes=5,
+    )
+    dry = await world.watcher.check(made.id)
+    await hooks.enable(made.id, dry.token, world.clock.now)
+    site.pages[URL] = (200, SHOP.replace("$59.99", "$39.00"))
+    await world.ticks(1)
+    assert world.shown == [
+        "the kettle: it changed, but acting on it failed. The model gave an empty answer, and "
+        "no step worked."
+    ]
 
 
 async def test_a_page_on_the_home_network_is_not_read_before_the_yes(store: Store) -> None:
