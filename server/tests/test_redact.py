@@ -12,6 +12,7 @@ SHAPES = [
     "ya29.a0AfH6SMBx3abcdefghijklmnopqrstuvwxyz0123",  # Google access token
     "1//0gLmNoPqRsTuVwXyZaBcDeFgHiJkLmNoPqRsTuV",  # Google refresh token
     "GOCSPX-AbCdEfGhIjKlMnOpQrStUvWxYz12",  # Google client secret
+    "AQ.Ab8RN6AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abc",  # Google's newer API keys
     "gsk_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",  # Groq
     "hf_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",  # Hugging Face
 ]
