@@ -498,12 +498,15 @@ async def _stop_owned(s: ConversationService, request: Request, chats: list[uuid
     helpers = s.planner if isinstance(s.planner, Subagents) else None
     for _ in range(3):
         owned = await s.store.owned_work(chats)
-        if not owned.open_helpers and not owned.open_runs:
+        # Also a helper an earlier try stopped: it is closed, but its last step may still run.
+        busy = [chat for chat in owned.chats if s.running(chat)]
+        if not owned.open_helpers and not owned.open_runs and not busy:
             return
         if flows is not None and owned.open_runs:
             await flows.stop_for_delete(owned.open_runs)
-        busy = await helpers.stop_for_delete(owned.open_helpers) if helpers else []
-        for chat in busy:
+        if helpers is not None:
+            await helpers.stop_for_delete(owned.open_helpers)
+        for chat in owned.chats:
             if not await s.finished(chat, FINISHING_S):
                 log.info("trash.waiting", extra={"chats": len(busy)})
                 raise HTTPException(

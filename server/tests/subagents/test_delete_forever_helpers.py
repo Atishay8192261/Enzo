@@ -255,6 +255,9 @@ async def test_a_step_that_keeps_going_leaves_the_chat_in_the_trash_until_it_end
         assert "still finishing a step" in first.json()["detail"]
         assert await store.conversation(chat) is not None  # nothing deleted
         assert (await r.helpers.store.get(helper.id)).status == "stopped"  # type: ignore[union-attr]
+        again = await c.delete(f"/conversations/trash/{chat}")
+        assert again.status_code == 409  # pressed again at once: the step still runs
+        assert await store.conversation(helper.chat_id) is not None  # type: ignore[arg-type]
         gate.set()
         assert await r.service.finished(helper.chat_id, 5)  # type: ignore[arg-type]
         assert (await c.delete(f"/conversations/trash/{chat}")).status_code == 200
