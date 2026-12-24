@@ -2,6 +2,7 @@
 
 import uuid
 
+from enzo.agent.service import Began
 from enzo.brain import TextDelta
 from enzo.store.repository import Store
 from tests.agent.test_line import HI, chat_of, names, one, says, until
@@ -57,8 +58,11 @@ async def test_another_window_follows_a_reply_and_hears_nothing_twice(store: Sto
     heard = [e async for e in stream]
     assert names(heard)[-1] == "TurnDone"
     assert "ToolFinished" not in names(heard)  # it is in the chat this window read
-    all_of_it = [e async for e in whole]
-    assert all_of_it == await reading
+    began, *all_of_it = [e async for e in whole]
+    assert isinstance(began, Began)  # it did not send the message, so it hears what was asked
+    assert (began.text, began.origin, began.turn in began.messages) == (HI, "user", True)
+    assert "Began" not in names(heard)  # it read the message already
+    assert all_of_it == await reading  # nor is the window that sent it told
     # Every word of the reply, once.
     assert [e for e in heard if isinstance(e, TextDelta)] == [
         e for e in all_of_it if isinstance(e, TextDelta)

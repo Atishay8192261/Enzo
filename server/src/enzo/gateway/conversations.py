@@ -30,6 +30,7 @@ from enzo.agent.loop import (
 )
 from enzo.agent.service import (
     AlreadyAnswered,
+    Began,
     ConversationNotFoundError,
     ConversationService,
     ImageNotFoundError,
@@ -52,6 +53,7 @@ from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
+from enzo.steer import joined
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.store.turns import MAX_WAITING, LineFullError, NotTheSameMessageError
 from enzo.tools.focus import focused
@@ -781,6 +783,8 @@ def _shown(
     """A stored message for the chat: each tool call carries its step in plain words (#40)
     and how long it took (#49)."""
     out = message.model_dump(mode="json")
+    if joined(message):  # sent while Enzo worked: it did not start a turn (ADR 0117)
+        out["joined"] = True
     for part, raw in zip(message.parts, out["parts"], strict=True):
         if isinstance(part, ToolCall):
             raw["label"] = label(part)
@@ -815,9 +819,18 @@ async def _used_after(
         return None
 
 
-def _line_event(event: Joined | TakenBack | AlreadyAnswered) -> ServerSentEvent:
+def _line_event(event: Began | Joined | TakenBack | AlreadyAnswered) -> ServerSentEvent:
     """What became of a message that waited in the line (ADR 0117)."""
     match event:
+        case Began(turn=turn, messages=messages, origin=origin, text=text, images=images):
+            data = {
+                "turn": str(turn),
+                "messages": [str(m) for m in messages],
+                "origin": origin,
+                "text": text,
+                "images": list(images),
+            }
+            return ServerSentEvent(event="began", data=data)
         case Joined(message=message, turn=turn):  # sent while Enzo worked: it has it now
             return ServerSentEvent(
                 event="joined", data={"message": str(message), "turn": str(turn)}
@@ -838,7 +851,7 @@ def _sse(  # noqa: PLR0911 - one return per event kind
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
-        case Joined() | TakenBack() | AlreadyAnswered():
+        case Began() | Joined() | TakenBack() | AlreadyAnswered():
             return _line_event(event)
         case TextDelta(text=text):
             return ServerSentEvent(event="text", data={"text": text})
