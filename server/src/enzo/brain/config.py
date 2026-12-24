@@ -19,9 +19,17 @@ from enzo.brain.pricing import Pricing
 type TaskKind = Literal["light", "hard", "streaming"]
 type Tier = Literal["fast", "balanced", "powerful"]
 TIERS: tuple[Tier, ...] = ("fast", "balanced", "powerful")
-type Api = Literal["anthropic", "openai-responses"]
+type Api = Literal["anthropic", "openai-responses", "gemini"]
 
 ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+#: Gemini calls it the thinking level; not every model has each (its model page says).
+GEMINI_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+#: The provider a brain belongs to when its file names none.
+_PROVIDER_OF: dict[Api, str] = {
+    "anthropic": "anthropic",
+    "openai-responses": "openai",
+    "gemini": "gemini",  # not "google": that is the Gmail, Calendar and Drive account
+}
 type BrainName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
 
 
@@ -97,6 +105,9 @@ class BrainConfig(_Strict):
         if self.api == "anthropic" and self.effort and self.effort not in ANTHROPIC_EFFORTS:
             msg = f"anthropic effort must be one of {ANTHROPIC_EFFORTS}"
             raise ValueError(msg)
+        if self.api == "gemini" and self.effort and self.effort not in GEMINI_EFFORTS:
+            msg = f"gemini effort must be one of {GEMINI_EFFORTS}"
+            raise ValueError(msg)
         return self
 
     @model_validator(mode="after")
@@ -108,7 +119,7 @@ class BrainConfig(_Strict):
 
     @property
     def provider_name(self) -> str:
-        return self.provider or ("anthropic" if self.api == "anthropic" else "openai")
+        return self.provider or _PROVIDER_OF[self.api]
 
 
 class ClassifyConfig(_Strict):
