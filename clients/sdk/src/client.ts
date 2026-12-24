@@ -365,6 +365,14 @@ export interface GoalList {
   file: string | null;
 }
 
+/** The daily spending limit for models; null: no limit. */
+export interface DailyLimit {
+  daily_usd: number | null;
+  /** Today's, with what the user allowed on a card. */
+  today_usd: number | null;
+  spent_usd: number;
+}
+
 /** A way to make images or videos with one of the user's accounts (ADR 0045). */
 export interface MediaMaker {
   name: string;
@@ -2564,6 +2572,16 @@ export class GatewayClient {
   spending(zone: string, days = 30): Promise<Spending> {
     const q = new URLSearchParams({ zone, days: String(days) });
     return this.#json("GET", `/usage?${q}`) as Promise<Spending>;
+  }
+
+  /** The most Enzo spends on models in a day before it asks (ADR 0125). */
+  dailyLimit(): Promise<DailyLimit> {
+    return this.#json("GET", "/usage/limit") as Promise<DailyLimit>;
+  }
+
+  /** Sets it in US dollars; null turns it off. */
+  setDailyLimit(dailyUsd: number | null): Promise<DailyLimit> {
+    return this.#json("PUT", "/usage/limit", { daily_usd: dailyUsd }) as Promise<DailyLimit>;
   }
 
   /** The user saw the feed up to `until` (the newest item shown): what came later stays new. */

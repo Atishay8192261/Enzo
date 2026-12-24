@@ -11,6 +11,7 @@ import {
   commandWords,
   contextLines,
   DEFAULT_NAME,
+  dailyLimitWords,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -60,6 +61,7 @@ import {
   TAVILY_MANUAL,
   type TrashClient,
   toolsWord,
+  typedLimit,
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -1061,10 +1063,20 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/usage": {
-    usage: "/usage",
-    summary: "what Enzo spent on models: today, this week, by model and chat",
-    args: 0,
-    async run(ctx) {
+    usage: "/usage [limit <dollars>|off]",
+    summary: "what Enzo spent on models, and the daily limit where it pauses and asks",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [word, amount, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      if (word) {
+        const to = word === "limit" && !extra.length ? typedLimit(amount ?? "") : undefined;
+        if (to === undefined)
+          return error("Usage: /usage limit <dollars> (0 to 1000), or /usage limit off");
+        const set = await ctx.client.setDailyLimit?.(to);
+        return set ? dailyLimitWords(set) : error("This Enzo has no daily limit yet.");
+      }
       return spendingReply(await ctx.client.spending(localZone() ?? "UTC"));
     },
   },

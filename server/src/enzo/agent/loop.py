@@ -44,6 +44,7 @@ from enzo.brain.toolcall import ValidatedCall
 from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
+from enzo.spending_limit import STOPPED, SpendingLimit
 from enzo.steer import last_turn
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
@@ -203,7 +204,7 @@ class _Turn:
         )
 
 
-async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
+async def run_turn(  # noqa: PLR0912, PLR0913 - one turn from its ask to its end
     router: Router,
     registry: ToolRegistry,
     history: Sequence[Message],
@@ -223,6 +224,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     before_calls: BeforeCalls | None = None,
     granted: Container[str] | None = (),
     steer: Steer | None = None,
+    limit: SpendingLimit | None = None,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -243,6 +245,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     None disables both applying and offering session approvals for a script's turn.
     ``steer``: what the user sent while this turn ran joins it after the step that ran then,
     before the brain is asked what is next (ADR 0117).
+    ``limit``: past today's spending limit, the brain is asked only after the user's yes
+    (ADR 0125).
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
@@ -270,6 +274,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
         if unanswered:
             # A resumed turn's calls were offered what its history had loaded then.
             offered = turn.offered or focused(registry, loaded_toolboxes(turn.messages))
+            offered = _with_question(offered, limit, unanswered)
             outside = registry.read_outside_content(turn.messages)
             checks = (
                 _gate(offered, c, privacy, turn.messages, declined, outside=outside)
@@ -308,6 +313,11 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             return
         if steer is not None and turn.steps:
             turn.messages.extend(await steer(turn.progress()))
+        if limit is not None and (paused := await _at_limit(limit, turn)):
+            if isinstance(paused, TurnDone):
+                yield paused
+                return
+            continue
         async for event in _ask_brain(ask, turn, stop):
             yield event
             if isinstance(event, TurnDone):
@@ -315,6 +325,27 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
         if (finished := _judge_reply(turn, registry)) is not None:
             yield finished
             return
+
+
+async def _at_limit(limit: SpendingLimit, turn: _Turn) -> TurnDone | bool:
+    """Past today's spending limit (ADR 0125): the turn's end after the user's no; True when the
+    question to them was put as the next call; False while the limit holds."""
+    if limit.said_no(turn.messages[-1]):
+        turn.messages.append(Message.assistant(STOPPED))
+        return turn.done("final_answer", STOPPED)
+    question = await limit.ask()
+    if question is not None:
+        turn.messages.append(Message.assistant(tool_calls=(question,)))
+    return question is not None
+
+
+def _with_question(
+    offered: ToolRegistry, limit: SpendingLimit | None, unanswered: Sequence[ToolCall]
+) -> ToolRegistry:
+    # Only for a question Enzo put, which is always alone: a model's own call never gets the tool.
+    if limit is None or not all(limit.put(c) for c in unanswered):
+        return offered
+    return offered.offering([*offered.all(), limit.tool])
 
 
 def _approval_queue(

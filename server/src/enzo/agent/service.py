@@ -83,6 +83,7 @@ from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
+from enzo.spending_limit import SpendingLimit
 from enzo.steer import STEER_NOTE, last_turn
 from enzo.store.repository import ApprovalError, ConversationInfo, Recalled, Store
 from enzo.store.schema import ApprovalRow
@@ -348,7 +349,9 @@ class ConversationService:
         discretion: Discretion | None = None,
         images: ImageStore | None = None,
         workspace: Path | None = None,
+        limit: SpendingLimit | None = None,
     ) -> None:
+        self.limit = limit
         self.store = store
         self.router = router
         self.registry = registry
@@ -1342,6 +1345,7 @@ class ConversationService:
             checkpoint=checkpoint,
             before_calls=keep,  # if it fails, nothing runs
             steer=steer if steers else None,
+            limit=self.limit,
             granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
