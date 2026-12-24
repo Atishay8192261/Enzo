@@ -174,6 +174,22 @@ class Joined:
 
     message: uuid.UUID
     turn: uuid.UUID
+    #: Its words, for a window that never saw it wait.
+    text: str
+    images: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Began:
+    """The first event of a turn that answers a new message: what was asked, for a window that
+    did not send it. (The one that did is not told: it shows the message already.)"""
+
+    turn: uuid.UUID
+    #: The messages it answers: several that waited go as one (ADR 0060).
+    messages: tuple[uuid.UUID, ...]
+    origin: str
+    text: str
+    images: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,7 +210,14 @@ class Waiting:
 
 
 type ServiceEvent = (
-    AgentEvent | TurnFailed | AlreadyAnswered | Joined | TakenBack | BrowserInUse | ComputerInUse
+    AgentEvent
+    | TurnFailed
+    | AlreadyAnswered
+    | Began
+    | Joined
+    | TakenBack
+    | BrowserInUse
+    | ComputerInUse
 )
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
@@ -552,9 +575,9 @@ class ConversationService:
         except KeyError as exc:
             raise ConversationNotFoundError(str(conversation_id)) from exc
         if new:
-            return self._add(conversation_id, job.id).follow()
+            return _answering(self._add(conversation_id, job.id))
         live = self._turns.get(job.joined_to or job.id)
-        return live.follow() if live is not None else _over()
+        return _answering(live) if live is not None else _over()
 
     def _add(self, conversation_id: uuid.UUID, turn: uuid.UUID) -> LiveTurn[ServiceEvent]:
         """A turn was just saved in the line: it runs when it is next."""
@@ -610,14 +633,12 @@ class ConversationService:
         """The turn that runs here."""
         return self._doing.get(conversation_id)
 
-    def follow(
-        self, conversation_id: uuid.UUID, messages: int
-    ) -> AsyncGenerator[ServiceEvent] | None:
+    def follow(self, conversation_id: uuid.UUID, messages: int) -> AsyncGenerator[ServiceEvent]:
         """The running turn's events for a window that has read ``messages`` of the chat: from
-        there on, then live. None: nothing runs."""
+        there on, then live. Nothing runs: only ``AlreadyAnswered``."""
         turn = self._doing.get(conversation_id)
         live = self._turns.get(turn) if turn is not None else None
-        return live.follow(messages) if live is not None else None
+        return live.follow(messages) if live is not None else _over()
 
     def _next(self, conversation_id: uuid.UUID) -> None:
         """Run what waits next in this chat, unless a turn runs: its end calls this again."""
@@ -664,6 +685,9 @@ class ConversationService:
         for other in found.joined:
             if (waited := self._turns.get(other)) is not None:
                 waited.join(live)
+        if (asked := found.job.asked) is not None:
+            ids = (found.job.id, *found.joined)
+            live.put(Began(found.job.id, ids, found.job.origin, asked.text, tuple(asked.images)))
         self._doing[conversation_id] = found.job.id
         self._changed(conversation_id)
         run = self._run(found.job, live, stop, lambda: self._release(conversation_id, mine))
@@ -920,7 +944,7 @@ class ConversationService:
         twice, it is the same turn."""
         await self.require(conversation_id)
         if (live := self._answered.pop(conversation_id, None)) is not None:
-            return live.follow()
+            return _answering(live)
         try:
             return await self._accept(conversation_id, uuid.uuid4(), RESUME, None)
         except BusyError as exc:
@@ -1297,7 +1321,8 @@ class ConversationService:
                 log.exception("turn.steer_failed")
                 return ()
             _heard([asked.text for _, asked in came])
-            self._joined(live, job.id, [turn for turn, _ in came])
+            self._joined(live, job.id, came)
+            live.saved(saved.held)  # a window that read them in the chat goes on after them
             return messages
 
         async for event in run_turn(
@@ -1368,15 +1393,18 @@ class ConversationService:
         return came
 
     def _joined(
-        self, live: LiveTurn[ServiceEvent], turn: uuid.UUID, messages: Sequence[uuid.UUID]
+        self,
+        live: LiveTurn[ServiceEvent],
+        turn: uuid.UUID,
+        messages: Sequence[tuple[uuid.UUID, Asked]],
     ) -> None:
         """Say so where the turn is followed, and to whoever waited with the message itself."""
         self._waiting[live.chat] -= len(messages)
-        for message in messages:
+        for message, asked in messages:
             waited = self._turns.pop(message, None)
             for window in (live, waited):
                 if window is not None:
-                    window.put(Joined(message, turn))
+                    window.put(Joined(message, turn, asked.text, tuple(asked.images)))
             if waited is not None:
                 waited.end()
         self._changed(live.chat)
@@ -1556,6 +1584,13 @@ def _log_end(outcome: TurnOutcome, began: float) -> None:
             **({"failure": outcome.failure} if outcome.failure else {}),
         },
     )
+
+
+async def _answering(live: LiveTurn[ServiceEvent]) -> AsyncGenerator[ServiceEvent]:
+    """A turn's events for the one that asked for it."""
+    async for event in live.follow():
+        if not isinstance(event, Began):
+            yield event
 
 
 async def _over() -> AsyncGenerator[ServiceEvent]:

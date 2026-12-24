@@ -6,6 +6,8 @@ import uuid
 import httpx2
 
 from enzo.brain import Message
+from enzo.brain.models import TextPart
+from enzo.steer import STEER_NOTE
 from enzo.store.repository import Store
 from tests.gateway.test_api import client, events, new_conversation, service
 from tests.subagents.fakes import RoutedBrain
@@ -115,4 +117,33 @@ async def test_a_second_window_follows_the_reply_and_stops_only_the_turn_it_saw(
         assert (await c.post(stop, json={"turn": now})).json() == {"stopping": True}
         assert events((await nxt).text)[-1][1]["stop"] == "cancelled"
         second.set()
-        assert (await c.get(f"/conversations/{cid}/live")).status_code == 404
+        over = await c.get(f"/conversations/{cid}/live")
+        assert events(over.text) == [("answered", {})]
+
+
+async def test_the_chat_says_which_message_joined_a_job(store: Store) -> None:
+    """A reopened app shows a message sent while Enzo worked as that, never as a new turn."""
+    sent = f"[sent 2026-12-23T12:00:00-08:00] {STEER_NOTE}"
+    parts = (TextPart(text="oat milk"), TextPart(text=sent))
+    cid = await store.create_conversation()
+    joined = Message(role="user", parts=parts)
+    told = [Message.user("buy milk"), Message.assistant("On it."), joined]
+    await store.save_turn(cid, messages=told)
+    async with client(service(store, {"m-main": RoutedBrain({})})) as c:
+        shown = (await c.get(f"/conversations/{cid}/messages")).json()
+        assert [m.get("joined", False) for m in shown] == [False, False, True]
+
+
+async def test_another_window_hears_what_was_asked_from_the_start(store: Store) -> None:
+    brain = RoutedBrain({HI: [Message.assistant("Hello.")]})
+    go = brain.hold(HI, 1)
+    async with client(service(store, {"m-main": brain})) as c:
+        cid, window = await busy(c, brain)
+        turn = (await c.get(f"/conversations/{cid}")).json()["turn"]
+        live = asyncio.create_task(c.get(f"/conversations/{cid}/live"))
+        await asyncio.sleep(0.05)
+        go.set()
+        began, *rest = events((await live).text)
+        asked = {"turn": turn, "messages": [turn], "origin": "user", "text": HI, "images": []}
+        assert began == ("began", asked)
+        assert rest == events(await window)

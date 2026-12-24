@@ -30,6 +30,7 @@ from enzo.agent.loop import (
 )
 from enzo.agent.service import (
     AlreadyAnswered,
+    Began,
     ConversationNotFoundError,
     ConversationService,
     ImageNotFoundError,
@@ -52,6 +53,7 @@ from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
+from enzo.steer import joined
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.store.turns import MAX_WAITING, LineFullError, NotTheSameMessageError
 from enzo.tools.focus import focused
@@ -497,10 +499,7 @@ def _line(router: APIRouter) -> None:
     def following(
         conversation_id: uuid.UUID, s: ServiceDep, messages: Annotated[int, Query(ge=0)] = 0
     ) -> AsyncIterator[ServiceEvent]:
-        found = s.follow(conversation_id, messages)
-        if found is None:
-            raise HTTPException(404, "Nothing runs in this chat.")
-        return found
+        return s.follow(conversation_id, messages)
 
     @router.get("/{conversation_id}/live", response_class=EventSourceResponse)
     async def live(
@@ -509,7 +508,7 @@ def _line(router: APIRouter) -> None:
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
         """The reply that runs, for a window that has read ``messages`` of the chat: from there
-        on, then as it happens."""
+        on, then as it happens. Nothing runs (it just ended): only ``answered``."""
         async for event in _shown_events(s, conversation_id, events):
             yield event
 
@@ -781,6 +780,8 @@ def _shown(
     """A stored message for the chat: each tool call carries its step in plain words (#40)
     and how long it took (#49)."""
     out = message.model_dump(mode="json")
+    if joined(message):  # sent while Enzo worked: it did not start a turn (ADR 0117)
+        out["joined"] = True
     for part, raw in zip(message.parts, out["parts"], strict=True):
         if isinstance(part, ToolCall):
             raw["label"] = label(part)
@@ -815,13 +816,26 @@ async def _used_after(
         return None
 
 
-def _line_event(event: Joined | TakenBack | AlreadyAnswered) -> ServerSentEvent:
+def _line_event(event: Began | Joined | TakenBack | AlreadyAnswered) -> ServerSentEvent:
     """What became of a message that waited in the line (ADR 0117)."""
     match event:
-        case Joined(message=message, turn=turn):  # sent while Enzo worked: it has it now
-            return ServerSentEvent(
-                event="joined", data={"message": str(message), "turn": str(turn)}
-            )
+        case Began(turn=turn, messages=messages, origin=origin, text=text, images=images):
+            data = {
+                "turn": str(turn),
+                "messages": [str(m) for m in messages],
+                "origin": origin,
+                "text": text,
+                "images": list(images),
+            }
+            return ServerSentEvent(event="began", data=data)
+        case Joined(message=message, turn=turn, text=text, images=images):
+            data = {
+                "message": str(message),
+                "turn": str(turn),
+                "text": text,
+                "images": list(images),
+            }
+            return ServerSentEvent(event="joined", data=data)
         case TakenBack():
             return ServerSentEvent(event="taken_back", data={})
         case AlreadyAnswered():  # the app reads the chat again
@@ -838,7 +852,7 @@ def _sse(  # noqa: PLR0911 - one return per event kind
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
-        case Joined() | TakenBack() | AlreadyAnswered():
+        case Began() | Joined() | TakenBack() | AlreadyAnswered():
             return _line_event(event)
         case TextDelta(text=text):
             return ServerSentEvent(event="text", data={"text": text})

@@ -3,6 +3,7 @@
 export * from "./accounts.ts";
 export * from "./chat.ts";
 export * from "./feed.ts";
+export { startsTurn } from "./live.ts";
 export * from "./logins.ts";
 export * from "./models.ts";
 export * from "./persona.ts";

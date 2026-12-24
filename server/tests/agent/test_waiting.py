@@ -2,6 +2,7 @@
 
 import uuid
 
+from enzo.agent.service import Began, Joined
 from enzo.brain import TextDelta
 from enzo.store.repository import Store
 from tests.agent.test_line import HI, chat_of, names, one, says, until
@@ -51,20 +52,73 @@ async def test_another_window_follows_a_reply_and_hears_nothing_twice(store: Sto
     assert read == 3
     stream = svc.follow(chat, read)
     whole = svc.follow(chat, 0)
-    assert stream is not None
-    assert whole is not None
     go.set()
     heard = [e async for e in stream]
     assert names(heard)[-1] == "TurnDone"
     assert "ToolFinished" not in names(heard)  # it is in the chat this window read
-    all_of_it = [e async for e in whole]
-    assert all_of_it == await reading
+    began, *all_of_it = [e async for e in whole]
+    assert isinstance(began, Began)  # it did not send the message, so it hears what was asked
+    assert (began.text, began.origin, began.turn in began.messages) == (HI, "user", True)
+    assert "Began" not in names(heard)  # it read the message already
+    assert all_of_it == await reading  # nor is the window that sent it told
     # Every word of the reply, once.
     assert [e for e in heard if isinstance(e, TextDelta)] == [
         e for e in all_of_it if isinstance(e, TextDelta)
     ]
     await idle(svc, chat)
-    assert svc.follow(chat, read) is None
+    assert names([e async for e in svc.follow(chat, read)]) == ["AlreadyAnswered"]
+
+
+async def test_a_message_for_later_never_holds_back_one_added_to_the_job(store: Store) -> None:
+    """Found in the app: "Joins this job after its current step" was not true behind one that
+    was sent for later, and a correction came after the job it was for."""
+    svc, brain = await working(store, *says("No museums then.", "In French.", "For Sam."))
+    go = brain.hold(HI, 2)
+    chat = await store.create_conversation()
+    reading = await in_step(svc, chat)
+    french, sam = uuid.uuid4(), uuid.uuid4()
+    await svc.send(chat, "the same in French", turn=french, later=True)
+    await svc.send(chat, "no museums")
+    await svc.send(chat, "for Sam", turn=sam)
+    assert [w.text for w in await svc.waiting(chat)] == [
+        "no museums",
+        "for Sam",
+        "the same in French",
+    ]
+    # Moved behind the one for later, it goes later too: the list is the order they go in.
+    await svc.reorder_waiting(chat, [french, sam])
+    waits = await svc.waiting(chat)
+    assert [(w.text, w.later) for w in waits][-2:] == [("for Sam", True), ("no museums", True)]
+    await svc.take_back(chat, waits[-1].id)
+    await svc.send(chat, "no museums")
+    await until(brain=brain, asked=2)
+    go.set()
+    assert "Joined" in names(await reading)
+    await idle(svc, chat)
+    assert [text for role, text in await chat_of(store, chat) if role == "user"] == [
+        HI,
+        "no museums",
+        "the same in French",
+        "for Sam",
+    ]
+
+
+async def test_a_window_that_read_a_joined_message_does_not_hear_it_again(store: Store) -> None:
+    """It would show the same message twice: once from the chat, once from the reply."""
+    svc, brain = await working(store, *says("With tea."))
+    go = brain.hold(HI, 2)
+    chat = await store.create_conversation()
+    reading = await in_step(svc, chat)
+    await svc.send(chat, "and tea")
+    await until(brain=brain, asked=2)
+    read = await store.history(chat)
+    assert [m.role for m in read] == ["user", "assistant", "tool", "user"]
+    late, early = svc.follow(chat, len(read)), svc.follow(chat, 1)
+    go.set()
+    assert "Joined" not in names([e async for e in late])
+    (joined,) = [e async for e in early if isinstance(e, Joined)]
+    assert joined.text == "and tea"  # the window has its words even if it never saw it wait
+    await reading
 
 
 async def test_a_late_stop_never_stops_the_next_turn(store: Store) -> None:

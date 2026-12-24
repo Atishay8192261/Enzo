@@ -783,6 +783,10 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     deletePlaybook: mock(async () => {}),
     revokeSessionApproval: mock(async () => {}),
     stop: mock(async () => false),
+    queue: mock(async () => {}),
+    takeBack: mock(async () => null),
+    reorderWaiting: mock(async () => {}),
+    live: () => events(),
     ...overrides,
   };
 }
@@ -907,9 +911,13 @@ export async function press(
   await settle(s);
 }
 
-export async function arrow(s: Screen, direction: "up" | "down" | "left" | "right") {
+export async function arrow(
+  s: Screen,
+  direction: "up" | "down" | "left" | "right",
+  modifiers?: { shift?: boolean },
+) {
   await act(async () => {
-    s.mockInput.pressArrow(direction);
+    s.mockInput.pressArrow(direction, modifiers);
   });
   await settle(s);
 }
