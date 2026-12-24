@@ -4,6 +4,7 @@ import type {
   HomeDeadline,
   HomeHappened,
   HomeNeed,
+  HomeSetup,
   HomeSuggestion,
   Panel,
   PanelBlock,
@@ -20,6 +21,7 @@ import {
 } from "./HomeBoard.tsx";
 import { PanelPreview, type PreviewClient, readPreview, refreshWords } from "./PanelPreview.tsx";
 import { homeOf, panelOf, suggestionOf } from "./places.testing.ts";
+import { fakeTab, signInFake } from "./signIn.testing.ts";
 
 afterEach(cleanup);
 
@@ -84,6 +86,7 @@ function fake(home: Home, more: Partial<HomeBoardClient> = {}): HomeBoardClient 
     cancelScheduled: vi.fn(),
     sessionApprovals: vi.fn(async () => []),
     revokeSessionApproval: vi.fn(),
+    ...signInFake(),
     ...more,
   } as unknown as HomeBoardClient;
 }
@@ -102,7 +105,8 @@ board.element = (client: HomeBoardClient, props: Partial<Parameters<typeof HomeB
     onSeen={() => {}}
     onOpenChat={() => {}}
     onOpenNeed={() => {}}
-    onOpenSettings={() => {}}
+    onOpenAccounts={() => {}}
+    onGoogleSetup={() => {}}
     onWrite={() => {}}
     onStartIdea={async () => true}
     onIdeasChange={() => {}}
@@ -196,14 +200,40 @@ describe("Home's bands (ADR 0101)", () => {
     expect(screen.getByRole("region", { name: "New panel" })).toBeTruthy();
   });
 
-  it("opens the setup step in Settings", async () => {
-    const onOpenSettings = vi.fn();
-    board(fake(homeOf({ setup: { step: "google", text: "Connect Google.", connect: [] } })), {
-      onOpenSettings,
+  it("signs in to Google from the setup card, and says so when the card is gone (ADR 0130)", async () => {
+    const { tab, open } = fakeTab();
+    const signIn = signInFake();
+    let step: HomeSetup | null = { step: "google", text: "Connect Google.", connect: [] };
+    const onAccounts = vi.fn();
+    board(fake(homeOf(), { ...signIn, home: vi.fn(async () => homeOf({ setup: step })) }), {
+      onAccounts,
     });
     fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
-    // Google signs in under Accounts, like every sign-in.
-    expect(onOpenSettings).toHaveBeenCalledWith("Accounts");
+    await screen.findByText(/Finish signing in with Google in the new tab/);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/1");
+    step = null;
+    signIn.finish();
+    await waitFor(
+      () => expect(screen.queryByRole("region", { name: "Enzo can do more" })).toBeNull(),
+      { timeout: 4000 },
+    );
+    expect(screen.getByText("Signed in to Google as ada@example.com.")).toBeTruthy();
+    expect(onAccounts).toHaveBeenCalled();
+  });
+
+  it("offers ChatGPT in one press where no model is connected, and the other accounts beside it", async () => {
+    const { tab } = fakeTab();
+    const onOpenAccounts = vi.fn();
+    board(fake(homeOf({ setup: { step: "model", text: "Connect a model.", connect: [] } })), {
+      onOpenAccounts,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with ChatGPT" }));
+    await screen.findByText("Finish signing in with ChatGPT in the new tab.");
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/chatgpt/1");
+    expect(onOpenAccounts).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use another account or an API key" }));
+    expect(onOpenAccounts).toHaveBeenCalledTimes(1);
   });
 
   it("Needs you: keycap cards open the chat at the approval, and a web address in a new tab", async () => {
@@ -295,7 +325,8 @@ describe("Home's bands (ADR 0101)", () => {
         onSeen={() => {}}
         onOpenChat={() => {}}
         onOpenNeed={() => {}}
-        onOpenSettings={() => {}}
+        onOpenAccounts={() => {}}
+        onGoogleSetup={() => {}}
         onWrite={() => {}}
         onStartIdea={async () => true}
         onIdeasChange={() => {}}
@@ -328,7 +359,8 @@ describe("Home's bands (ADR 0101)", () => {
           onSeen={() => {}}
           onOpenChat={() => {}}
           onOpenNeed={() => {}}
-          onOpenSettings={() => {}}
+          onOpenAccounts={() => {}}
+          onGoogleSetup={() => {}}
           onWrite={() => {}}
           onStartIdea={async () => true}
           onIdeasChange={() => {}}
@@ -446,7 +478,7 @@ describe("Home cards that come to you (ADR 0102)", () => {
     expect(onSend).toHaveBeenLastCalledWith("Plain");
   });
 
-  it("opens Settings from a connection card, and × dismisses it at once", async () => {
+  it("signs in from a connection card, and × dismisses it at once", async () => {
     const client = fake(
       homeOf({
         setup: {
@@ -471,18 +503,21 @@ describe("Home cards that come to you (ADR 0102)", () => {
         },
       }),
     );
-    const onOpenSettings = vi.fn();
-    board(client, { onOpenSettings });
+    const { tab } = fakeTab();
+    const onOpenAccounts = vi.fn();
+    board(client, { onOpenAccounts });
     const card = await screen.findByRole("region", { name: "Connect Google" });
     expect(screen.queryByRole("region", { name: "Enzo can do more" })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Connect" }));
-    expect(onOpenSettings).toHaveBeenCalledWith("Connections");
+    await within(card).findByText(/Finish signing in with Google in the new tab/);
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/1");
+    expect(onOpenAccounts).not.toHaveBeenCalled();
     fireEvent.click(
       within(screen.getByRole("region", { name: "Connect a model" })).getByRole("button", {
         name: "Connect",
       }),
     );
-    expect(onOpenSettings).toHaveBeenCalledWith("Accounts");
+    expect(onOpenAccounts).toHaveBeenCalledTimes(1);
     fireEvent.click(within(card).getByRole("button", { name: /^Dismiss/ }));
     expect(screen.queryByRole("region", { name: "Connect Google" })).toBeNull();
     await waitFor(() => expect(client.dismissConnect).toHaveBeenCalledWith("google"));
@@ -544,7 +579,8 @@ describe("Home cards that come to you (ADR 0102)", () => {
             onSeen={() => {}}
             onOpenChat={() => {}}
             onOpenNeed={() => {}}
-            onOpenSettings={() => {}}
+            onOpenAccounts={() => {}}
+            onGoogleSetup={() => {}}
             onWrite={() => {}}
             onStartIdea={async () => true}
             onIdeasChange={() => {}}
@@ -1160,26 +1196,35 @@ describe("the weather panel (ADR 0101)", () => {
 });
 
 describe("the calendar and inbox panels", () => {
-  it("ask to connect Google, which opens Settings → Accounts", async () => {
-    const onOpenSettings = vi.fn();
+  it("sign in to Google right there, and no card asks for it a third time", async () => {
+    const { tab } = fakeTab();
+    const google = {
+      service: "google" as const,
+      label: "Google",
+      reason: "read your email",
+      text: "Connect Google so Enzo can read your email.",
+      settings_section: "accounts",
+    };
     board(
       fake(
         homeOf({
+          setup: { step: null, text: null, connect: [google] },
           panels: [
             panelOf("calendar", "Calendar", { icon: "calendar", asks: "google" }),
             panelOf("inbox", "Inbox", { icon: "mail", asks: "google" }),
           ],
         }),
       ),
-      { onOpenSettings },
     );
     const calendar = await screen.findByRole("region", { name: "Calendar" });
     expect(within(calendar).getByText("See today's events here.")).toBeTruthy();
     const inbox = screen.getByRole("region", { name: "Inbox" });
     expect(within(inbox).getByText("See your newest unread mail here.")).toBeTruthy();
     expect(within(inbox).queryByText("No unread mail.")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Connect Google" })).toBeNull();
     fireEvent.click(within(inbox).getByRole("button", { name: "Connect Google" }));
-    expect(onOpenSettings).toHaveBeenCalledWith("Accounts");
+    await within(inbox).findByText(/Finish signing in with Google in the new tab/);
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/1");
   });
 
   it("show the rows, the unread count, and a plain line when there is nothing", async () => {

@@ -53,7 +53,6 @@ import {
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
-  signInWithTavily,
   TEMPORARY_SIGN,
   type TrashClient,
   tipFor,
@@ -780,19 +779,6 @@ export function App({
     startLogin: (provider) => setLogin({ provider, card }),
     askSecret: (what, submit) => setLogin({ provider: "", card, what, secret: { submit } }),
     signInWithGoogle: (access) => googleSignIn(access, card),
-    signInWithTavily: async () => {
-      card.show("Opening your browser to sign in with Tavily…");
-      const result = await cancellable((signal) =>
-        signInWithTavily(client, {
-          signal,
-          open: openUrl,
-          waiting: (url) => card.show(finishWords("Tavily", url)),
-        }),
-      );
-      if (!result.ok) return notSignedIn(result);
-      accountsChanged();
-      return result.text;
-    },
     ownGoogleSetup: () => {
       setLogin({ provider: "google", card, google: "full" });
       return `Your own Google setup takes about 2 minutes, once. Follow the steps, then paste the client ID and secret below (the client file works too):\n${GOOGLE_SETUP_DOC}`;

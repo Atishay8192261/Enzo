@@ -217,14 +217,11 @@ function client(overrides: Partial<Client> = {}): Client {
     startGoogleSignIn: none,
     googleSignIn: none,
     setGoogleClient: vi.fn(none),
-    startTavilySignIn: none,
-    tavilySignIn: none,
     startGitHubSignIn: none,
     gitHubSignIn: none,
     cancelGitHubSignIn: none,
     cancelChatGPTSignIn: none,
     cancelGoogleSignIn: none,
-    cancelTavilySignIn: none,
     health: async () => ({ status: "ok", version: "1", env: "test" }),
     brains: async () => [],
     createConversation: async () => conversation,
@@ -1465,7 +1462,7 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(await within(panel).findByRole("region", { name: "Logins" })).toBeTruthy();
   });
 
-  it("always opens on the first page, and Connect a model account lands on Accounts", async () => {
+  it("always opens on the first page, and another model account is connected in Accounts", async () => {
     const offline = [
       {
         name: "sonnet",
@@ -1484,7 +1481,9 @@ describe("Settings, one section at a time (ADR 0074)", () => {
     expect(within(again).queryByRole("region", { name: "Spending" })).toBeNull();
     expect(within(again).getByRole("button", { name: "Spending" })).toBeTruthy();
     fireEvent.click(within(again).getByRole("button", { name: "Close" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Connect a model account" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use another account or an API key" }),
+    );
     const connect = await screen.findByRole("dialog", { name: "Settings" });
     expect(within(connect).getByRole("region", { name: "Accounts" })).toBeTruthy();
   });

@@ -12,15 +12,10 @@ import {
   tipFor,
   toolsWord,
 } from "@enzo/chat";
-import type {
-  Connector,
-  ConnectorPreview,
-  ConnectorSpec,
-  GatewayClient,
-  ProviderConnection,
-} from "@enzo/sdk";
+import type { Connector, ConnectorPreview, ConnectorSpec, ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
+import { type SignInClient, SignInNotice, useSignIn } from "./SignIn.tsx";
 import { blankTab, SignInLink, sendTo } from "./SignInTab.tsx";
 
 /** The words typed for where the server is: a URL, or a command line (split at spaces;
@@ -44,8 +39,8 @@ export function specOf(name: string, where: string, keyGoes: string): ConnectorS
 export const UNCLOSED = "A quote is not closed: close it, or remove it.";
 
 /**
- * The accounts the reference app lists beside its services (ADR 0109). Enzo connects them in Settings > Accounts,
- * with their own sign-ins, so a row here says whether one is connected and opens Accounts.
+ * The accounts the reference app lists beside its services (ADR 0109), each with its own sign-in, right here
+ * (ADR 0130). Signing out is in Settings > Accounts.
  * Microsoft 365 and Slack are not here: Enzo cannot connect them yet.
  */
 export const ACCOUNT_ROWS = [
@@ -63,6 +58,7 @@ export function firstTab(connectors: Connector[], accounts: ProviderConnection[]
   return connectors.length > 0 || account ? "connected" : "suggested";
 }
 
+const NONE: ProviderConnection[] = [];
 const CANCELLED = "Sign-in cancelled. Nothing was added.";
 
 const STATE: Record<Connector["state"], string> = {
@@ -80,15 +76,19 @@ const STATE: Record<Connector["state"], string> = {
 export function Connectors({
   client,
   onOpenAccounts,
+  onGoogleSetup,
+  onAccounts,
 }: {
-  /** With `connections`, Google and GitHub show as rows too (ADR 0109). */
-  client: ConnectorsClient & Partial<Pick<GatewayClient, "connections">>;
-  /** Open Settings > Accounts, where Google and GitHub are connected. */
+  client: ConnectorsClient & SignInClient;
+  /** Open Settings > Accounts, to check or sign out of Google and GitHub, which show as rows here
+   * too (ADR 0109). Without it they don't. */
   onOpenAccounts?: () => void;
+  /** This Enzo has no Google sign-in app: opens the steps to make one. */
+  onGoogleSetup?: () => void;
+  /** Google or GitHub was connected here. */
+  onAccounts?: () => void;
 }) {
   const [all, setAll] = useState<Connector[] | null>(null);
-  /** Accounts (Google, GitHub): null until read, [] when they can't be. */
-  const [accounts, setAccounts] = useState<ProviderConnection[] | null>(null);
   /** The reference app's two tabs: what is connected, and what could be. Chosen once both lists are in. */
   const [tab, setTab] = useState<ConnectionsTab | null>(null);
   const [name, setName] = useState("");
@@ -115,12 +115,22 @@ export function Connectors({
       .then(setAll, (e: unknown) => setError(`Couldn't load your connectors: ${reasonOf(e)}`));
   }, [client]);
   useEffect(load, [load]);
+  const account = useSignIn(client, {
+    onChange: onAccounts,
+    onSignedIn: (_, text) => {
+      setDone(text);
+      setTab("connected"); // where it now shows
+    },
+    onGoogleSetup: () => onGoogleSetup?.(),
+  });
   // A boolean, not the callback: App passes a new arrow on every render, which must not reload.
   const canOpenAccounts = onOpenAccounts !== undefined;
+  const readAccounts = account.refresh;
   useEffect(() => {
-    if (!client.connections || !canOpenAccounts) return setAccounts([]);
-    client.connections().then(setAccounts, () => setAccounts([])); // the rows are extras
-  }, [client, canOpenAccounts]);
+    if (canOpenAccounts) void readAccounts();
+  }, [readAccounts, canOpenAccounts]);
+  /** Accounts (Google, GitHub): null until read, [] when they can't be: the rows are extras. */
+  const accounts = account.rows ?? (account.unread || !canOpenAccounts ? NONE : null);
   useEffect(() => {
     // A list that could not be read still lets the user pick a tab (its error is shown).
     if (tab === null && accounts !== null && (all !== null || error !== null))
@@ -424,11 +434,16 @@ export function Connectors({
                     <button
                       type="button"
                       className="pill-step needs"
-                      aria-label={`Set up ${r.label} in Accounts`}
-                      onClick={onOpenAccounts}
+                      aria-label={`Connect ${r.label}`}
+                      disabled={busy || account.busy !== null}
+                      onClick={() => {
+                        setDone(null);
+                        account.signIn[r.provider]();
+                      }}
                     >
-                      Set up
+                      Connect
                     </button>
+                    {account.noticeFor === r.provider && <SignInNotice notice={account.notice} />}
                   </li>
                 ))}
               </ul>

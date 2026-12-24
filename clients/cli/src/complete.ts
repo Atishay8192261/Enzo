@@ -84,7 +84,9 @@ function argumentsFor(
     case "/login":
       return [
         ["chatgpt", "your ChatGPT plan pays, no key needed"],
-        ...connections.map((c): [string, string] => [c.provider, loginNote(c)]),
+        ...connections
+          .filter((c) => c.provider !== "tavily") // listed only to sign out of it (ADR 0130)
+          .map((c): [string, string] => [c.provider, loginNote(c)]),
         ...(connections.some((c) => c.methods.includes("google"))
           ? [["google read", "Gmail and Calendar, reading only"] as [string, string]]
           : []),
@@ -99,9 +101,6 @@ function argumentsFor(
           : []),
         ...(connections.some((c) => c.methods.includes("github"))
           ? [["github token", "paste a personal access token instead"] as [string, string]]
-          : []),
-        ...(connections.some((c) => c.methods.includes("tavily"))
-          ? [["tavily key", "paste an API key instead"] as [string, string]]
           : []),
       ];
     case "/logout":
@@ -128,7 +127,6 @@ function argumentsFor(
 function loginNote(c: ProviderConnection): string {
   if (c.connected) return `connected · ${accountName(c)}`;
   if (c.methods.includes("github")) return "sign in with GitHub in your browser";
-  if (c.methods.includes("tavily")) return "sign in with Tavily in your browser: more web searches";
   return c.models.length > 0 ? "API key" : (c.purpose ?? "API key");
 }
 

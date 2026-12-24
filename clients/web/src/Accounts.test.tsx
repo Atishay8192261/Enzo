@@ -19,6 +19,10 @@ async function leave(verb: string, question: string) {
   );
 }
 
+/** Open an account's key box: none is open until asked for. */
+const openKey = async (name: string | RegExp) =>
+  fireEvent.click(await screen.findByRole("button", { name }));
+
 function row(provider: string, connected: boolean): ProviderConnection {
   return {
     provider,
@@ -57,7 +61,6 @@ function fake(
     checkConnection: async () => ({ ok: true, detail: null }),
     cancelChatGPTSignIn: vi.fn(),
     cancelGoogleSignIn: vi.fn(),
-    cancelTavilySignIn: vi.fn(),
     startChatGPTSignIn: vi.fn(async () => ({
       login_id: "l1",
       url: "http://127.0.0.1:8787/auth/chatgpt/l1",
@@ -94,16 +97,6 @@ function fake(
     },
     setGoogleClient: vi.fn(async () => {}),
     forgetGoogleClient: vi.fn(async () => {}),
-    startTavilySignIn: vi.fn(async () => ({
-      login_id: "t1",
-      url: "http://127.0.0.1:8787/auth/tavily/t1",
-    })),
-    tavilySignIn: async () => {
-      rows = rows.map((r) =>
-        r.provider === "tavily" ? { ...r, connected: true, method: "tavily" } : r,
-      );
-      return { status: "connected" as const, message: "Signed in with Tavily." };
-    },
     startGitHubSignIn: vi.fn(async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",
@@ -178,6 +171,7 @@ describe("Accounts", () => {
     ["maps", "Google bills Maps to your own project", "docs/connectors/maps.md"],
   ])("says why %s takes a key, and where to get one", async (provider, why, page) => {
     render(<Accounts client={fake({}, [row(provider, false)])} />);
+    await openKey(/^Connect/);
     expect(await screen.findByText(new RegExp(why))).toBeTruthy();
     const link = screen.getByRole<HTMLAnchorElement>("link", { name: "Get a key" });
     expect(link.href).toContain(page);
@@ -185,16 +179,44 @@ describe("Accounts", () => {
   });
 
   it("gives no reason for a key where signing in works, and nothing once connected", async () => {
-    render(<Accounts client={fake({}, [row("openai", false), row("xai", true)])} />);
+    const openai = { ...row("openai", false), methods: ["chatgpt", "api_key"] };
+    render(<Accounts client={fake({}, [openai, row("xai", true)])} />);
+    await openKey("Use an API key instead");
     const link = await screen.findByRole<HTMLAnchorElement>("link", { name: "Get a key" });
     expect(link.href).toBe("https://platform.openai.com/api-keys");
     expect(screen.queryByText(/so it takes a key/)).toBeNull();
   });
 
+  it("shows no key box until one is asked for, then one at a time", async () => {
+    const openai = { ...row("openai", false), methods: ["chatgpt", "api_key"] };
+    const github = { ...row("github", false), methods: ["github", "api_key"] };
+    // One this app has no name for yet: it works all the same.
+    const all = [row("anthropic", false), openai, row("xai", false), github, row("newai", false)];
+    render(<Accounts client={fake({}, all)} />);
+    await screen.findByRole("button", { name: "Continue with ChatGPT" });
+
+    expect(document.querySelectorAll("input")).toHaveLength(0);
+    expect(screen.queryByText("Not connected")).toBeNull(); // its button says so
+    expect(screen.queryByRole("link", { name: "Get a key" })).toBeNull();
+    for (const name of ["Connect Anthropic", "Connect xAI", "Connect newai"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(document.querySelectorAll("input")).toHaveLength(1);
+    }
+    expect(screen.getByLabelText("newai API key")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use an API key instead" }));
+    expect(screen.getByLabelText("openai API key")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use a token instead" }));
+    expect(screen.getByLabelText("GitHub personal access token")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.querySelectorAll("input")).toHaveLength(0);
+  });
+
   it("connects with a password field and clears it at once", async () => {
     const client = fake();
     render(<Accounts client={client} />);
+    await openKey("Connect xAI");
     const field = await screen.findByLabelText<HTMLInputElement>("xai API key");
+    expect(document.activeElement).toBe(field); // ready to paste
     expect(field.type).toBe("password");
     expect(field.autocomplete).toBe("off");
     fireEvent.change(field, { target: { value: `  ${KEY}\n` } });
@@ -211,6 +233,7 @@ describe("Accounts", () => {
       throw new Error("/connections/xai failed: HTTP 422: xai rejected this key");
     });
     render(<Accounts client={fake({ connect })} />);
+    await openKey("Connect xAI");
     const field = await screen.findByLabelText("xai API key");
     fireEvent.change(field, { target: { value: KEY } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
@@ -277,7 +300,7 @@ describe("Accounts", () => {
     await leave("Disconnect", "Disconnect Anthropic?");
     await screen.findByText("Disconnected Anthropic. Its API key was deleted from this computer.");
     expect(client.disconnect).toHaveBeenCalledWith("anthropic");
-    await screen.findByLabelText("anthropic API key");
+    await screen.findByRole("button", { name: "Connect Anthropic" });
   });
 
   it("signing out of ChatGPT says whether OpenAI ended the session (#47)", async () => {
@@ -481,22 +504,18 @@ describe("Accounts", () => {
       {
         chatGPTSignIn: pending as unknown as AccountsClient["chatGPTSignIn"],
         googleSignIn: pending,
-        tavilySignIn: pending,
         cancelChatGPTSignIn: cancelled() as unknown as AccountsClient["cancelChatGPTSignIn"],
         cancelGoogleSignIn: cancelled(),
-        cancelTavilySignIn: cancelled(),
       },
       [
         { ...row("openai", false), methods: ["chatgpt", "api_key"] },
         { ...googleRow(), sign_in_app: "enzo" },
-        { ...row("tavily", false), models: [], methods: ["tavily", "api_key"] },
       ],
     );
     render(<Accounts client={client} />);
     for (const [name, cancel, id] of [
       ["ChatGPT", client.cancelChatGPTSignIn, "l1"],
       ["Google", client.cancelGoogleSignIn, "g1"],
-      ["Tavily", client.cancelTavilySignIn, "t1"],
     ] as const) {
       tab.close.mockClear();
       const start = await screen.findByRole("button", { name: `Continue with ${name}` });
@@ -512,9 +531,7 @@ describe("Accounts", () => {
     open.mockRestore();
   });
 
-  it("signs in with Tavily in one click, keeps the key as the other way, and signs out honestly", async () => {
-    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
-    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+  it("lets whoever connected Tavily before sign out of it, honestly", async () => {
     const client = fake(
       {
         disconnect: async () => ({
@@ -524,20 +541,13 @@ describe("Accounts", () => {
           remote_failure: null,
         }),
       },
-      [{ ...row("tavily", false), models: [], methods: ["tavily", "api_key"] }],
+      [{ ...row("tavily", true), method: "tavily", models: [], methods: ["tavily", "api_key"] }],
     );
     render(<Accounts client={client} />);
-    const button = await screen.findByRole("button", { name: "Continue with Tavily" });
-    expect(screen.getByLabelText("tavily API key")).toBeTruthy();
-    fireEvent.click(button);
-    expect(open).toHaveBeenCalledWith("about:blank", "_blank"); // inside the click: not blocked
-    await waitFor(() => expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/tavily/t1"));
-    await screen.findByText("Signed in with Tavily.", {}, { timeout: 3000 });
-    expect(screen.getByText("Connected").getAttribute("title")).toBe("Tavily sign-in");
     await leave("Sign out", "Sign out of Tavily?");
     const said = await screen.findByText(/Enzo had no way to ask Tavily/);
     expect(said.textContent).toContain("delete the key named mcp_auth_default");
-    open.mockRestore();
+    expect(screen.queryByRole("button", { name: "Continue with Tavily" })).toBeNull();
   });
 
   it("offers your own Google setup, and going back to Enzo's", async () => {
@@ -658,6 +668,7 @@ describe("Accounts", () => {
       rows,
     );
     render(<Accounts client={client} />);
+    await openKey("Use a token instead");
     const pat = (await screen.findByLabelText("GitHub personal access token")) as HTMLInputElement;
     expect(pat.type).toBe("password");
     expect(pat.autocomplete).toBe("off");
@@ -728,6 +739,7 @@ describe("Accounts", () => {
       tools: ["github"],
     };
     const { rerender } = render(<Accounts client={fake({}, [fallbackOnly])} />);
+    await openKey("Connect GitHub");
     await screen.findByLabelText("GitHub personal access token");
     expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull();
 

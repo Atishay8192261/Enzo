@@ -40,6 +40,7 @@ import { Library } from "./Library.tsx";
 import { Markdown, safeUrl } from "./Markdown.tsx";
 import { type PanelActions, PanelCard } from "./Panel.tsx";
 import { RunningNow } from "./Running.tsx";
+import { ConnectHere, ConnectModel, type SignInClient, type SignInTo } from "./SignIn.tsx";
 import { LONG_PRESS_MS, type MenuTarget } from "./Thread.tsx";
 import { WidgetGrid } from "./WidgetGrid.tsx";
 
@@ -64,7 +65,8 @@ export type HomeBoardClient = Pick<
   FilesClient &
   LibraryClient &
   RunningClient &
-  ApprovalsClient;
+  ApprovalsClient &
+  SignInClient;
 
 /** Home is read at most this often, whatever arrives (ADR 0101 #3). */
 export const HOME_EVERY_MS = 1000;
@@ -235,7 +237,9 @@ export function HomeBoard({
   onSeen,
   onOpenChat,
   onOpenNeed,
-  onOpenSettings,
+  onOpenAccounts,
+  onGoogleSetup,
+  onAccounts,
   onWrite,
   onStartIdea,
   onIdeasChange,
@@ -258,7 +262,12 @@ export function HomeBoard({
   onOpenChat: (id: string) => void;
   /** A Needs you card that opens a chat opens it at its approval. */
   onOpenNeed: (opens: HomeOpens) => void;
-  onOpenSettings: (to: "Accounts" | "Connections") => void;
+  /** Settings > Accounts: a model account that takes a key. */
+  onOpenAccounts: () => void;
+  /** This Enzo has no Google sign-in app: opens the steps to make one. */
+  onGoogleSetup: () => void;
+  /** An account was connected here. */
+  onAccounts?: () => void;
   /** Puts words in the message box, to read and send. */
   onWrite: (text: string) => void;
   onStartIdea: (text: string) => Promise<boolean>;
@@ -277,6 +286,8 @@ export function HomeBoard({
   const [home, setHome] = useState<Home | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /** The account just connected here: its card goes away, so its words show on top. */
+  const [connected, setConnected] = useState<string | null>(null);
   // Arrange mode: the widgets show grips, a size switch and Hide.
   const [arranging, setArranging] = useState(false);
   const last = useRef(0);
@@ -459,9 +470,9 @@ export function HomeBoard({
               ? "See today's events here."
               : "See your newest unread mail here."}
           </p>
-          <button type="button" className="wide-cell" onClick={() => onOpenSettings("Accounts")}>
+          <ConnectHere {...signIn} to="google" className="wide-cell">
             Connect Google
-          </button>
+          </ConnectHere>
         </div>
       )}
       {panel.key === "weather" && panel.asks === "location" && (
@@ -542,6 +553,17 @@ export function HomeBoard({
     }
   };
 
+  /** What each sign-in button on Home needs. */
+  const signIn = {
+    client,
+    onGoogleSetup,
+    onSignedIn: (_: SignInTo, text: string) => setConnected(text),
+    onChange: () => {
+      onAccounts?.();
+      request();
+    },
+  };
+
   const openMenu = (el: HTMLElement, text: string) => {
     const r = el.getBoundingClientRect();
     if (!text.trim()) return;
@@ -577,7 +599,9 @@ export function HomeBoard({
 
   const setup = home.setup;
   const first = setup?.step && setup.text ? setup : null;
-  const connect = setup?.connect ?? [];
+  // The calendar and inbox ask for Google themselves, right where the mail or the events will be.
+  const panelAsks = onHome.some((p) => p.asks === "google");
+  const connect = (setup?.connect ?? []).filter((c) => c.service !== "google" || !panelAsks);
   return (
     <>
       {error && (
@@ -590,19 +614,24 @@ export function HomeBoard({
           {note ?? stuck}
         </p>
       )}
+      {connected && (
+        <p className="hcard muted" role="status">
+          {connected}
+        </p>
+      )}
       {(first || connect.length > 0) && (
         <Band label="Set up">
           {first && (
             <section className="hcard setup" aria-label="Enzo can do more" {...menu()}>
               <h2 className="display">Enzo can do more</h2>
               <p>{first.text}</p>
-              <button
-                type="button"
-                className="wide-cell"
-                onClick={() => onOpenSettings("Accounts")}
-              >
-                {first.step === "model" ? "Connect a model account" : "Connect Google"}
-              </button>
+              {first.step === "model" ? (
+                <ConnectModel {...signIn} className="wide-cell" onOther={onOpenAccounts} />
+              ) : (
+                <ConnectHere {...signIn} to="google" className="wide-cell">
+                  Connect Google
+                </ConnectHere>
+              )}
             </section>
           )}
           {connect.map((c) => (
@@ -610,9 +639,8 @@ export function HomeBoard({
               key={c.service}
               connect={c}
               menu={menu(c.text)}
-              onConnect={() =>
-                onOpenSettings(c.settings_section === "accounts" ? "Accounts" : "Connections")
-              }
+              signIn={signIn}
+              onOther={onOpenAccounts}
               onDismiss={() => void dismissConnect(c)}
             />
           ))}
@@ -988,30 +1016,47 @@ function Emphasis({ text, words }: { text: string; words: string[] }) {
 function ConnectCard({
   connect,
   menu,
-  onConnect,
+  signIn,
+  onOther,
   onDismiss,
 }: {
   connect: HomeConnect;
   menu: CardMenu;
-  onConnect: () => void;
+  signIn: Pick<
+    Parameters<typeof ConnectHere>[0],
+    "client" | "onChange" | "onSignedIn" | "onGoogleSetup"
+  >;
+  /** A model account other than ChatGPT. */
+  onOther: () => void;
   onDismiss: () => void;
 }) {
+  const dismiss = (
+    <button
+      type="button"
+      className="x"
+      aria-label={`Dismiss: connect ${connect.label}`}
+      onClick={onDismiss}
+    >
+      ×
+    </button>
+  );
   return (
     <section className="hcard connect" aria-label={`Connect ${connect.label}`} {...menu}>
       <p className="text">
         <Emphasis text={connect.text} words={[connect.label, connect.reason]} />
       </p>
-      <button type="button" className="keycap" onClick={onConnect}>
-        Connect
-      </button>
-      <button
-        type="button"
-        className="x"
-        aria-label={`Dismiss: connect ${connect.label}`}
-        onClick={onDismiss}
-      >
-        ×
-      </button>
+      {connect.service === "model" ? (
+        <>
+          <button type="button" className="keycap" onClick={onOther}>
+            Connect
+          </button>
+          {dismiss}
+        </>
+      ) : (
+        <ConnectHere {...signIn} to={connect.service} className="keycap" beside={dismiss}>
+          Connect
+        </ConnectHere>
+      )}
     </section>
   );
 }

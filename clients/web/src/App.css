@@ -730,8 +730,46 @@ button.link {
   border: 1px solid var(--line);
   background: var(--glass-strong);
 }
+.account-head > .pill-step.needs {
+  height: 32px;
+  min-width: 88px;
+  justify-content: center;
+}
+.account > button.link {
+  margin-top: 8px;
+  font-size: 13px;
+}
 .account .get-a-key {
   margin: 6px 0 0;
+}
+/* How a sign-in goes, under the button that started it, on any screen (ADR 0130). */
+.sign-in-notice {
+  flex-basis: 100%;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--glass);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.sign-in-notice[role="alert"] {
+  color: var(--bad);
+}
+.sign-in-notice a {
+  color: inherit;
+}
+.sign-in-notice input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--glass-strong);
 }
 /* Sections under the accounts: images and videos (the daily limit), code projects. */
 .settings {
@@ -874,13 +912,14 @@ button.link {
 /* One-click services (#230 D13): the name at the left, a small solid Connect pill at the right. */
 .popular-connector {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 .popular-connector > .pill-step.needs {
   height: 32px;
-  min-width: 88px; /* Set up and Connect line up as one column */
+  min-width: 88px; /* every Connect lines up as one column */
   justify-content: center;
   text-align: center;
   flex: none;
@@ -983,10 +1022,8 @@ button.chatgpt:hover:not(:disabled) {
 [data-theme="dark"] button.chatgpt:hover:not(:disabled) {
   background: #e8e8e8;
 }
-/* Neutral "Continue with Google" and "Continue with Tavily" buttons: outlined, like the
- * account's own sign-in pages. */
-button.google,
-button.tavily {
+/* A neutral "Continue with Google" button: outlined, like Google's own sign-in pages. */
+button.google {
   width: 100%;
   padding: 9px 12px;
   border-radius: 999px;
@@ -995,18 +1032,15 @@ button.tavily {
   color: #1f1f1f;
   font-weight: 600;
 }
-button.google:hover:not(:disabled),
-button.tavily:hover:not(:disabled) {
+button.google:hover:not(:disabled) {
   background: #f2f2f2;
 }
-[data-theme="dark"] button.google,
-[data-theme="dark"] button.tavily {
+[data-theme="dark"] button.google {
   background: #131314;
   border-color: #8e918f;
   color: #e3e3e3;
 }
-[data-theme="dark"] button.google:hover:not(:disabled),
-[data-theme="dark"] button.tavily:hover:not(:disabled) {
+[data-theme="dark"] button.google:hover:not(:disabled) {
   background: #222;
 }
 button.github {
