@@ -83,9 +83,20 @@ from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
+from enzo.steer import STEER_NOTE, last_turn
 from enzo.store.repository import ApprovalError, ConversationInfo, Recalled, Store
 from enzo.store.schema import ApprovalRow
-from enzo.store.turns import ANSWER, GOES_ON, RESUME, Asked, BusyError, Ended, Job, Turns
+from enzo.store.turns import (
+    ANSWER,
+    GOES_ON,
+    RESUME,
+    Asked,
+    BusyError,
+    Ended,
+    Job,
+    TakenBackError,
+    Turns,
+)
 from enzo.today import user_today
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
@@ -157,7 +168,34 @@ class AlreadyAnswered:
     """The message was sent again and its turn is over: the chat holds how it ended."""
 
 
-type ServiceEvent = AgentEvent | TurnFailed | AlreadyAnswered | BrowserInUse | ComputerInUse
+@dataclass(frozen=True, slots=True)
+class Joined:
+    """A message sent while a turn ran is in it now: ``turn`` answers it."""
+
+    message: uuid.UUID
+    turn: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
+class TakenBack:
+    """The user took the message back before Enzo had it."""
+
+
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """A message of the user's that waits in its chat's line."""
+
+    id: uuid.UUID
+    text: str = field(repr=False)
+    images: tuple[str, ...]
+    since: datetime
+    #: "Send later": it goes when the work that runs is over, not into it.
+    later: bool
+
+
+type ServiceEvent = (
+    AgentEvent | TurnFailed | AlreadyAnswered | Joined | TakenBack | BrowserInUse | ComputerInUse
+)
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
 #: user's own message run again after the sign-in it waited for (ADR 0088).
@@ -165,6 +203,8 @@ type Origin = Literal["user", "schedule", "brief", "handoff", "watch", "signin"]
 #: Enzo's own turns that are pointless once something else runs in the chat: helpers' reports ride
 #: with the user's message instead, and a newer message replaces the one that waited for a sign-in.
 _NEVER_WAITS: frozenset[Origin] = frozenset({"handoff", "signin"})
+#: Whose turns the user's messages join while they run (ADR 0117).
+STEERED: frozenset[Origin] = frozenset({"user", "brief", "signin"})
 #: How the row of a turn ends, by why the turn stopped (every other stop: done).
 _ENDS: Mapping[StopReason, Ended] = {"cancelled": "stopped", "brain_failure": "failed"}
 #: A turn cut off by this many crashes is not tried again: one bad turn never keeps Enzo down.
@@ -229,6 +269,8 @@ class _Saved:
     compactions: int = 0
     #: The chat holds the turn's message.
     kept: bool = False
+    #: How many messages the chat held after the last save.
+    held: int = 0
     #: The new message's position in the prompt, and who wrote it, until it is saved.
     marked: tuple[int, Origin] | None = None
     #: The same for what recall put in that message's prompt (ADR 0084).
@@ -333,6 +375,8 @@ class ConversationService:
         self._stops: dict[uuid.UUID, asyncio.Event] = {}
         #: The words each running turn is saying (ADR 0116).
         self._saying: dict[uuid.UUID, _Said] = {}
+        #: Per chat: the id of the turn that runs, which is what a window follows and stops.
+        self._doing: dict[uuid.UUID, uuid.UUID] = {}
         self._waiting: Counter[uuid.UUID] = Counter()
         #: Per chat: the turn the user's answer set going, until the app follows it.
         self._answered: dict[uuid.UUID, LiveTurn[ServiceEvent]] = {}
@@ -340,6 +384,9 @@ class ConversationService:
         self._added: set[uuid.UUID] = set()
         #: Set when Enzo closes: nothing new starts, and what runs goes on at the next start.
         self._closing = False
+        #: Told when a turn starts or ends in a chat, or what waits there changes: every open
+        #: window shows the same. Set by the gateway.
+        self.on_change: Callable[[uuid.UUID], None] | None = None
         self._paused: list[uuid.UUID] = []
         self._note_sources: tuple[NoteSource, ...] = ()
         #: Told how each turn ended, with the user's words and who wrote them (ADR 0088).
@@ -392,8 +439,8 @@ class ConversationService:
     async def used_last(self, conversation_id: uuid.UUID) -> Used | None:
         """The same for the last message the user sent: what the reply now ending used."""
         history = await self.store.history(conversation_id)
-        last = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
-        recalled = (await self.store.recalls(conversation_id)).get(-1 if last is None else last)
+        # A message that joined the turn brought no memories of its own.
+        recalled = (await self.store.recalls(conversation_id)).get(last_turn(history, -1))
         return await read_back(self.store, self.memory, recalled) if recalled else None
 
     async def context(self, conversation_id: uuid.UUID) -> ContextUse | None:
@@ -445,10 +492,12 @@ class ConversationService:
         origin: Origin = "user",
         images: Sequence[str] = (),
         turn: uuid.UUID | None = None,
+        later: bool = False,
     ) -> AsyncGenerator[ServiceEvent]:
         """Save a new message in the chat's line, and return its turn's event stream. It runs at
-        once in a free chat; else it waits its turn, and what the user sent meanwhile goes with
-        it. When this returns, the message outlives a crash.
+        once in a free chat. While a turn runs, the user's message joins it after its current
+        step; ``later``, or when no step is left, it is the next turn. When this returns, the
+        message outlives a crash.
 
         If an approval is still open, the user has moved on: its calls are closed as "not run" and
         the open approval is dropped, so nothing runs unasked and the history stays valid (#39).
@@ -468,7 +517,7 @@ class ConversationService:
             raise ConversationNotFoundError(str(conversation_id))
         meta = meta or TurnMeta()
         asked = Asked(text, tuple(images), meta.timezone, meta.device, meta.note, meta.received_at)
-        return await self._accept(conversation_id, turn or uuid.uuid4(), origin, asked)
+        return await self._accept(conversation_id, turn or uuid.uuid4(), origin, asked, later=later)
 
     async def _move_on(self, conversation_id: uuid.UUID, history: list[Message]) -> Message | None:
         """The user wrote instead of answering a card: its calls are closed as not run."""
@@ -483,11 +532,22 @@ class ConversationService:
         return closing
 
     async def _accept(
-        self, conversation_id: uuid.UUID, turn: uuid.UUID, origin: str, asked: Asked | None
+        self,
+        conversation_id: uuid.UUID,
+        turn: uuid.UUID,
+        origin: str,
+        asked: Asked | None,
+        *,
+        later: bool = False,
     ) -> AsyncGenerator[ServiceEvent]:
         try:
             job, new = await self.line.add(
-                conversation_id, turn, origin, asked, busy=conversation_id in self._running
+                conversation_id,
+                turn,
+                origin,
+                asked,
+                busy=conversation_id in self._running,
+                later=later,
             )
         except KeyError as exc:
             raise ConversationNotFoundError(str(conversation_id)) from exc
@@ -502,7 +562,62 @@ class ConversationService:
         self._waiting[conversation_id] += 1
         self._added.add(conversation_id)
         self._next(conversation_id)
+        self._changed(conversation_id)
         return live
+
+    def _changed(self, conversation_id: uuid.UUID) -> None:
+        if self.on_change is not None:
+            self.on_change(conversation_id)
+
+    async def waiting(self, conversation_id: uuid.UUID) -> list[Waiting]:
+        """The user's messages that wait here, in the order they go."""
+        return [
+            Waiting(j.id, j.asked.text, j.asked.images, j.created_at, j.later)
+            for j in await self.line.waiting(conversation_id)
+            if j.asked is not None
+        ]
+
+    async def take_back(self, conversation_id: uuid.UUID, message: uuid.UUID) -> Waiting | None:
+        """Out of the line and back to the user; None when Enzo has it already."""
+        asked = await self.line.take_back(conversation_id, message)
+        if asked is None:
+            return None
+        self._waiting[conversation_id] -= 1
+        if (live := self._turns.pop(message, None)) is not None:
+            live.put(TakenBack())
+            live.end()
+        self._changed(conversation_id)
+        return Waiting(message, asked.text, asked.images, asked.received_at, later=False)
+
+    async def change_waiting(
+        self,
+        conversation_id: uuid.UUID,
+        message: uuid.UUID,
+        *,
+        text: str | None = None,
+        later: bool | None = None,
+    ) -> bool:
+        changed = await self.line.change(conversation_id, message, text=text, later=later)
+        if changed:
+            self._changed(conversation_id)
+        return changed
+
+    async def reorder_waiting(self, conversation_id: uuid.UUID, order: Sequence[uuid.UUID]) -> None:
+        await self.line.reorder(conversation_id, order)
+        self._changed(conversation_id)
+
+    def turn(self, conversation_id: uuid.UUID) -> uuid.UUID | None:
+        """The turn that runs here."""
+        return self._doing.get(conversation_id)
+
+    def follow(
+        self, conversation_id: uuid.UUID, messages: int
+    ) -> AsyncGenerator[ServiceEvent] | None:
+        """The running turn's events for a window that has read ``messages`` of the chat: from
+        there on, then live. None: nothing runs."""
+        turn = self._doing.get(conversation_id)
+        live = self._turns.get(turn) if turn is not None else None
+        return live.follow(messages) if live is not None else None
 
     def _next(self, conversation_id: uuid.UUID) -> None:
         """Run what waits next in this chat, unless a turn runs: its end calls this again."""
@@ -549,6 +664,8 @@ class ConversationService:
         for other in found.joined:
             if (waited := self._turns.get(other)) is not None:
                 waited.join(live)
+        self._doing[conversation_id] = found.job.id
+        self._changed(conversation_id)
         run = self._run(found.job, live, stop, lambda: self._release(conversation_id, mine))
         try:
             await asyncio.get_running_loop().create_task(run, context=live.context)
@@ -816,7 +933,8 @@ class ConversationService:
         # Who wrote the message this turn answers, as when it started (ADR 0042).
         last = max((i for i, m in enumerate(stored) if m.role == "user"), default=None)
         origins = await self.store.origins(conversation_id)
-        origin_var.set(origins.get(last, "user") if last is not None else None)
+        # A helper's turn stays a helper's when the user's words joined it (ADR 0117).
+        origin_var.set(origins.get(last_turn(stored), "user") if last is not None else None)
         # And in the user's zone, as when it started: an approved tool runs now (PR #103).
         timezone_var.set(_zone_of(stored[last]) if last is not None else None)
         history = repair(self._restored(conversation_id, stored))
@@ -989,12 +1107,25 @@ class ConversationService:
         log.info("chat.forked", extra={"conversation": str(conversation_id), "fork": str(forked)})
         return forked
 
-    async def stop(self, conversation_id: uuid.UUID) -> bool:
-        """Ask the running turn to stop (#46), and end what it left running (the browser).
-        What already streamed is kept. False: nothing was running."""
+    async def stop(
+        self,
+        conversation_id: uuid.UUID,
+        *,
+        turn: uuid.UUID | None = None,
+        reply_only: bool = False,
+    ) -> bool:
+        """Ask the running turn to stop (#46), and end what it left running: the browser, and
+        the helpers it handed work to. What already streamed is kept, and what waits goes next.
+        ``turn``: the one the user saw; if it is over, a late press never stops the next.
+        ``reply_only``: "Stop and send", which ends the reply and nothing else.
+        False: nothing was running."""
+        if turn is not None and self._doing.get(conversation_id) != turn:
+            return False
         stop = self._stops.get(conversation_id)
         if stop is not None:
             stop.set()
+        if reply_only:
+            return stop is not None
         stopped = [await hook.stop(conversation_id) for hook in self._hooks]
         return stop is not None or any(stopped)
 
@@ -1089,6 +1220,8 @@ class ConversationService:
             self._running.pop(conversation_id, None)
             self._stops.pop(conversation_id, None)
             self._saying.pop(conversation_id, None)
+            if self._doing.pop(conversation_id, None) is not None:
+                self._changed(conversation_id)
 
     async def _drive(  # noqa: PLR0913, PLR0917 - one turn's parts
         self,
@@ -1104,6 +1237,8 @@ class ConversationService:
         """Run the loop over ``prompt``, saving as it goes; how the turn ended. ``quiet``: when
         it ends for want of any news; every event moves it."""
         steps = 0  # that run now
+        # What the user sends joins work they asked for, not Enzo's own in their chat.
+        steers = origin_var.get() in STEERED
         # A discretion rule is saved only from the user's own words in this message (ADR 0029).
         said = next(reversed(list(user_words(prompt))), None)
         said_var.set(said)
@@ -1138,6 +1273,33 @@ class ConversationService:
             except Exception:  # the turn goes on; its end saves everything
                 log.exception("turn.checkpoint_failed")
 
+        async def steer(progress: Progress) -> Sequence[Message]:
+            """What the user sent since the last step: saved as this turn's, then used."""
+            try:
+                came = await self._meanwhile(info, prompt)
+                if not came:
+                    return ()
+                messages = [self._steered(asked) for _, asked in came]
+                await self._save(
+                    info.id,
+                    saved,
+                    [*progress.messages, *messages],
+                    calls=progress.brain_calls,
+                    tools=progress.tool_outcomes,
+                    compactions=window.made,
+                    job=job.id,
+                    running=True,
+                    taken=[turn for turn, _ in came],
+                )
+            except TakenBackError:  # the user took one back just now: look again
+                return await steer(progress)
+            except Exception:  # it waits on, and is the next turn
+                log.exception("turn.steer_failed")
+                return ()
+            _heard([asked.text for _, asked in came])
+            self._joined(live, job.id, [turn for turn, _ in came])
+            return messages
+
         async for event in run_turn(
             self.router,
             self._tools_for(plan, info),
@@ -1154,6 +1316,7 @@ class ConversationService:
             declined=await self.store.declined_calls(info.id),
             checkpoint=checkpoint,
             before_calls=keep,  # if it fails, nothing runs
+            steer=steer if steers else None,
             granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
@@ -1177,9 +1340,50 @@ class ConversationService:
                 done = o
                 await self._ended(info.id, o.stop, o, said or "")
             live.put(event)
+            if isinstance(event, ToolFinished):  # told after the save that put it in the chat
+                live.saved(saved.held)
             steps += isinstance(event, ToolStarted) - isinstance(event, ToolFinished)
             quiet.reschedule(None if steps else asyncio.get_running_loop().time() + QUIET_S)
         return done
+
+    async def _meanwhile(
+        self, info: ConversationInfo, prompt: Sequence[Message]
+    ) -> list[tuple[uuid.UUID, Asked]]:
+        """The messages that join the running turn now, in order. One that cannot holds back
+        those after it: a playbook is a job of its own, a script's message never joins a
+        person's turn (ADR 0075), and a picture needs a model that sees."""
+        script = _turn_device(prompt) == SCRIPT_DEVICE
+        came = []
+        for job in await self.line.sent_meanwhile(info.id):
+            asked = job.asked
+            if asked is None or (asked.device == SCRIPT_DEVICE) != script:
+                break
+            if self.playbooks and playbook_run(asked.text, self.playbooks.skills()):
+                break
+            if asked.images and not self.router.can_see(
+                "streaming", override=info.brain, affinity=info.routes_as
+            ):
+                break
+            came.append((job.id, asked))
+        return came
+
+    def _joined(
+        self, live: LiveTurn[ServiceEvent], turn: uuid.UUID, messages: Sequence[uuid.UUID]
+    ) -> None:
+        """Say so where the turn is followed, and to whoever waited with the message itself."""
+        self._waiting[live.chat] -= len(messages)
+        for message in messages:
+            waited = self._turns.pop(message, None)
+            for window in (live, waited):
+                if window is not None:
+                    window.put(Joined(message, turn))
+            if waited is not None:
+                waited.end()
+        self._changed(live.chat)
+
+    def _steered(self, asked: Asked) -> Message:
+        note = " ".join(n for n in (asked.note, STEER_NOTE) if n)
+        return self._typed(replace(asked, note=note))
 
     def _classified(self, prompt: list[Message], *, resume: bool) -> TaskKind:
         task, why = classify(self.router.config, prompt)
@@ -1261,11 +1465,12 @@ class ConversationService:
         running: bool = False,
         job: uuid.UUID,
         ends: Ended | None = None,
+        taken: Collection[uuid.UUID] = (),
     ) -> None:
         """Save what is new since this turn's last save. ``running``: the turn goes on;
         ``ends``: how it ended, saved with its last words."""
         marked, used = saved.marked, saved.recalled
-        await self.store.save_turn(
+        held = await self.store.save_turn(
             conversation_id,
             messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
             brain_calls=calls[saved.calls :],
@@ -1273,6 +1478,7 @@ class ConversationService:
             pending=pending,
             job=job,
             ends=ends,
+            taken=taken,
             # Which saved message someone other than the user wrote (counted within this save).
             marked=None if marked is None else (marked[0] - saved.messages, marked[1]),
             recalled=None if used is None else (used[0] - saved.messages, used[1]),
@@ -1282,7 +1488,9 @@ class ConversationService:
         )
         saved.messages, saved.calls, saved.tools = len(messages), len(calls), len(tools)
         saved.compactions, saved.marked, saved.recalled = len(compactions), None, None
-        saved.kept = True
+        saved.kept, saved.held = True, held
+        if (live := self._turns.get(job)) is not None:
+            live.saved(held)
         if self.index is not None and not running:  # searchable once it is whole
             self.index.wake()
 
@@ -1454,6 +1662,14 @@ def _turn_device(prompt: Sequence[Message]) -> str | None:
 def _safe_meta(value: str | None) -> str:
     cleaned = re.sub(r"[;\[\]]", " ", value).strip() if value else ""
     return cleaned or "unknown"
+
+
+def _heard(new: Sequence[str]) -> None:
+    """The steps from here on know the words that joined their turn, and so does work they
+    hand on."""
+    said_var.set("\n\n".join(filter(None, [said_var.get(), *new])))
+    if request := request_var.get():
+        request_var.set("\n\n".join([request, *new]))
 
 
 def _user_message(text: str, meta: TurnMeta, images: Sequence[ImagePart] = ()) -> Message:

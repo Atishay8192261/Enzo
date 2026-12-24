@@ -23,6 +23,7 @@ from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.ideas import IdeaRefusedError, Ideas
 from enzo.skills import RAN, Skill, playbook_run
 from enzo.skills.user import Playbooks
+from enzo.steer import last_turn
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
 
@@ -169,8 +170,8 @@ class Coach:
 def last_playbook(history: Sequence[Message]) -> str | None:
     """The playbook the last turn followed: run from the apps (``/name``, marked in the message's
     context) or loaded with ``use_skill``; None if neither."""
-    last_user = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
-    if last_user is None:
+    last_user = last_turn(history, -1)
+    if last_user < 0:
         return None
     context = context_part(history[last_user])  # never the user's own words
     if context is not None and (ran := RAN.search(context)) is not None:

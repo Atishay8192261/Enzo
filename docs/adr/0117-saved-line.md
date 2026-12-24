@@ -46,13 +46,22 @@ Enzo must not: its steps send mail and buy things.
 8. **A yes ages.** A yes that was not acted on within 10 minutes is not acted on after a restart: Enzo asks again.
 9. **Late.** A message that waited over 10 minutes tells the model the time now, so "in an hour" is not read as of then.
 10. **Full:** at most 20 wait in a chat. The next one is refused in plain words and stays in the app's box.
+11. **Steering.** What the person sends while Enzo works joins that turn after its current step, in the same save that puts
+    it in the chat, so a crash can neither lose it nor use it twice. The model hears that it came in the middle and that the
+    newest words win. Everyone who follows is told it got there (`joined`). A message for "later" waits for the end and is a
+    turn of its own; nothing sent after it goes before it. No guessing which kind a message is. A playbook, a script's message
+    and a picture the model cannot see never join: they wait. Nothing joins Enzo's own work (a schedule, a report).
+12. **Every window** reads the line with the chat (`waiting`, `turn`), hears of each change (`chat` on `/events`), and can
+    edit, reorder and take back what waits; once Enzo has it, the answer is 409. `GET /live?messages=n` follows the running
+    reply for a window that has read `n` messages of the chat: from there on, and nothing twice, also after a restart.
+13. **Stop** ends the reply, the browser and the helpers the chat handed work to; no approved step starts after it, and what
+    waits goes next. It can name the turn the person saw, so a late press never hits the next one. "Stop and send"
+    (`reply_only`) ends the reply alone.
 
 ## Settled, not built yet
 
-- **Steering:** what the person sends while Enzo works reaches the running job after its current step, and the chat shows it
-  got there; "send later" waits; stop acts at once. No guessing which kind a message is. The newest words win.
-- **Every window** shows the line, can edit, reorder and remove what waits, and can follow a running reply. Stop names the
-  turn it means, so a second press never hits the next one. Event numbers carry the id of the run they belong to.
+- **The apps:** the web app and the terminal still keep what is typed during a reply in the open page (ADR 0060). They move
+  to the saved line once Atishay has seen the buttons and their words.
 - **Lanes:** 6 for the person, 4 for background work, each with its own limit on what waits, so outside mail can never fill
   the person's. When a provider says "too many", background work slows first. Going on respects the spending limit.
 - **A yes's age is checked right before each approved step**, a Mac that slept included, and the step is checked again
@@ -76,5 +85,6 @@ Enzo must not: its steps send mail and buy things.
 ## Consequences
 
 - A second message no longer gets a 409; `POST /turns` waits its turn and streams its reply then. A full line answers 429.
-- Verified: `tests/agent/test_line.py` (each case fails on main), and the real gateway killed with `kill -9` and stopped
-  with SIGTERM in the middle of a reply: the message stays and the reply is finished after the start.
+- Verified: `tests/agent/test_line.py` (each case fails on main), `test_steer.py`, `test_waiting.py` and
+  `tests/gateway/test_waiting_line.py`, and the real gateway killed with `kill -9` and stopped with SIGTERM in the middle of a
+  reply: the message stays and the reply is finished after the start. With a real model: not yet.

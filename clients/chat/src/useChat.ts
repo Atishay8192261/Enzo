@@ -486,7 +486,8 @@ export function useChat(
     const id = state.conversationId;
     if (!id) return false;
     try {
-      const stopping = await client.stop(id);
+      // With a message waiting it is "stop and send": the work the chat handed out goes on.
+      const stopping = await (queued ? client.stop(id, { replyOnly: true }) : client.stop(id));
       // The browser closes at once on Stop, also while a step waits for an answer and no
       // reply is streaming to say so (ADR 0027).
       if (stopping) {
@@ -499,7 +500,7 @@ export function useChat(
       dispatch({ type: "event", event: { type: "error", message: reasonOf(e) } });
       return false;
     }
-  }, [client, state.conversationId]);
+  }, [client, state.conversationId, queued]);
 
   /** Start a new conversation; the old one stays saved on the gateway. Resolves to the new
    * chat's id, "" for a fresh chat (it gets an id with its first message), or null when it could

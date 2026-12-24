@@ -44,6 +44,7 @@ from enzo.brain.toolcall import ValidatedCall
 from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
+from enzo.steer import last_turn
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
     AFTER_CUT_OFF,
@@ -157,6 +158,10 @@ type Checkpoint = Callable[[Progress], Awaitable[None]]
 type BeforeCalls = Callable[[Progress, Sequence[Starting]], Awaitable[None]]
 
 
+#: Asked before each brain call after a step: what the user sent since the last one, as saved.
+type Steer = Callable[[Progress], Awaitable[Sequence[Message]]]
+
+
 #: ``Compacted``: older turns were summarized before a brain call (spec §5.2).
 type AgentEvent = (
     TextDelta | ToolStarted | ToolFinished | ApprovalNeeded | SessionApproved | Compacted | TurnDone
@@ -217,6 +222,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     checkpoint: Checkpoint | None = None,
     before_calls: BeforeCalls | None = None,
     granted: Container[str] | None = (),
+    steer: Steer | None = None,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -235,6 +241,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     rule keys, read live: a revoked one stops counting at once). A call of such a kind runs
     without a card; one that asks every time (risky, or carrying a private detail) never does.
     None disables both applying and offering session approvals for a script's turn.
+    ``steer``: what the user sent while this turn ran joins it after the step that ran then,
+    before the brain is asked what is next (ADR 0117).
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
@@ -298,6 +306,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
         if (halt := _halt(turn, stop, max_steps, registry)) is not None:
             yield halt
             return
+        if steer is not None and turn.steps:
+            turn.messages.extend(await steer(turn.progress()))
         async for event in _ask_brain(ask, turn, stop):
             yield event
             if isinstance(event, TurnDone):
@@ -446,6 +456,7 @@ class _StoppedError(Exception):
 
 
 #: What the brain hears for a step the user stopped while it ran.
+NEVER_STARTED = "Not run: the user stopped Enzo before this step started."
 STEP_STOPPED = "Stopped: the user stopped Enzo while this step ran; it did not finish."
 ACTION_STOPPED = f"Stopped: the user stopped Enzo while this step ran. {MAY_HAVE_HAPPENED}"
 
@@ -811,6 +822,8 @@ async def _run(
     stop: asyncio.Event | None,
 ) -> tuple[list[ToolOutcome], bool]:
     """The calls' outcomes, and whether the user stopped them."""
+    if stop is not None and stop.is_set():  # nothing starts after a Stop, whatever was approved
+        return [registry.not_executed(c, "not_run", NEVER_STARTED) for c in runnable], True
     # Work these calls hand on (a helper's brief) carries the chat's mark (ADR 0104).
     finished: dict[str, ToolOutcome] = {}
     marked = outside_var.set(registry.read_outside_content(turn.messages) == "remote")
@@ -851,8 +864,8 @@ def _max_steps_report(turn: _Turn, registry: ToolRegistry) -> str:
     tried = Counter((registry.activity(o.call), _NOT_OK.get(o.status)) for o in turn.tool_outcomes)
     steps = [_tried(label, problem, n) for (label, problem), n in tried.items()]
     summary = ", ".join(steps) or "no steps"
-    asked = next((m for m in reversed(turn.messages) if m.role == "user" and m.parts), None)
-    words = asked.parts[0] if asked else None
+    start = last_turn(turn.messages, -1)
+    words = turn.messages[start].parts[0] if start >= 0 else None
     request = words.text if isinstance(words, TextPart) else ""
     return (
         f"Stopped after {turn.steps} steps without a final answer. "

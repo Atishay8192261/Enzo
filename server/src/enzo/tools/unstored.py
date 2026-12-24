@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict
 
 from enzo.brain.models import Message, ToolResult
+from enzo.steer import last_turn
 from enzo.tools.fence import unfence
 
 #: Every stub starts with this: nothing a tool returns does (results are fenced JSON).
@@ -83,7 +84,7 @@ def sources_of(messages: Sequence[Message], unstored: Mapping[str, str]) -> list
 
 def sources_of_turn(messages: Sequence[Message], unstored: Mapping[str, str]) -> list[Source]:
     """The sources of the last turn (from its user message on): they go with its reply."""
-    start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+    start = last_turn(messages)
     return sources_of(messages[start:], unstored)
 
 
