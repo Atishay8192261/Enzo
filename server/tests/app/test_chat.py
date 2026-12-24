@@ -2,6 +2,7 @@
 
 from playwright.sync_api import Page
 
+from tests.app import model
 from tests.app.conftest import DESKTOP, PHONE, Enzo, Open
 
 
@@ -45,6 +46,7 @@ def test_a_reply_can_be_stopped_and_a_message_waits_its_turn(open_enzo: Open) ->
 def test_what_is_sent_while_enzo_works_is_the_same_in_every_window(open_enzo: Open) -> None:
     """Added to the job, sent later, moved, changed and removed, from a computer and a phone
     (ADR 0117)."""
+    model.GO_ON.clear()
     desk = open_enzo(DESKTOP)
     _new_chat(desk)
     work = 'slowly tool create_file {"path": "trip.md", "content": "Lisbon"}'
@@ -64,6 +66,10 @@ def test_what_is_sent_while_enzo_works_is_the_same_in_every_window(open_enzo: Op
     wrong = phone.locator(".waiting li").filter(has_text="a mistake")
     wrong.get_by_role("button", name="Remove").click()
     desk.get_by_role("button", name="Move “two for later”").press("ArrowUp")
+    desk.get_by_text("no museums").first.wait_for()  # Enzo has it, and the new order
+    next_up = phone.locator(".waiting li").filter(has_text="for later").first
+    next_up.filter(has_text="two for later").wait_for()
+    model.GO_ON.set()
     for window in (desk, phone):
         window.get_by_text("Enzo got this while working").wait_for()
         _reply(window, "You said: no museums")
