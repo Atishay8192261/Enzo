@@ -324,10 +324,10 @@ export interface ChatItem {
   /** A message of the user's that the gateway did not accept (it never reached Enzo). */
   unsent?: true;
   /**
-   * What a notice offers: stop the running reply (Esc in the terminal, a button on web), or
+   * What a notice offers:
    * send the message that did not go through again once Enzo is reachable (#44).
    */
-  offer?: "stop" | "resend";
+  offer?: "resend";
   /** A notice that is a reminder the user set, arriving (spec §9.3). */
   reminder?: true;
   /** For a user message: the ids of the images that went with it (shown as "[image]"). */
@@ -603,7 +603,7 @@ export type ChatAction =
   | { type: "kept" }
   /** The gateway stopped answering mid-session, or answers again. */
   | { type: "gateway"; online: boolean }
-  | { type: "unsent"; reason: "busy" | "failed" | "unreachable"; message?: string }
+  | { type: "unsent"; reason: "failed" | "unreachable"; message?: string }
   | { type: "stream_lost" }
   /** `at`: when (ms since 1970), so the chat can say how long replies took. */
   | { type: "user_sent"; text: string; at?: number; images?: string[]; id?: string }
@@ -624,8 +624,6 @@ export type ChatAction =
   /** The daily brief arrived while a reply streams, or in another chat (ADR 0053). */
   | { type: "brief"; text: string; late: boolean; due: string };
 
-/** Said when a message is refused because a reply is still being written (HTTP 409). */
-export const BUSY = "Not sent: Enzo is still finishing the last reply.";
 export const LOST =
   "Lost the connection to Enzo mid-reply. What arrived is kept above; Enzo goes on, and the rest shows here once it can be reached.";
 /** Said when a message could not be sent because the gateway did not answer at all (#44). */
@@ -806,16 +804,10 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       const last = items.findLastIndex((i) => i.role === "user");
       if (last >= 0) items[last] = { ...(items[last] as ChatItem), unsent: true };
       const why =
-        action.reason === "busy"
-          ? BUSY
-          : action.reason === "unreachable"
-            ? UNREACHABLE
-            : `Not sent: ${action.message ?? "the gateway did not answer"}.`;
-      items.push(
-        action.reason === "busy"
-          ? { role: "notice", text: why, offer: "stop" }
-          : { role: "notice", text: why },
-      );
+        action.reason === "unreachable"
+          ? UNREACHABLE
+          : `Not sent: ${action.message ?? "the gateway did not answer"}.`;
+      items.push({ role: "notice", text: why });
       return {
         ...state,
         status: "ready",

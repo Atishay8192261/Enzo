@@ -74,6 +74,8 @@ export class LiveChat<D> {
   #turns = 0;
   /** The turn followed, when it is known: what a Stop names, so a late one never hits the next. */
   #turn: string | null = null;
+  /** The cards on screen: answered in another window, they go here too. */
+  #cards = new Set<string>();
   /** Counts the streams: only the newest one is shown. */
   #stream = 0;
   #streaming = false;
@@ -135,6 +137,7 @@ export class LiveChat<D> {
     this.#turns = opened.turns;
     this.#turn = opened.turn;
     this.#line = opened.waiting;
+    this.#cards = new Set(opened.approvals.map((a) => a.id));
     this.dispatch({ type: "connected", ...opened, waiting: this.#rows() });
     if (opened.turn && opened.conversationId) void this.#watch(opened.conversationId, opened.held);
   }
@@ -158,6 +161,7 @@ export class LiveChat<D> {
     });
     const mine = ++this.#stream;
     this.#streaming = true;
+    this.#cards.clear(); // it moves on from any
     try {
       const where = await chat();
       if (where === null) {
@@ -199,6 +203,11 @@ export class LiveChat<D> {
       taken();
       void this.flush();
     }
+  }
+
+  /** This window answered a card. */
+  decided(card: string): void {
+    this.#cards.delete(card);
   }
 
   /** Follow a turn's events. What changed meanwhile is caught up with when they end. */
@@ -254,6 +263,9 @@ export class LiveChat<D> {
       return;
     }
     this.#missed = false;
+    const cards = found.pending_approvals?.map((a) => a.id);
+    if (cards && (cards.length !== this.#cards.size || cards.some((id) => !this.#cards.has(id))))
+      this.#stale = true;
     const messages = await this.client.messages(chat);
     if (!same() || this.#streaming) return this.#retry(chat);
     const more = messages.filter(startsTurn).length - this.#turns;
@@ -333,7 +345,9 @@ export class LiveChat<D> {
 
   /** What an event says of the line, before the screen shows it. */
   #hear(event: AgentEvent): void {
+    if (event.type === "approval_needed") this.#cards.add(event.id);
     if (event.type === "began") {
+      this.#cards.clear();
       this.#turns += 1;
       this.#turn = event.turn;
       this.#line = this.#line.filter((w) => !event.messages.includes(w.id));

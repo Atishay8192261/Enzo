@@ -407,7 +407,6 @@ function Notice({ item, details }: { item: ChatItem; details: boolean }) {
       {/* A reminder the user set stands out; other notices stay quiet. */}
       <text fg={item.reminder ? COLOR.accent : COLOR.dim}>
         {item.text}
-        {item.offer === "stop" ? <span fg={COLOR.warn}> Esc stops it.</span> : null}
         {item.offer === "resend" ? (
           <span fg={COLOR.warn}> /retry sends your message again.</span>
         ) : null}

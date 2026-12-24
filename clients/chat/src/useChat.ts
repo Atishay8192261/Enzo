@@ -393,6 +393,7 @@ export function useChat(
         if (approved && typed && client.signInOnce)
           await client.signInOnce(id, approvalId, typed.username, typed.password);
         else await client.decide(id, approvalId, approved, session);
+        live.decided(approvalId);
         dispatch({ type: "approval_decided", id: approvalId, approved, session });
         dispatch({ type: "resuming", at: Date.now() });
         const heard = await live.listen(id, () => client.resume(id));
@@ -519,6 +520,8 @@ export function useChat(
   /** The chat's new name, after the gateway took it (/rename). */
   const renamed = useCallback((title: string) => dispatch({ type: "renamed", title }), []);
   const pinned = useCallback((on: boolean) => dispatch({ type: "pinned", pinned: on }), []);
+  /** See what waits, runs or ran in this chat while nothing told this window. */
+  const catchUp = useCallback(() => live.look(), [live]);
   /** Read the chat on screen again: a helper changed it in the background. */
   const refresh = useCallback(() => live.refresh(), [live]);
 
@@ -585,6 +588,7 @@ export function useChat(
     pinned,
     reminded,
     refresh,
+    catchUp,
     stop,
     sendOrQueue,
     takeBack,
@@ -596,6 +600,7 @@ export function useChat(
     reorder: (order: string[]) => Promise<void>;
     sendAgain: (id: string) => void;
     refresh: () => Promise<void>;
+    catchUp: () => Promise<void>;
     renamed: (title: string) => void;
     /** The open chat became the main one, or stopped being it. */
     pinned: (pinned: boolean) => void;

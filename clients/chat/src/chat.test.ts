@@ -2,7 +2,6 @@ import type { AgentEvent, StoredMessage, Usage } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
 import {
   BACK_ONLINE,
-  BUSY,
   browserSign,
   type ChatItem,
   type ChatState,
@@ -273,16 +272,16 @@ describe("chat reducer", () => {
     ]);
   });
 
-  it("a message refused while a reply runs is marked not sent, with Stop on offer (#46)", () => {
+  it("a refused message is marked not sent, with the reason (#46)", () => {
     let s = reduce(
       { ...initialState, status: "ready" },
       { type: "user_sent", text: "are you back?" },
     );
-    s = reduce(s, { type: "unsent", reason: "busy" });
+    s = reduce(s, { type: "unsent", reason: "failed", message: "no model can see images" });
     expect(s.status).toBe("ready");
     expect(plain(s.items)).toEqual([
       { role: "user", text: "are you back?", unsent: true },
-      { role: "notice", text: BUSY, offer: "stop" },
+      { role: "notice", text: "Not sent: no model can see images." },
     ]);
     s = reduce(reduce(s, { type: "user_sent", text: "hi" }), {
       type: "unsent",
