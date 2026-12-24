@@ -240,7 +240,8 @@ def test_a_report_lists_what_it_took_out_and_the_sources_it_cites() -> None:
     assert "journal.example" not in text.split("## What I could not verify")[0]
     assert text.endswith(
         "## What I could not verify\n"
-        "- A source the notes did not read, so it was taken out: `journal.example/study-42`\n\n"
+        "- A source the notes did not read, so it was taken out: `journal.example/study-42`\n"
+        "- Found on one site only: “750 W.”\n\n"
         f"## Sources\n- [maker.example/ebike-x]({MAKER})\n"
     )
     assert "- Nothing" not in text  # no longer true
@@ -261,7 +262,9 @@ def test_a_number_no_cited_page_has_is_listed_and_the_sentence_kept() -> None:
     assert text.split("## What I could not verify\n")[1].split("\n\n")[0] == (
         "- “2,500 W peak.”: 2,500 is not on the page it cites.\n"
         "- “15% grades at 28 kph.”: 28 is not on the page it cites.\n"
-        "- “15% grades.”: 15 is not on the page it cites."
+        "- “15% grades.”: 15 is not on the page it cites.\n"
+        "- Found on one site only: “750 W and $1899.”, “2,500 W peak.”, "
+        "“15% grades at 28 kph.”, “15% grades.”"
     )
 
 
@@ -282,6 +285,28 @@ def test_questions_typed_on_one_line_are_told_apart_by_bars_not_spaces() -> None
         "topic": "e-bikes",
         "questions": [MOTOR, HILLS],
     }
+
+
+# ---------- two sources ----------
+
+
+@pytest.mark.parametrize(
+    ("links", "alone"),
+    [
+        (("https://a.example/1",), True),
+        (("https://a.example/1", "https://www.a.example/2"), True),
+        (("https://news.bbc.co.uk/1", "https://www.bbc.co.uk/2"), True),
+        (("https://a.example/1", "https://b.example/1"), False),
+        (("https://bbc.co.uk/1", "https://itv.co.uk/1"), False),
+        ((), False),  # nothing cited: its sources were taken out, and that is said already
+    ],
+)
+def test_a_main_finding_on_one_site_only_is_said(links: tuple[str, ...], *, alone: bool) -> None:
+    cited = " ".join(f"[here]({u})" for u in links)
+    text = f"# T\n\n## Summary\n- It opens at nine. {cited}\n\n## Hours\n- Nine. {cited}\n"
+    checked, _ = report(text, dict.fromkeys(links, "nine"))
+    assert ("- Found on one site only: “It opens at nine. here" in checked) is alone
+    assert checked.count("Found on one site only") == int(alone)  # the summary's findings only
 
 
 # ---------- a run ----------
@@ -398,6 +423,10 @@ async def test_every_citation_in_the_report_is_a_page_the_run_read(
     assert "taken out: `journal.example/study-42`" in unverified
     assert "taken out: `review.example/gone`" in unverified  # a failed read is no source
     assert "- “It weighs 28 kg.”: 28 is not on the page it cites." in unverified
+    assert (
+        "- Found on one site only: “The X has a 750 W motor.”, “It climbs 15% grades.”"
+        in unverified
+    )
     sources = result.split("## Sources\n")[1].split("\n\n")[0]
     assert sources == (f"- [maker.example/ebike-x]({MAKER})\n- [review.example/hills]({REVIEW})")
     assert "## Motor" not in result  # the chat gets the summary; the file has it all
@@ -488,7 +517,7 @@ async def test_the_plan_card_shows_before_any_search_and_a_yes_starts_the_run(
     await drain(await f.rig.service.send(chat, ask))
     (card,) = await f.rig.service.pending_approvals(chat)
     assert card.summary == (
-        f"Start “Deep research” on “{topic}”: 2 questions, reading about 8 web pages. It works "
+        f"Start “Deep research” on “{topic}”: 2 questions, reading about 12 web pages. It works "
         "in the background for a few minutes on your model account; the cost shows in /usage."
     )
     # The yes covers exactly these questions, tidied: split, trimmed, without repeats.

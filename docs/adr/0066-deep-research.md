@@ -17,7 +17,7 @@ nobody read, or one that does not say what it claims.
 
 1. **A built-in workflow, `deep-research`** (`enzo.workflows.builtin`), not a new engine. Inputs: the topic, and 2 to 5
    questions the chat's brain writes from the user's ask. Steps: `research` fans out over the questions (one helper
-   each, up to 4 at once, only `web_search` and `read_page`, at most 4 pages, notes with a link per fact), then `write`
+   each, up to 4 at once, only `web_search` and `read_page`, at most 6 pages (4 before version 2), notes with a link per fact), then `write`
    (no tools) turns the fenced notes into a report of a fixed shape: title, Summary, one section per question, "What
    I could not verify". Version 1, fingerprint pinned like the other built-ins.
 2. **The plan card comes before any search.** A workflow can now `confirm`: `run_workflow` then prepares the call
@@ -67,6 +67,15 @@ nobody read, or one that does not say what it claims.
    left out of a definition's spec at their default, so the other built-ins keep their fingerprints.
 8. **Its only start is the card.** `POST /workflows/{name}/runs` (the terminal's `/run`) refuses a `confirm` workflow, and
    the workflow list tells the user to ask in the chat instead of offering `/run`.
+
+## Two sites for a main fact (2026-12-24, version 2)
+
+Part of Enzo's own web agent (ADR 0128). A step now follows a page to the source it names, and looks for each fact the
+answer rests on at a second site that does not just repeat the first; it reads up to 6 pages (was 4), and the card
+says so. Code then checks it, as it checks links: a bullet of the Summary whose links all belong to one site
+(`news.bbc.co.uk` and `bbc.co.uk` are one) is named under "What I could not verify" as "Found on one site only". It
+stays in the report: a maker's own page can be the best source there is, but the reader should know it stands alone.
+Two sites that copied the same press release still count as two; only the brief guards against that.
 
 ## Not done (yet)
 
