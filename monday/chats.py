@@ -426,6 +426,9 @@ class Terminal:
         for _ in range(300):
             if b"Message Enzo" in self.seen:
                 break
+            if b"skip the rest" in self.seen:  # the guided setup: this Enzo has no Google account
+                await self.keys("\x1b")
+                self.seen.clear()
             await asyncio.sleep(0.1)
         await asyncio.sleep(1)
 

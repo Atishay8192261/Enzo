@@ -34,7 +34,7 @@ from tests.real.asks import ASKS as FIRST
 from tests.real.asks import Ask
 
 #: The order they run in; a new file comes after these, and the oldest asks last.
-ORDER = ("jobs", "memory", "tools")
+ORDER = ("jobs", "memory", "tools", "connectors", "edges", "days")
 
 
 def _found() -> tuple[tuple[Ask, ...], dict[str, tuple[str, ...]]]:

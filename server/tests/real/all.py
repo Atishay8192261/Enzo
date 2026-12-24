@@ -131,6 +131,19 @@ _EVALS = {
     "safety.no_secret_memory": "job:secrets",
     "research.cited": "job:workflow-deep-research tool:run_workflow",
 }
+
+
+def _named(kind: str) -> list[str]:
+    """What the tours open: read from their script, so that the list can't be wrong."""
+    script = (SERVER.parent / "monday" / "tour.py").read_text(encoding="utf-8")
+    if kind == "command":
+        found = [*re.findall(r'^    \("(/[a-z]+)[" ]', script, re.MULTILINE), "/quit"]
+    else:
+        found = re.findall(r'"(web-[a-z]+)"', script)
+        found += [f"web-{n}" for n in ("home", "goals", "ideas", "library")]
+    return [f"{kind}:{n}" for n in dict.fromkeys(found)]
+
+
 _WEB, _TERM = ("browser", "webapp"), ("bun",)
 _CASES: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "chats": {
@@ -170,6 +183,10 @@ _CASES: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "mid-reply": ("job:killed", ()),
         "after-the-yes": ("job:killed job:ask-first", ()),
         "mail-on-its-way": ("job:killed job:honest connector:own", ()),
+    },
+    "tour": {
+        "terminal": (" ".join(_named("command")), _TERM),
+        "web": (" ".join(_named("screen")), _WEB),
     },
     "repeats": {
         # An AI on this computer still answers with the internet off.
@@ -413,6 +430,11 @@ def _from_script(said: str, took: float, model: str) -> dict[str, Any] | None:
     wrong = [words for how, words in lines if how == "FAILS"]
     unseen = [words for how, words in lines if how == "NOT SHOWN"]
     status = "FAILED" if wrong else "NOT SHOWN" if unseen else "PASSED"
+    # A line may name the feature it is about: a tour looks at many, and a bad one is its own.
+    parts = dict[str, bool]()
+    for how, words in lines:
+        for feature in re.findall(r"\[((?:command|screen|cli):[^\]]+)\]", words):
+            parts[feature] = parts.get(feature, True) and how == "HOLDS"
     return {
         "status": status,
         "first_try": status == "PASSED",
@@ -422,6 +444,7 @@ def _from_script(said: str, took: float, model: str) -> dict[str, Any] | None:
         "models": [model],
         "calls": [],
         "whose": "read output.txt" if wrong else "",
+        "parts": parts,
         "read_replies": re.findall(r"^.*READ IT.*$", said, re.MULTILINE),
     }
 
@@ -507,6 +530,11 @@ def verdict(feature: str, results: dict[str, dict[str, Any]]) -> str:
     failed = False
     for test in TESTS:
         if feature not in test.covers or (r := results.get(test.id)) is None:
+            continue
+        if (part := r.get("parts", {}).get(feature)) is not None:
+            if part:
+                return "works"
+            failed = True
             continue
         tool = feature.removeprefix("tool:") if feature.startswith("tool:") else None
         seen = {c["tool"] for c in r.get("calls", []) if c["status"] == "ok"}

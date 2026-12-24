@@ -221,6 +221,8 @@ def one_job(
             return f"{len(jobs)} about it; live ones: {', '.join(every) or 'none'}"
         first = jobs[0].first_at.astimezone(ZONE)
         want = day(s.now) if day else first.date()
+        if (want - s.now.date()).days == 7 and first.date() == s.now.date():
+            want = first.date()  # "thursday" said on a Thursday can mean today, while it is ahead
         if (first.hour, first.minute) != at or first.date() != want:
             return (
                 f"it is set for {first:%a %d %b %H:%M}, not {want:%a %d %b} {at[0]:02}:{at[1]:02}"
