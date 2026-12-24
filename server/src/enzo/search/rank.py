@@ -8,11 +8,11 @@ carry. Nothing is sent anywhere to rank.
 import re
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from enzo.search.sources import Found
+from enzo.search.sources import Found, Source
 
 #: Words that say how something is asked, not what: they would stop a source from matching.
 _FILLER = frozenset(
@@ -89,24 +89,21 @@ def clean(url: str) -> str:
 class Ranked:
     found: Found
     score: float = 0.0
-    sources: list[str] = field(default_factory=list)
 
 
 def rank(
-    answers: Sequence[tuple[str, Sequence[Found]]],
+    answers: Sequence[tuple[Source, Sequence[Found]]],
     words: Sequence[str],
     *,
     limit: int,
     news: bool = False,
 ) -> list[Ranked]:
-    """``answers``: each source's name and what it found, best first, once per wording."""
+    """``answers``: each source and what it found, best first, once per wording."""
     merged: dict[str, Ranked] = {}
     for source, results in answers:
         for place, found in enumerate(results):
             page = merged.setdefault(same_page(found.url), Ranked(found))
-            page.score += 1 / (RRF + place)
-            if source not in page.sources:
-                page.sources.append(source)
+            page.score += source.weight / (RRF + place)
             if len(found.snippet) > len(page.found.snippet):
                 page.found = found
     for page in merged.values():

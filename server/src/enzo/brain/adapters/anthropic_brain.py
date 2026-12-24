@@ -290,6 +290,8 @@ def _input(call: ToolCall) -> dict[str, Any]:
 
 
 def to_wire_tool(spec: ToolSpec) -> dict[str, Any]:
+    if spec.hosted:  # run by Anthropic itself; one search a call, so one price (ADR 0128)
+        return {"type": f"{spec.hosted}_20250305", "name": spec.hosted, "max_uses": 1}
     return {"name": spec.name, "description": spec.description, "input_schema": spec.parameters}
 
 
@@ -350,6 +352,7 @@ def from_wire(message: WireMessage, latency_ms: float) -> BrainResponse:
             cached_input_tokens=cache_read,
             cache_write_input_tokens=cache_write,
             cache_write_breakdown=breakdown,
+            web_searches=usage.server_tool_use.web_search_requests if usage.server_tool_use else 0,
         ),
         latency_ms=latency_ms,
     )

@@ -61,7 +61,17 @@ class Source(Protocol):
 
     @property
     def paced(self) -> bool:
-        """It must be asked slowly: it gets the search's first wording only."""
+        """It must be asked slowly, or each ask costs: it gets the first wording only."""
+        ...
+
+    @property
+    def patience_s(self) -> float:
+        """How long the search waits for it before it goes on without."""
+        ...
+
+    @property
+    def weight(self) -> float:
+        """How much its order counts in the ranking, beside the others'."""
         ...
 
     def suits(self, ask: Ask) -> bool: ...
@@ -168,12 +178,18 @@ def when(value: object, form: str | None = None) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
-class Wikipedia:
+class PublicSource:
+    paced = False
+    #: A slow site never holds up the others for longer.
+    patience_s = 10.0
+    weight = 1.0
+
+
+class Wikipedia(PublicSource):
     """Facts, in the language asked in, and the official site of what the search is about (from
     Wikidata)."""
 
     name = "Wikipedia"
-    paced = False
 
     def __init__(self) -> None:
         self._wiki = Site()
@@ -234,7 +250,7 @@ class Wikipedia:
         return None
 
 
-class Gdelt:
+class Gdelt(PublicSource):
     """World news in 65 languages, from the last three months (gdeltproject.org)."""
 
     name = "GDELT"
@@ -291,11 +307,10 @@ class Gdelt:
         ]
 
 
-class HackerNews:
+class HackerNews(PublicSource):
     """Technology news and what people said about it."""
 
     name = "Hacker News"
-    paced = False
 
     def __init__(self) -> None:
         self._site = Site()
@@ -325,11 +340,10 @@ class HackerNews:
         ]
 
 
-class StackOverflow:
+class StackOverflow(PublicSource):
     """Programming questions and their answers."""
 
     name = "Stack Overflow"
-    paced = False
 
     def __init__(self) -> None:
         self._site = Site()
@@ -366,7 +380,7 @@ class StackOverflow:
         ]
 
 
-class GitHub:
+class GitHub(PublicSource):
     """Open-source projects."""
 
     name = "GitHub"
@@ -397,7 +411,7 @@ class GitHub:
         ]
 
 
-class Arxiv:
+class Arxiv(PublicSource):
     """Research papers."""
 
     name = "arXiv"

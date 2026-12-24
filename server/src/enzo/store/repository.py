@@ -1153,6 +1153,13 @@ class Store:
             )
             return found is not None
 
+    async def add_brain_calls(
+        self, conversation_id: uuid.UUID, calls: Sequence[CallRecord], turn_id: str | None
+    ) -> None:
+        """Calls a tool made while the turn runs, whose own calls are saved with its messages."""
+        async with self._sessions.begin() as session:
+            session.add_all(_brain_call_row(conversation_id, c, turn_id) for c in calls)
+
     async def brain_calls(self, conversation_id: uuid.UUID) -> list[BrainCallRow]:
         async with self._sessions() as session:
             rows = await session.scalars(

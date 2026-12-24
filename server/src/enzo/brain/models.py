@@ -173,6 +173,9 @@ class ToolSpec(_Frozen):
     #: Its result loads toolbox tools, naming them in ``ToolResult.references`` (``load_tools``):
     #: a brain whose tool search is a tool of its own (OpenAI's) sends it as that tool.
     loads: bool = Field(default=False, exclude_if=lambda v: not v)
+    #: The provider runs it itself (ADR 0128): its own web search. Its results are in the reply's
+    #: ``NativePart``; Enzo never gets a call to run.
+    hosted: Literal["web_search"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def from_model(cls, name: str, description: str, params: type[BaseModel]) -> Self:
@@ -194,6 +197,8 @@ class Usage(_Frozen):
     cache_write_input_tokens: int = Field(default=0, ge=0)
     #: Cache writes by retention ("5m", "1h", "30m", "12h"): each retention has its own price.
     cache_write_breakdown: dict[str, int] = Field(default_factory=dict)
+    #: Searches the provider ran for this call, billed one by one beside the tokens.
+    web_searches: int = Field(default=0, ge=0, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _cache_is_part_of_input(self) -> Self:

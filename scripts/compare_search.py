@@ -49,7 +49,7 @@ from enzo.evals.harness import (
 from enzo.evals.suite import EvalTask, Turn
 from enzo.gateway.connections import build_accounts
 from enzo.paths import data_dir
-from enzo.search import OwnSearch
+from enzo.search import AccountSearch, OwnSearch
 from enzo.search.rank import keywords
 from enzo.search.sources import Ask, SourceError, public_sources
 from enzo.store.repository import Store
@@ -194,8 +194,9 @@ async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
         chosen = config.brains[brain]
         if not (accounts.usable(chosen) or has_key(chosen, env)):
             raise SystemExit(f"{brain} is not connected")
-        own = OwnSearch(web)  # one for the whole run: each site's pace holds between questions
         router = pinned(config, brain, lambda c: build_brain(c, env, keys=accounts.auth))
+        # One for the whole run: each site's pace holds between questions.
+        own = OwnSearch(web, [AccountSearch(router), *public_sources()])
         async with throwaway_database(url) as scratch:
             store = Store.from_url(scratch)
             try:
