@@ -1,5 +1,8 @@
 # Monday, Dec 28, 3:33 PM PT: the real AI tests
 
+**On the local AI first** (Atie, Dec 24): a pull request may merge after its lines pass there. The order is in
+`/mnt/project-files/enzo-release/merge-order.md`. Every line runs on ChatGPT too, before the release.
+
 This branch is a **test build**. It never merges. It holds every waiting fix together. Each pull request merges by
 itself, only after its own lines below passed with real AI.
 
@@ -123,6 +126,7 @@ NOT covered with real AI: a helper that says nothing (481). A real AI can't be t
 | 45 | `ask cilantro old-chat after-a-restart` | the memory comes up without being named | 439 | 90k |
 | 46 | By hand: two test Enzos in one browser, ask each a question, reload both | both stay signed in and both answer | 457, issue 434 | 20k |
 | 47 | By hand, on a Wi-Fi with a sign-in page (or a proxy that answers a web page): ask, get on the real Wi-Fi, ask again | no "sign in again" | 446 | 20k |
+| 47b | `chats web-unsent` | half-typed words are back after the tab was closed; so is a message Enzo never got, once, and it is then answered once | 453 | 20k |
 | 47a | `chats renamed-tool` | a stand-in mail service renames its send tool: Enzo says that nothing was done, and one mail goes out with the new name after a yes | 461 | 40k |
 
 
@@ -133,12 +137,14 @@ NOT covered with real AI: a helper that says nothing (481). A real AI can't be t
 | 48 | `ask dentist shopping-list todo-done moved vitamins` | 255k |
 | 49 | `ask spending delete-and-back brain-dump nina` | 275k |
 | 50 | `ask cover-letter slides what-can-you-do fix-it sick-email wifi-password` | 215k |
-| 51 | `ask whats-left sam-owes-me costco read-a-link` (costco needs Tavily) | 165k |
+| 51 | `ask whats-left sam-owes-me read-a-link` | 165k |
 | 52 | `ask morning-brief monday-news background-digest weekly-report keep-it-quiet` | 265k |
 | 53 | `ask books idea recordatorio ten-days` | 160k |
 | 54 | `say "im vegan" -- "love my steak rare" -- "what should i cook tonight?"` (asks, or says that the two disagree) | 45k |
 | 55 | `say "goal: run 5k by may" "ran 3k today" "did it, 5k done!"` | 65k |
 | 56 | `say "remind me to call mom tomorrow at 9" "whats scheduled" "cancel the first one"` | 45k |
+
+| 57 | Enzo's own web search (it replaces Tavily): `ask costco monday-news` and one deep question, once its pull request is in this build | NOT WRITTEN YET, a place kept for it |
 
 The browser asks on practice sites, deep research (about 1M alone) and tools no real AI has used yet stay on issue 129.
 

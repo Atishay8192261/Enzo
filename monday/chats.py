@@ -324,6 +324,29 @@ class Chat:
 # ---- the real apps: their own buttons and keys, pressed as a person does ----
 
 
+class JobEndedError(Exception):
+    """The AI ended its turn before the person could send something into its work."""
+
+
+async def still_works(chat: Chat) -> None:
+    """What waits or joins can only be sent while Enzo works: the button is not there after."""
+    if not (await chat.look())["running"]:
+        raise JobEndedError
+
+
+def web_app_is_built() -> None:
+    """The page Enzo serves is the one built into the package, not the source beside it."""
+    from importlib import resources
+
+    built = Path(str(resources.files("enzo") / "webapp" / "assets"))
+    if not any("Send later" in f.read_text() for f in built.glob("*.js")):
+        sys.exit(
+            "The web app in this Enzo is missing or older than this checkout. From its top folder: "
+            "pnpm --filter @enzo/web build && rm -rf server/src/enzo/webapp && "
+            "cp -r clients/web/dist server/src/enzo/webapp"
+        )
+
+
 class Web:
     """The web app of this checkout in a real Chrome, on the chat of the case."""
 
@@ -333,6 +356,7 @@ class Web:
         self.chat = chat
 
     async def open(self) -> None:
+        web_app_is_built()
         from playwright.async_api import async_playwright
 
         from enzo.browser.session import find_browser
@@ -373,10 +397,12 @@ class Web:
         await self.page.get_by_role("button", name="Send", exact=True).click()  # once it is open
 
     async def add(self, text: str) -> None:
+        await still_works(self.chat)
         await self.box.fill(text)
         await self.page.get_by_role("button", name="Add to this job").click()
 
     async def later(self, text: str) -> None:
+        await still_works(self.chat)
         await self.box.fill(text)
         await self.page.get_by_role("button", name="Send later").click()
 
@@ -468,6 +494,7 @@ class Terminal:
     add = ask
 
     async def later(self, text: str) -> None:
+        await still_works(self.chat)
         await self.keys(text, "\x13")  # ctrl+s
 
     async def pick(self, text: str) -> None:
@@ -1165,6 +1192,8 @@ async def main() -> int:
             await enzo.open()
             async with asyncio.timeout(900):
                 await CASES[args.case](enzo)
+        except JobEndedError:
+            check(None, "the message was sent while Enzo worked: the AI ended its turn too early")
         finally:
             await enzo.close()
     shutil.rmtree(own, ignore_errors=True)
