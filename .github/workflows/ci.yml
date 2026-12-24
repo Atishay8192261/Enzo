@@ -72,6 +72,8 @@ jobs:
       - run: uv sync --locked
       # How a command is started and stopped differs on a Mac; nothing here needs a database.
       - run: uv run pytest tests/tools/test_shell.py
+      # What holds a Mac awake is a macOS command.
+      - run: uv run pytest tests/test_awake.py -v
       # The Postgres Enzo ships runs on people's Macs, not only on Linux.
       - run: uv run pytest tests/test_bundled_db.py -v
 
