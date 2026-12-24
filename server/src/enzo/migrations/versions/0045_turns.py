@@ -1,7 +1,7 @@
 """every message and job is saved before Enzo works on it (ADR 0117)
 
 Revision ID: 0045
-Revises: 0044
+Revises: 0047
 """
 
 from collections.abc import Sequence
@@ -11,7 +11,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0045"
-down_revision: str | Sequence[str] | None = "0044"
+down_revision: str | Sequence[str] | None = "0047"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
