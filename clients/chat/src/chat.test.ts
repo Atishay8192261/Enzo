@@ -2,7 +2,6 @@ import type { AgentEvent, StoredMessage, Usage } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
 import {
   BACK_ONLINE,
-  BUSY,
   browserSign,
   type ChatItem,
   type ChatState,
@@ -19,7 +18,6 @@ import {
   reduce,
   SHOWN_CHARS,
   SOME_STEP,
-  STILL_RUNNING,
   sessionChoice,
   showExactly,
   stepLine,
@@ -252,7 +250,7 @@ describe("chat reducer", () => {
     ]);
   });
 
-  it("a reopened chat shows its open approval and a reply still running (#39, #46)", () => {
+  it("a reopened chat shows its open approval (#39)", () => {
     const card = {
       id: "a1",
       tool: "delete_file",
@@ -268,10 +266,8 @@ describe("chat reducer", () => {
       brain: null,
       items: [],
       approvals: [card],
-      running: true,
     });
     expect(s.approvals).toEqual([card]);
-    expect(plain(s.items)).toEqual([{ role: "notice", text: STILL_RUNNING, offer: "stop" }]);
   });
 
   it("sending instead of answering a card says the action was not approved (#39)", () => {
@@ -297,16 +293,16 @@ describe("chat reducer", () => {
     ]);
   });
 
-  it("a message refused while a reply runs is marked not sent, with Stop on offer (#46)", () => {
+  it("a refused message is marked not sent, with the reason (#46)", () => {
     let s = reduce(
       { ...initialState, status: "ready" },
       { type: "user_sent", text: "are you back?" },
     );
-    s = reduce(s, { type: "unsent", reason: "busy" });
+    s = reduce(s, { type: "unsent", reason: "failed", message: "no model can see images" });
     expect(s.status).toBe("ready");
     expect(plain(s.items)).toEqual([
       { role: "user", text: "are you back?", unsent: true },
-      { role: "notice", text: BUSY, offer: "stop" },
+      { role: "notice", text: "Not sent: no model can see images." },
     ]);
     s = reduce(reduce(s, { type: "user_sent", text: "hi" }), {
       type: "unsent",

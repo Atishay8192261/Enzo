@@ -326,6 +326,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   done with it; `turns.id` is the turn id everywhere. `service.send` never refuses a second message, it waits. The answer to
   the last open card starts its turn on the server. At a start `recover()` settles, then `go_on()` runs what waited, last.
   The user's message joins a running turn after its step (`enzo.steer`): a turn starts at `turn_starts`, not at each user message.
+  Apps: `LiveChat` (`clients/chat/src/live.ts`) keeps a window in step (one stream on screen, `chat` events, messages kept until
+  the 200); tests play Enzo with `FakeLine` (`@enzo/chat/testing`).
 - Tools that send text to third parties declare `outbound` (Outgoing: message/field/search/address); MCP servers use `McpServer.outbound` and `Ready(sends=…)` for text outside the arguments; the loop checks them in `_gate`. Privacy tests share one database: the `rules` fixture in `tests/privacy/conftest.py` clears rules; avoid names other tests remember.
 - Tests set `ENZO_EMBEDDINGS=off` (conftest) so no gateway downloads the model; real-model tests need `ENZO_TEST_MODEL_DIR`. pgvector here is 0.6.0, bundled 0.8.7: use only the `vector` type and exact `<=>`. onnxruntime has no type information (mypy override). Dev Postgres needs `postgresql-16-pgvector`.
 - `ConceptEmbedder` splits words at digits and hashes unknown ones onto 64 spare dimensions: a random test word
@@ -817,8 +819,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   target) and Enzo's suggestions with why (the coach's playbooks), open until started (a new chat with it in the box) or
   dismissed (never suggested again); one main chat (`/main`, `/pin`, web "Main"), first in `/chats`; fresh starts stay.
 - [x] Features from other agents (Atishay 2026-12-05, `docs/research/agent-features-2026-12.md`, ADR 0060): `/name words`
-  runs a playbook (its steps sent with the message), and a message sent while Enzo works waits and goes next (↑/Edit
-  takes it back, Esc/Send now stops and sends).
+  runs a playbook (its steps sent with the message), and a message sent while Enzo works is never lost (now ADR 0117:
+  Enter adds it to the job, Send later/ctrl+s waits; the waiting list is edited, moved and removed from any window).
 - [x] About you (EZ-04, ADR 0061): standing instructions in `~/.config/enzo/about.md` (`/about`, web Settings → About you),
   sent with every message in the developer message, never lifting approvals; secrets refused. Claude builds EZ-01, 07, 13, 09
   next.

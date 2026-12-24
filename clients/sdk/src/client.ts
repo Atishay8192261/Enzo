@@ -49,6 +49,18 @@ export interface UploadedImage {
   stripped: string[];
 }
 
+/** A message of the user's that Enzo has not started on, in the order it goes (ADR 0117). */
+export interface WaitingMessage {
+  id: string;
+  text: string;
+  /** Ids of the images that go with it. */
+  images: string[];
+  /** When it was sent (ISO time). */
+  since: string;
+  /** It waits for the end of what Enzo does now, instead of joining it after the current step. */
+  later: boolean;
+}
+
 export interface Conversation {
   id: string;
   kind: "main" | "side" | "external";
@@ -58,6 +70,10 @@ export interface Conversation {
   pending_approvals?: ApprovalCard[];
   /** A reply is being written right now (another window, or one whose stream was lost). */
   running?: boolean;
+  /** The turn that runs: what `live` follows, and what a Stop can name. */
+  turn?: string | null;
+  /** What the user sent and Enzo has not started on (ADR 0117). */
+  waiting?: WaitingMessage[];
   /** The user's main chat (ADR 0059). */
   pinned?: boolean;
   /** Enzo learns nothing from it, never lists or finds it, and deletes it some days after its
@@ -661,6 +677,11 @@ export interface WorkflowNotice {
 /** Something that happened while no turn of this app was running. */
 export type GatewayEvent =
   | {
+      /** What waits or runs in this chat changed, here or in another window (ADR 0117). */
+      kind: "chat";
+      conversation_id: string;
+    }
+  | {
       /** A panel was filled or could not be (ADR 0101): redraw Home. */
       kind: "panel";
       panel: number;
@@ -943,6 +964,8 @@ export interface StoredMessage {
    * the sign-in it waited for).
    */
   origin?: "schedule" | "watch" | "brief" | "handoff" | "signin";
+  /** Sent while Enzo worked: it joined that job, and started none (ADR 0117). */
+  joined?: boolean;
   /** Older messages were summarized just before this one (how many turns the summary covers). */
   summarized?: number;
   /** Files the turn made, on its reply (ADR 0038). */
@@ -1508,6 +1531,10 @@ export interface TurnContext {
   device?: string;
   /** Images kept with `uploadImage` first, in the order the user attached them. */
   images?: string[];
+  /** The message's own id (a UUID the app makes): sent twice with it, it still runs once. */
+  id?: string;
+  /** Wait for the end of what Enzo does now, instead of joining it (ADR 0117). */
+  later?: boolean;
 }
 
 export class GatewayError extends Error {
@@ -1757,7 +1784,7 @@ export class GatewayClient {
     opened?.();
     for await (const message of this.#read(res.body, signal)) {
       if (
-        !["reminder", "task", "helper", "watch", "workflow", "brief", "panel"].includes(
+        !["reminder", "task", "helper", "watch", "workflow", "brief", "panel", "chat"].includes(
           message.event,
         )
       )
@@ -2031,8 +2058,12 @@ export class GatewayClient {
   }
 
   /** Stop the reply being written in this conversation (#46). False: none was running. */
-  async stop(id: string, { replyOnly = false } = {}): Promise<boolean> {
-    const body = replyOnly ? { reply_only: true } : undefined;
+  async stop(
+    id: string,
+    { replyOnly = false, turn }: { replyOnly?: boolean; turn?: string } = {},
+  ): Promise<boolean> {
+    const said = { ...(replyOnly ? { reply_only: true } : {}), ...(turn ? { turn } : {}) };
+    const body = Object.keys(said).length ? said : undefined;
     const out = (await this.#json("POST", `/conversations/${enc(id)}/stop`, body)) as {
       stopping: boolean;
     };
@@ -2348,12 +2379,48 @@ export class GatewayClient {
     message: string,
     context: TurnContext = {},
     signal?: AbortSignal,
+    /** Called once Enzo has the message: it is saved, and the next one can be sent. */
+    accepted?: () => void,
   ): AsyncGenerator<AgentEvent> {
-    return this.#stream(`/conversations/${enc(id)}/turns`, { message, ...context }, signal);
+    const said = { message, ...context };
+    return this.#stream("POST", `/conversations/${enc(id)}/turns`, said, signal, accepted);
+  }
+
+  /** Put a message in the chat's line while Enzo works (ADR 0117). Resolves once it is saved;
+   * whoever follows the chat sees what becomes of it. */
+  async queue(id: string, message: string, context: TurnContext & { id: string }): Promise<void> {
+    const res = await this.#request("POST", `/conversations/${enc(id)}/turns`, {
+      message,
+      ...context,
+    });
+    await res.body?.cancel().catch(() => {}); // only this window's look at it ends
+  }
+
+  /** Take a waiting message out of the line. Null: Enzo has it already. */
+  async takeBack(id: string, message: string): Promise<WaitingMessage | null> {
+    const path = `/conversations/${enc(id)}/waiting/${enc(message)}`;
+    try {
+      return (await this.#json("DELETE", path)) as WaitingMessage;
+    } catch (e: unknown) {
+      if (e instanceof GatewayError && e.status === 409) return null;
+      throw e;
+    }
+  }
+
+  /** The order the waiting messages go in; one that is not named goes after those that are. */
+  async reorderWaiting(id: string, order: string[]): Promise<void> {
+    await this.#json("PUT", `/conversations/${enc(id)}/waiting`, { order });
+  }
+
+  /** The reply that runs in this chat, for a window that has read `messages` of it: from there
+   * on, then as it happens. Nothing runs (it just ended): only `answered`. */
+  live(id: string, messages: number, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    const path = `/conversations/${enc(id)}/live?messages=${messages}`;
+    return this.#stream("GET", path, undefined, signal);
   }
 
   resume(id: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
-    return this.#stream(`/conversations/${enc(id)}/resume`, undefined, signal);
+    return this.#stream("POST", `/conversations/${enc(id)}/resume`, undefined, signal);
   }
 
   /** What Enzo did on its own in every chat, newest first, with what is new (spec §10.1). */
@@ -2661,8 +2728,15 @@ export class GatewayClient {
     }
   }
 
-  async *#stream(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
-    const res = await this.#request("POST", path, body, signal);
+  async *#stream(
+    method: string,
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+    opened?: () => void,
+  ): AsyncGenerator<AgentEvent> {
+    const res = await this.#request(method, path, body, signal);
+    opened?.();
     if (!res.body) throw new GatewayError("stream response has no body", res.status);
     for await (const message of this.#read(res.body, signal)) {
       const event = toAgentEvent(message.event, message.data);
