@@ -8,7 +8,7 @@ row that still reads as running was cut off.
 import hashlib
 import json
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import takewhile
@@ -245,23 +245,20 @@ class Turns:
         return list(rows)
 
     async def sent_meanwhile(self, conversation_id: uuid.UUID) -> list[Job]:
-        """The user's messages that wait to join the turn that runs, oldest first. One that is
-        to go later holds back what was sent after it: the order never changes."""
+        """The user's messages that wait to join the turn that runs, in order. One that is to go
+        later holds back nothing: what was added to this job is about this job."""
         async with self._sessions() as session:
             found = []
             for row in await self._open(session, conversation_id):
-                if row.state != "waiting" or row.origin != "user":
-                    continue
-                if row.later:
-                    break
-                found.append(Job.of(row))
+                if row.state == "waiting" and row.origin == "user" and not row.later:
+                    found.append(Job.of(row))
             return found
 
     async def waiting(self, conversation_id: uuid.UUID) -> list[Job]:
         """The user's messages that wait here, in the order they will go."""
         async with self._sessions() as session:
             rows = await self._open(session, conversation_id)
-            return [Job.of(r) for r in rows if _takeable(r)]
+            return [Job.of(r) for r in _in_order(r for r in rows if _takeable(r))]
 
     async def take_back(self, conversation_id: uuid.UUID, turn: uuid.UUID) -> Asked | None:
         """Remove a message that still waits, and return it. None: it went already."""
@@ -295,15 +292,18 @@ class Turns:
 
     async def reorder(self, conversation_id: uuid.UUID, order: Sequence[uuid.UUID]) -> None:
         """Put the messages that still wait in this order; one that is not named keeps its
-        place after them."""
+        place after them. One put behind a message that goes later goes later too."""
         async with self._sessions.begin() as session:
             await session.get(Conversation, conversation_id, with_for_update=True)
-            rows = [r for r in await self._open(session, conversation_id) if _takeable(r)]
-            places = [r.seq for r in rows]
+            open_rows = await self._open(session, conversation_id)
+            rows = _in_order(r for r in open_rows if _takeable(r))
+            places = sorted(r.seq for r in rows)
             at = {turn: n for n, turn in enumerate(order)}
             rows.sort(key=lambda r: at.get(r.id, len(at)))
+            later = False
             for row, place in zip(rows, places, strict=True):
-                row.seq = place
+                later = later or row.later
+                row.seq, row.later = place, later
 
     async def start_next(self, conversation_id: uuid.UUID, card: datetime | None = None) -> Next:
         """Start what comes next in a chat where nothing runs: what a crash cut, then the turn
@@ -386,7 +386,7 @@ def _pick(waiting: Sequence[TurnRow], card: datetime | None) -> list[TurnRow]:
         return [first[0], *(r for r in waiting if r.joined_to == first[0].id)]
     if card is not None and not any(r.created_at > card for r in waiting if r.origin != "handoff"):
         return []
-    typed = [r for r in waiting if r.origin == "user"]
+    typed = _in_order(r for r in waiting if r.origin == "user")
     if typed and typed[0].later:  # a job of its own
         return typed[:1]
     typed = list(takewhile(lambda r: not r.later, typed))
@@ -394,6 +394,11 @@ def _pick(waiting: Sequence[TurnRow], card: datetime | None) -> list[TurnRow]:
         return [r for r in waiting if card is None or r.created_at > card][:1]
     # Only from one app: what a script sent never runs on what the user approved (ADR 0075).
     return [r for r in typed if _device(r) == _device(typed[0])]
+
+
+def _in_order(rows: Iterable[TurnRow]) -> list[TurnRow]:
+    """The order they go in: what was added to the job that runs, then what goes later."""
+    return sorted(rows, key=lambda r: r.later)
 
 
 def _device(row: TurnRow) -> str | None:

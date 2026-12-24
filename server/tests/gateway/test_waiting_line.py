@@ -117,7 +117,8 @@ async def test_a_second_window_follows_the_reply_and_stops_only_the_turn_it_saw(
         assert (await c.post(stop, json={"turn": now})).json() == {"stopping": True}
         assert events((await nxt).text)[-1][1]["stop"] == "cancelled"
         second.set()
-        assert (await c.get(f"/conversations/{cid}/live")).status_code == 404
+        over = await c.get(f"/conversations/{cid}/live")
+        assert events(over.text) == [("answered", {})]
 
 
 async def test_the_chat_says_which_message_joined_a_job(store: Store) -> None:

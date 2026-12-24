@@ -633,14 +633,12 @@ class ConversationService:
         """The turn that runs here."""
         return self._doing.get(conversation_id)
 
-    def follow(
-        self, conversation_id: uuid.UUID, messages: int
-    ) -> AsyncGenerator[ServiceEvent] | None:
+    def follow(self, conversation_id: uuid.UUID, messages: int) -> AsyncGenerator[ServiceEvent]:
         """The running turn's events for a window that has read ``messages`` of the chat: from
-        there on, then live. None: nothing runs."""
+        there on, then live. Nothing runs: only ``AlreadyAnswered``."""
         turn = self._doing.get(conversation_id)
         live = self._turns.get(turn) if turn is not None else None
-        return live.follow(messages) if live is not None else None
+        return live.follow(messages) if live is not None else _over()
 
     def _next(self, conversation_id: uuid.UUID) -> None:
         """Run what waits next in this chat, unless a turn runs: its end calls this again."""

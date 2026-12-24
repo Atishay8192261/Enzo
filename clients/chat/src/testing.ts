@@ -223,13 +223,19 @@ export class FakeLine {
       reorderWaiting: async (_chat, order) => {
         line.#up();
         const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
-        line.waiting = [...line.waiting].sort((a, b) => place(a.id) - place(b.id));
+        let later = false; // one put behind a message for later goes later too
+        line.waiting = [...line.waiting]
+          .sort((a, b) => place(a.id) - place(b.id))
+          .map((w) => {
+            later ||= w.later;
+            return { ...w, later };
+          });
         line.#changed();
       },
       live: async function* (_chat, messages) {
         line.#up();
-        if (!line.turn) throw new GatewayError("live failed: HTTP 404", 404);
-        yield* line.turn.follow(messages);
+        if (line.turn) yield* line.turn.follow(messages);
+        else yield { type: "answered" };
       },
       stop: async (_chat, options = {}) => {
         line.stops.push(options);
@@ -265,6 +271,8 @@ export class FakeLine {
       since: new Date(0).toISOString(),
       later: context.later ?? false,
     });
+    // What was added to the job, then what goes later: the order they go in.
+    this.waiting.sort((a, b) => Number(a.later) - Number(b.later));
     this.#changed();
     this.#next();
     return turn;

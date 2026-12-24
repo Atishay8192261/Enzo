@@ -2393,7 +2393,7 @@ export class GatewayClient {
   }
 
   /** The reply that runs in this chat, for a window that has read `messages` of it: from there
-   * on, then as it happens. A `GatewayError` with status 404: nothing runs. */
+   * on, then as it happens. Nothing runs (it just ended): only `answered`. */
   live(id: string, messages: number, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     const path = `/conversations/${enc(id)}/live?messages=${messages}`;
     return this.#stream("GET", path, undefined, signal);

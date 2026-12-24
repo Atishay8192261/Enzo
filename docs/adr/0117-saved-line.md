@@ -49,11 +49,14 @@ Enzo must not: its steps send mail and buy things.
 11. **Steering.** What the person sends while Enzo works joins that turn after its current step, in the same save that puts
     it in the chat, so a crash can neither lose it nor use it twice. The model hears that it came in the middle and that the
     newest words win. Everyone who follows is told it got there (`joined`). A message for "later" waits for the end and is a
-    turn of its own; nothing sent after it goes before it. No guessing which kind a message is. A playbook, a script's message
+    turn of its own. It holds back nothing that is for this job, and one the person puts behind it in the list goes later
+    too, so the list is always the order things go in. No guessing which kind a message is. A playbook, a script's message
     and a picture the model cannot see never join: they wait. Nothing joins Enzo's own work (a schedule, a report).
 12. **Every window** reads the line with the chat (`waiting`, `turn`), hears of each change (`chat` on `/events`), and can
     edit, reorder and take back what waits; once Enzo has it, the answer is 409. `GET /live?messages=n` follows the running
-    reply for a window that has read `n` messages of the chat: from there on, and nothing twice, also after a restart.
+    reply for a window that has read `n` messages of the chat: from there on, and nothing twice, also after a restart. Its
+    first event (`began`) says what was asked, for a window that did not ask it. Nothing runs: it only says `answered`.
+    An app sends the next message once the one before is saved, and keeps one that could not be sent, with the reason.
 13. **Stop** ends the reply, the browser and the helpers the chat handed work to; no approved step starts after it, and what
     waits goes next. It can name the turn the person saw, so a late press never hits the next one. "Stop and send"
     (`reply_only`) ends the reply alone.

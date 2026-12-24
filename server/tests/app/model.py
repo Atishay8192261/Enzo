@@ -1,8 +1,8 @@
 """A stand-in for a provider's Responses API, so the whole app runs with no account and no cost.
 
 It answers by simple rules on the last thing the user said. ``tool <name> <json>`` calls that
-tool, loading its toolbox first as a real model has to. It proves the app around a model, never
-what a real model would say.
+tool, loading its toolbox first as a real model has to; ``slowly tool …`` takes its time. It
+proves the app around a model, never what a real model would say.
 """
 
 import contextlib
@@ -49,7 +49,7 @@ def answer(body: dict[str, Any]) -> dict[str, Any]:
     """The one output item to reply with: words, or a tool call."""
     said, since = _said(body["input"])
     tools = body.get("tools") or []
-    asked = re.fullmatch(r"tool (\w+) (\{.*\})", said, re.DOTALL)
+    asked = re.fullmatch(r"(?:slowly )?tool (\w+) (\{.*\})", said, re.DOTALL)
     calls = [i["name"] for i in since if i.get("type") == "function_call"]
     if asked and asked[1] not in calls:
         name, arguments = asked[1], asked[2]
@@ -135,6 +135,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
+        if _said(body["input"])[0].startswith("slowly "):
+            time.sleep(4)  # each step, so that something can be sent meanwhile
         # A long story takes seconds, sentence by sentence, so it can be stopped on the way.
         with contextlib.suppress(OSError):  # the reader stopped listening
             for n, e in enumerate(events(answer(body), body["model"])):

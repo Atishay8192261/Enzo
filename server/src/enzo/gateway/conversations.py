@@ -499,10 +499,7 @@ def _line(router: APIRouter) -> None:
     def following(
         conversation_id: uuid.UUID, s: ServiceDep, messages: Annotated[int, Query(ge=0)] = 0
     ) -> AsyncIterator[ServiceEvent]:
-        found = s.follow(conversation_id, messages)
-        if found is None:
-            raise HTTPException(404, "Nothing runs in this chat.")
-        return found
+        return s.follow(conversation_id, messages)
 
     @router.get("/{conversation_id}/live", response_class=EventSourceResponse)
     async def live(
@@ -511,7 +508,7 @@ def _line(router: APIRouter) -> None:
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
         """The reply that runs, for a window that has read ``messages`` of the chat: from there
-        on, then as it happens."""
+        on, then as it happens. Nothing runs (it just ended): only ``answered``."""
         async for event in _shown_events(s, conversation_id, events):
             yield event
 

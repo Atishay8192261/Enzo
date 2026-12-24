@@ -432,7 +432,7 @@ export class LiveChat<D> {
       this.#kept = this.#kept.filter((k) => k.item.id !== id);
       this.#drafts.set(id, { id, text, images, later, draft: next.draft });
       if (next.chat !== this.#chat) continue;
-      this.#line = [...this.#line.filter((w) => w.id !== id), next.item];
+      this.#line = inOrder([...this.#line.filter((w) => w.id !== id), next.item]);
       this.#redraw();
       void this.look();
     }
@@ -485,7 +485,13 @@ export class LiveChat<D> {
     const chat = this.#chat;
     if (!chat) return;
     const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
-    this.#line = [...this.#line].sort((a, b) => place(a.id) - place(b.id));
+    let later = false; // one put behind a message for later goes later too
+    this.#line = [...this.#line]
+      .sort((a, b) => place(a.id) - place(b.id))
+      .map((w) => {
+        later ||= w.later;
+        return { ...w, later };
+      });
     this.#redraw();
     try {
       await this.client.reorderWaiting(
@@ -512,13 +518,19 @@ export class LiveChat<D> {
   #rows(): WaitingItem[] {
     const line = this.#line.map((w) => w.id);
     const kept = this.#kept.filter((k) => k.chat === this.#chat && !line.includes(k.item.id));
-    return [...this.#line, ...kept.map((k) => k.item)];
+    const going = kept.filter((k) => !k.item.unsent).map((k) => k.item);
+    const refused = kept.filter((k) => k.item.unsent).map((k) => k.item);
+    return [...inOrder([...this.#line, ...going]), ...refused];
   }
 
   #redraw(): void {
     this.dispatch({ type: "waiting", chat: this.#chat, waiting: this.#rows() });
   }
 }
+
+/** The order they go in: what was added to the job that runs, then what goes later. */
+const inOrder = (items: WaitingItem[]): WaitingItem[] =>
+  [...items].sort((a, b) => Number(a.later) - Number(b.later));
 
 const sendable = ({ unsent: _, ...item }: WaitingItem): WaitingItem => item;
 
