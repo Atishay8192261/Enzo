@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -39,6 +40,7 @@ from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
 from enzo.browser.held import HeldSignIns
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
+from enzo.bundled_db import Watch
 from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
 from enzo.connectors.again import KEEPS_TRYING, TryAgain, busy, why_not
@@ -240,7 +242,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
         app.state.workflows = workflows
     if accounts is not None:
         app.state.accounts = accounts
-    app.exception_handler(RequestValidationError)(_invalid_request)
+    _failures(app)
 
     sessions = (
         WebSessions(cfg.api_token.get_secret_value(), web_sessions)
@@ -883,10 +885,26 @@ def _finish(app: FastAPI, cfg: Settings) -> None:
     app.add_middleware(SecurityHeaders)
 
 
+def _failures(app: FastAPI) -> None:
+    """What a request that fails answers, when not simply "internal error"."""
+    app.exception_handler(RequestValidationError)(_invalid_request)
+    for broken in (DBAPIError, OSError):  # a lost database connection, or none to be had
+        app.exception_handler(broken)(_database_down)
+
+
 async def _invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """Say which field is wrong and why, never echo what was sent: it may be a secret (§11.2)."""
     errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+async def _database_down(request: Request, exc: Exception) -> JSONResponse:
+    """While Enzo's own database is down the apps say so, not "internal error" (ADR 0016)."""
+    watch: Watch | None = getattr(request.app.state, "database", None)
+    problem = watch.problem if watch is not None else None
+    if problem is None:
+        raise exc
+    return JSONResponse(status_code=503, content={"detail": problem})
 
 
 _LABELS = {"github": "GitHub", "maps": "Google Maps", "google": "Google"}
