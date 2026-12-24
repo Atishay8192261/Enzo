@@ -273,7 +273,7 @@ async def fetch_page(
 ) -> Page:
     got = await fetch_body(params.url, http=http, limits=PAGE_LIMITS)
     if got.kind == PDF:
-        return await parsed(_pdf_page, got.url, got.body, params.max_chars)
+        return await _pdf_page(got.url, got.body, params.max_chars)
     page: Page | None = None
     problem: WebToolError | None = None
     try:
@@ -482,11 +482,12 @@ def _rendered_page(url: str, shown: Rendered, max_chars: int) -> Page | None:
     return _page(url, title, text, max_chars) if text else None
 
 
-def _pdf_page(url: str, body: bytes, max_chars: int) -> Page:
-    from enzo.documents.read import DocumentError, pdf_text  # noqa: PLC0415 - slow to import
+async def _pdf_page(url: str, body: bytes, max_chars: int) -> Page:
+    from enzo.documents.apart import pdf_apart  # noqa: PLC0415 - slow to import
+    from enzo.documents.read import DocumentError  # noqa: PLC0415
 
     try:
-        document = pdf_text(body, page_name(url), enough=max_chars)
+        document = await pdf_apart(body, page_name(url), enough=max_chars)
     except DocumentError as exc:
         raise WebToolError(str(exc)) from exc
     return _page(url, document.title, document.text, max_chars)

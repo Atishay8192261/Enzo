@@ -8,6 +8,7 @@ text, the page is opened here, in a hidden browser made for this one read:
   (``enzo.tools.pinned``) and checks every redirect. What Enzo does not answer does not load.
 - **It is nobody.** A new, empty profile each time, thrown away after: no cookies, no sign-ins,
   never the browser a task drives (``enzo.browser.session``).
+- **It is sandboxed, or not opened**: never as root on Linux, where Chrome has no sandbox.
 - **It only looks.** Scripts and the data they ask for by GET load; nothing is sent, clicked,
   downloaded or opened, and the page cannot go to another address.
 
@@ -148,14 +149,15 @@ class PageRenderer:
     ) -> None:
         self._http = http
         self._executable = executable
-        # As in ``Browsers``: on, but Linux cannot sandbox a browser run as root.
-        root = hasattr(os, "geteuid") and os.geteuid() == 0
-        self._sandbox = sandbox if sandbox is not None else not root
+        #: Linux cannot sandbox a browser run as root. Nobody is asked before this read, so there
+        #: no page is opened at all. ``sandbox`` False: a test, with its own pages.
+        self._blocked = sandbox is None and os.geteuid() == 0
+        self._sandbox = sandbox is not False
         self._turn = asyncio.Lock()
 
     async def render(self, got: Fetched) -> Rendered | None:
         """The page after its scripts ran; None when no browser could show it."""
-        launch = find_browser(self._executable)
+        launch = None if self._blocked else find_browser(self._executable)
         if launch is None:
             return None
         visit = _Visit(got, self._http)

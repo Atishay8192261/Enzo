@@ -2,9 +2,15 @@
 own (ADR 0129), and PDFs."""
 
 import asyncio
+import contextlib
 import ipaddress
+import json
 import os
-from collections.abc import Callable
+import subprocess
+import sys
+import time
+import zlib
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +23,8 @@ from playwright.async_api import async_playwright
 from enzo.browser import reader
 from enzo.browser.reader import PageRenderer
 from enzo.browser.session import find_browser
+from enzo.documents import apart
+from enzo.documents.read import DocumentError, pdf_text
 from enzo.tools import web as w
 from enzo.tools.web import Fetched, Page, ReadParams, Rendered, WebToolError, fetch_page
 
@@ -264,6 +272,170 @@ async def test_a_broken_or_huge_pdf_fails_in_plain_words(monkeypatch: pytest.Mon
     monkeypatch.setattr(w, "PAGE_LIMITS", {w.PDF: 100})
     with pytest.raises(WebToolError, match="larger than"):
         await fetch(pdf("x"))
+
+
+def heavy(stream: bytes, *, pages: int = 1, times: int = 1) -> httpx2.Response:
+    """A small PDF whose pages each show the same, much larger, stream so many times."""
+    packed = zlib.compress(stream, 9)
+    shown = b"/X Do " * times
+    kids = " ".join(f"{n + 6} 0 R" for n in range(pages)).encode()
+    parts = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Count %d/Kids[%s]>>" % (pages, kids),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        b"<</Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</Font<</F 3 0 R>>>>"
+        b"/Length %d/Filter/FlateDecode>>stream\n%s\nendstream" % (len(packed), packed),
+        b"<</Length %d>>stream\n%s\nendstream" % (len(shown), shown),
+        *[b"<</Type/Page/Parent 2 0 R/Contents 5 0 R/Resources<</XObject<</X 4 0 R>>>>>>"] * pages,
+    ]
+    out, places = b"%PDF-1.4\n", []
+    for n, part in enumerate(parts, 1):
+        places.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, part)
+    table = b"".join(b"%010d 00000 n \n" % at for at in places)
+    out += b"xref\n0 %d\n0000000000 65535 f \n%s" % (len(parts) + 1, table)
+    out += b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n" % (
+        len(parts) + 1,
+        out.index(b"xref\n0"),
+    )
+    return httpx2.Response(200, headers={"content-type": "application/pdf"}, content=out + b"%%EOF")
+
+
+#: A second or two of work each time it is shown, in a few KB.
+SLOW = b"BT /F 9 Tf " + b"1 0 0 1 9 9 Tm () Tj " * 50_000 + b"ET"
+
+
+def readers() -> list[str]:
+    """The processes that read a PDF now."""
+    every = subprocess.run(
+        ["ps", "-axo", "command"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return [line for line in every.stdout.splitlines() if "enzo.documents.apart" in line]
+
+
+def endless() -> httpx2.Response:
+    """A PDF of 4 KB with one page that takes many minutes to read."""
+    return heavy(SLOW, times=1000)
+
+
+@contextlib.contextmanager
+def at_most(seconds: float) -> Iterator[None]:
+    began = time.monotonic()
+    yield
+    assert time.monotonic() - began < seconds
+    assert readers() == []
+
+
+async def test_a_slow_pdf_never_stops_other_pages_from_being_read() -> None:
+    """Two reads of one small PDF kept both parser threads busy long after they were given up:
+    no page and no watch could be read until Enzo restarted."""
+    assert len(endless().content) < 12_000
+    with at_most(5):
+        for _ in range(2):
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(1):
+                    await fetch(endless())
+    async with asyncio.timeout(5):
+        page = await fetch(
+            httpx2.Response(200, html=f"<html><body><article><p>{LONG}</p></article></body></html>")
+        )
+    assert "opens at nine" in page.text
+
+
+async def test_a_pdf_that_takes_too_long_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(apart, "SECONDS", 1.5)
+    with at_most(5), pytest.raises(WebToolError, match=r"site\.example took too long to read"):
+        await fetch(endless())
+
+
+async def test_a_pdf_that_needs_too_much_memory_is_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(apart, "MEMORY", 50_000_000)
+    words = heavy(b"BT /F 9 Tf " + b"(lantern) Tj " * 400_000 + b"ET", times=1000)
+    with at_most(10), pytest.raises(WebToolError, match=r"site\.example needs too much memory"):
+        await fetch(words)
+
+
+def test_a_pdf_past_the_librarys_own_limits_fails_in_plain_words() -> None:
+    with pytest.raises(DocumentError, match="not a PDF Enzo can read"):
+        pdf_text(heavy(b"BT ET", times=3_000_000).content)
+
+
+def test_a_reader_whose_enzo_is_gone_ends_by_itself() -> None:
+    job = {"name": "x", "enough": 1000, "within": 60, "memory": 10**9, "cpu": 1}
+    ended = subprocess.run(
+        [sys.executable, "-P", "-m", "enzo.documents.apart"],
+        input=json.dumps(job).encode() + b"\n" + endless().content,
+        timeout=30,
+        check=False,
+    )
+    assert ended.returncode < 0
+
+
+def test_the_memory_watch_ends_a_process_that_grows() -> None:
+    """What holds the limit on a Mac, where the system does not."""
+    code = """if True:
+      import time
+      from enzo.documents.apart import watch_memory
+      watch_memory(80_000_000)
+      kept = bytearray(b"x") * 40_000_000
+      time.sleep(0.5)
+      print("small is fine", flush=True)
+      more = bytearray(b"x") * 200_000_000
+      time.sleep(5)
+      print("still here")
+    """
+    ended = subprocess.run(  # noqa: S603 - this test's own code
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert ended.stdout == "small is fine\n"
+    assert ended.returncode == apart.TOO_MUCH_MEMORY
+
+
+async def test_many_pdfs_at_once_are_read_two_at_a_time() -> None:
+    most = 0
+    reads = asyncio.gather(*[fetch(pdf(f"Lantern {n}")) for n in range(6)])
+    while not reads.done():
+        most = max(most, len(await asyncio.to_thread(readers)))
+        await asyncio.sleep(0.02)
+    assert [f"Lantern {n}" in page.text for n, page in enumerate(await reads)] == [True] * 6
+    assert 1 <= most <= 2
+
+
+def test_a_pdf_stopped_for_time_is_not_called_a_scan() -> None:
+    with pytest.raises(DocumentError, match="took too long to read"):
+        pdf_text(heavy(SLOW, pages=2).content, within=0)
+
+
+def test_a_long_pdf_gives_the_pages_it_had_time_for() -> None:
+    body = pdf("Lanterns", "Bronze", "Brass").content
+    read = pdf_text(body, within=0)
+    assert read.text == "[page 1]\nLanterns\n\n[only the first 1 of 3 pages were read]"
+
+
+# ---------- where a browser has no sandbox ----------
+
+
+@pytest.mark.parametrize(("user", "opens"), [(0, False), (501, True)])
+async def test_without_a_sandbox_no_page_is_opened(
+    user: int, opens: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chrome cannot sandbox itself for root on Linux, and nobody is asked before this read."""
+    looked: list[bool] = []
+
+    def find(_path: Path | None) -> None:
+        looked.append(True)
+
+    monkeypatch.setattr(os, "geteuid", lambda: user)
+    monkeypatch.setattr(reader, "find_browser", find)
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(Site({}))) as http:
+        shown = await PageRenderer(http).render(Fetched(HOME, "text/html", b"<script>"))
+    assert shown is None
+    assert looked == [True] * opens
 
 
 async def test_a_watch_still_reads_no_pdf() -> None:
