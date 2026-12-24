@@ -7,6 +7,7 @@ import {
   fileSize,
   formatClock,
   formatDuration,
+  JOINED,
   placeCitations,
   STEP_MARK,
   sourcesByService,
@@ -109,6 +110,7 @@ function UserMessage({ item, details }: { item: ChatItem; details: boolean }) {
       flexShrink={0}
     >
       <text>{userText(item)}</text>
+      {item.joined ? <text fg={COLOR.dim}>{JOINED}</text> : null}
       {item.images?.length ? <AttachedImages ids={item.images} /> : null}
     </box>
   );

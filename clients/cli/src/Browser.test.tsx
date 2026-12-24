@@ -74,7 +74,7 @@ describe("Enzo using the browser, in the terminal", () => {
     expect(card).toContain("Enzo is using your browser: shop.example");
     await press(s, "ESCAPE");
     await until(s, "Closed the browser");
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(stop).toHaveBeenCalledWith("c1", {});
     await gone(s, "Enzo is using your browser");
   });
 
