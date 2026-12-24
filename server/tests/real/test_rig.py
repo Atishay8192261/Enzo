@@ -297,8 +297,11 @@ def test_on_their_own_google_the_person_refuses_what_reaches_others() -> None:
 
 
 async def test_when_the_free_searches_are_used_up(
-    tmp_path: Path, database: str, own: CredentialStore
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """With no proxy set, as on most computers: there Enzo's tools refuse this computer's address,
+    and the stand-in was never asked."""
+    monkeypatch.setattr("urllib.request.getproxies", dict)
     result = await ask(
         (Say(tool("web_search", query="rain"), turns=1),),
         tmp_path, database, own, search="spent",

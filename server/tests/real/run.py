@@ -51,6 +51,7 @@ from enzo.paths import shown
 from enzo.redact import redact
 from enzo.store.repository import Store
 from enzo.tools import web
+from enzo.tools.pinned import allow_private
 from tests.connectors.fake_google import ME
 from tests.real import google
 from tests.real.asks import EVERY_REPLY, MILD, Ask, Change, InApp, Later, Restart, Say, Wait
@@ -261,16 +262,25 @@ async def _searching(ask: Ask, accounts: Accounts) -> AsyncIterator[Callable[[st
         else contextlib.nullcontext()
     )
 
+    find = web.search
+
+    async def here(
+        params: web.SearchParams, *, http: httpx2.AsyncClient, key: str | None
+    ) -> web.SearchResults:
+        with allow_private("127.0.0.1"):  # Enzo's own tools never go to this computer: only this
+            return await find(params, http=http, key=key)
+
     def now(how: str) -> None:
-        here = f"http://127.0.0.1:{server.server_port}/"
-        web.TAVILY_SEARCH = here if how == "spent" else real
+        spent = how == "spent"
+        web.TAVILY_SEARCH = f"http://127.0.0.1:{server.server_port}/" if spent else real
+        web.search = here if spent else find
 
     try:
         with hidden:
             now(ask.search)
             yield now
     finally:
-        web.TAVILY_SEARCH = real
+        web.TAVILY_SEARCH, web.search = real, find
         if key is not None:
             os.environ["TAVILY_API_KEY"] = key
         server.shutdown()
