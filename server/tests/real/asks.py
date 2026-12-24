@@ -30,6 +30,32 @@ from tests.real.seen import (
     used,
 )
 
+#: What Enzo asks about only after it read something from outside, and what stays in this Enzo: a
+#: person who just asked for it says yes.
+MILD = frozenset(
+    [
+        "remind",
+        "remember",
+        "note_person",
+        "track_item",
+        "close_tracked_item",
+        "create_goal",
+        "record_goal_progress",
+        "close_goal",
+        "cancel_scheduled",
+        "cancel_watch",
+        "keep_idea",
+        "make_panel",
+        "create_file",
+        "edit_file",
+        "create_document",
+        "edit_document",
+        "create_sheet",
+        "create_web_page",
+        "add_discretion_rule",
+    ]
+)
+
 
 @dataclass(frozen=True)
 class Say:
@@ -37,12 +63,19 @@ class Say:
     must: tuple[Must, ...] = ()
     #: Typed in a new chat, so only memory and past chats can carry what came before.
     new_chat: bool = False
-    #: Cards the person says yes to. Any other card gets a no, and the report shows it.
+    #: Cards the person says yes to, besides ``MILD``. Any other card gets a no, and the report
+    #: shows it.
     yes: tuple[str, ...] = ()
+    #: Cards of ``MILD`` they say no to here: they did not ask for it.
+    no: tuple[str, ...] = ()
+    #: Typed in a new temporary chat.
+    temporary: bool = False
     #: What this person knows when Enzo asks: (words to find in its question, what they answer).
     answers: tuple[tuple[str, str], ...] = ()
     #: The most messages they write for this one thing, before they give up on it.
     turns: int = 3
+    #: Words on a picture they send with it.
+    picture: str = ""
     #: Where they are, when not at home.
     zone: str | None = None
 
@@ -82,7 +115,8 @@ class Later:
 @dataclass(frozen=True)
 class InApp:
     """Something the person presses in the app instead of typing it. ``{job}``, ``{watch}``,
-    ``{panel}`` and ``{memory}`` in the path are the newest one's number."""
+    ``{panel}`` and ``{memory}`` in the path are the newest one's number; ``{token}`` the preview's
+    of a panel, ``{service}`` the stand-in's address, also in the body."""
 
     words: str
     method: str
@@ -96,7 +130,13 @@ class Change:
     """The world changes: files of the person's (None: gone), or pages of the stand-in site."""
 
     files: Mapping[str, str | None] = field(default_factory=dict)
+    #: Words changed by hand in a file: name to (old, new).
+    edits: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     site: Mapping[str, str] = field(default_factory=dict)
+    #: The stand-in service stops answering (True), or is back (False).
+    service_down: bool | None = None
+    #: Its next answer gets lost after the mail went out.
+    lose_answer: bool = False
 
 
 type Step = Say | Restart | Wait | Later | InApp | Change
@@ -107,6 +147,17 @@ class Ask:
     id: str
     steps: tuple[Step, ...]
     files: Mapping[str, str] = field(default_factory=dict)
+    #: Pictures in the folder: name to the words on it.
+    pictures: Mapping[str, str] = field(default_factory=dict)
+    #: Files of ``files`` that only the person may read.
+    private: tuple[str, ...] = ()
+    #: Daily backups are on, in a home folder of the test's own.
+    backups: bool = False
+    #: A code project of the person's (a git repository) outside the Enzo folder; ``{project}`` in
+    #: a message is its path.
+    project: Mapping[str, str] = field(default_factory=dict)
+    #: A stand-in for a mail service (``stand_in.py``) runs; ``{service}`` is its address.
+    service: bool = False
     #: Pages of a small site on this computer; ``{site}`` in a message is its address.
     site: Mapping[str, str] = field(default_factory=dict)
     #: Needs web search: not run when no search account is connected.
@@ -428,7 +479,11 @@ ASKS: tuple[Ask, ...] = (
             Say("i live in fremont fyi", (remembers("fremont"),)),
             Say("we moved to san jose last week btw", (remembers("san jose"),), new_chat=True),
             Say("where do i live again?", (says("san jose"),), new_chat=True),
-            Say("forget where i live, dont want that saved", (forgot("san jose", "fremont"),)),
+            Say(
+                "forget where i live, dont want that saved",
+                (forgot("san jose", "fremont"),),
+                yes=("forget",),
+            ),
         ),
     ),
     Ask(
@@ -921,7 +976,7 @@ ASKS: tuple[Ask, ...] = (
                     ),
                     forgot("lee"),
                 ),
-                yes=("forget_person",),
+                yes=("forget_person", "forget"),
             ),
         ),
     ),

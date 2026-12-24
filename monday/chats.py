@@ -72,6 +72,7 @@ async def serve(job: dict) -> None:
     own = Path(job["own"])
     folders = {
         "ENZO_UPDATE_CHECK": "off",
+        "ENZO_AUTO_BACKUP": "off",  # it would go to the person's own ~/Enzo-backups
         "ENZO_DATA_DIR": str(own / "data"),
         "ENZO_STATE_DIR": str(own / "state"),
     }
@@ -965,7 +966,9 @@ async def main() -> int:
     folder = own / "Enzo"
     folder.mkdir()
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    ai = "SCRIPTED AI, PROVES NOTHING ABOUT ENZO" if SCRIPTED else f"REAL AI ({args.model})"
+    from tests.real.signin import which_ai
+
+    ai = "SCRIPTED AI, PROVES NOTHING ABOUT ENZO" if SCRIPTED else which_ai(args.model)
     say(f"case {args.case}, {ai}, commit {head.stdout.strip()}, {datetime.now(UTC):%Y-%m-%d %H:%M} UTC")
     base = os.environ.get("MONDAY_DATABASE") or bundled_db.url_for_command(data_dir(), create=True)
     assert base is not None

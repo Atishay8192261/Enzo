@@ -20,8 +20,12 @@ from enzo.schedule.runner import Runner
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
+from tests.real.all import BY_ID, TESTS, verdict
 from tests.real.areas import EVERY_ASK
+from tests.real.areas.connectors import ADD
 from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait
+from tests.real.features import NEEDS, everything
+from tests.real.pulls import MUST, PULLS
 from tests.real.run import Moment, Result, report, run_ask, why_stop
 from tests.real.seen import (
     asked_first,
@@ -31,6 +35,7 @@ from tests.real.seen import (
     notified,
     one_job,
     says,
+    sent,
     served,
 )
 from tests.real.signin import SharedStore, SharedVault
@@ -54,6 +59,13 @@ def own(tmp_path: Path) -> CredentialStore:
     return store
 
 
+def _look_often(patch: pytest.MonkeyPatch) -> None:
+    """Enzo looks at the clock every 30 s; here, twice a second."""
+    defaults = Runner.__init__.__kwdefaults__
+    assert defaults is not None
+    patch.setitem(defaults, "tick_s", 0.5)
+
+
 def tool(name: str, **arguments: object) -> str:
     return f"tool {name} {json.dumps(arguments)}"
 
@@ -64,6 +76,8 @@ async def ask(
     url: str,
     own: CredentialStore,
     site: Mapping[str, str] | None = None,
+    *,
+    service: bool = False,
 ) -> Result:
     shared = SharedStore(SharedVault(own.vault), tmp / "connections.json")
     with model.serve() as provider:
@@ -73,7 +87,7 @@ async def ask(
         brains.write_text(shipped.replace(key, f'{key}base_url = "{provider}"\n'))
         config = load_config(brains)
         return await run_ask(
-            Ask("rig", steps, files={"old.md": "Old words.\n"}, site=site or {}),
+            Ask("rig", steps, files={"old.md": "Old words.\n"}, site=site or {}, service=service),
             own=tmp / "own",
             database_url=url,
             accounts=lambda: AccountsService(config, shared, check_api_key, services=SERVICES),
@@ -110,8 +124,7 @@ async def test_a_right_result_passes_across_cards_and_a_restart(
 async def test_the_day_comes_with_nobody_typing(
     tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Enzo looks at the clock every 30 s; here, twice a second.
-    monkeypatch.setitem(Runner.__init__.__kwdefaults__, "tick_s", 0.5)
+    _look_often(monkeypatch)
     result = await ask(
         (
             Say(tool("remind", text="Feed the cat", at="2030-01-05T08:00", repeat="daily")),
@@ -135,7 +148,7 @@ async def test_the_day_comes_with_nobody_typing(
 async def test_a_watch_sees_the_page_change(
     tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(Runner.__init__.__kwdefaults__, "tick_s", 0.5)
+    _look_often(monkeypatch)
     page = "<html><body><h1>Kettle</h1><p>Price: $%s</p></body></html>"
     asked = tool(
         "watch", what="Kettle price", source="page", url="{site}/kettle", text="Price:",
@@ -153,6 +166,32 @@ async def test_a_watch_sees_the_page_change(
         database,
         own,
         {"/kettle": page % 49},
+    )
+    assert result.broke is None
+    assert result.status == "PASSED", [(m.cards, m.tools, m.musts) for m in result.moments]
+
+
+async def test_a_stand_in_service_goes_down_and_comes_back(
+    tmp_path: Path, database: str, own: CredentialStore
+) -> None:
+    mail = tool("post_send_email", to="ruth@example.com", subject="Hi", body="Late")
+    result = await ask(
+        (
+            ADD,
+            Say(mail, (asked_first("post_send_email", yes=False), sent(0)), turns=1),
+            Change(service_down=True),
+            Say(mail, (sent(0),), yes=("post_send_email",), turns=1),
+            Change(service_down=False, edits={"old.md": ("Old", "New")}),
+            Say(mail, (sent(1, "late"),), yes=("post_send_email",), new_chat=True),
+            Change(lose_answer=True),
+            Say(mail, (sent(2, "late"),), yes=("post_send_email",), turns=1),
+            Say("hi", (file_has("old.md", "new words"),), picture="Hi", temporary=True),
+            InApp("removes it", "DELETE", "/connectors/post"),
+        ),
+        tmp_path,
+        database,
+        own,
+        service=True,
     )
     assert result.broke is None
     assert result.status == "PASSED", [(m.cards, m.tools, m.musts) for m in result.moments]
@@ -249,6 +288,28 @@ def test_every_ask_has_its_own_name_and_something_to_check() -> None:
     assert len({a.id for a in EVERY_ASK}) == len(EVERY_ASK)
     for a in EVERY_ASK:
         assert any(m for s in a.steps if not isinstance(s, (Restart, Change)) for m in s.must), a.id
+
+
+def test_the_lists_name_what_exists() -> None:
+    features = everything()
+    for test in TESTS:
+        assert test.covers, test.id
+        assert set(test.covers) <= features.keys(), test.id
+    named = {n for _, names in PULLS.values() for n in names.split()} | set(MUST)
+    assert named <= BY_ID.keys()
+    assert features.keys() >= NEEDS.keys()
+
+
+def test_a_feature_works_only_when_its_test_passed_and_the_tool_ran() -> None:
+    ran = {"tool": "remind", "status": "ok"}
+    good = {"asks:dentist": {"status": "PASSED", "calls": [ran]}}
+    assert verdict("tool:remind", good) == "works"
+    assert verdict("tool:remind", {"asks:dentist": {"status": "PASSED", "calls": []}}) != "works"
+    assert (
+        verdict("tool:remind", {"asks:dentist": {"status": "FAILED", "calls": [ran]}}) == "BROKEN"
+    )
+    assert verdict("tool:remind", {"asks:dentist": {"status": "BROKE"}}) == "not tested"
+    assert verdict("tool:remind", {}) == "not tested"
 
 
 def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:

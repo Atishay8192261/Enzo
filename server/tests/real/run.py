@@ -16,10 +16,12 @@ none judges a result.
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import re
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -34,6 +36,7 @@ from typing import Any
 
 import httpx2
 import uvicorn
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -46,8 +49,9 @@ from enzo.gateway.app import create_app
 from enzo.paths import shown
 from enzo.redact import redact
 from enzo.store.repository import Store
-from tests.real.asks import EVERY_REPLY, Ask, Change, InApp, Later, Restart, Say, Wait
+from tests.real.asks import EVERY_REPLY, MILD, Ask, Change, InApp, Later, Restart, Say, Wait
 from tests.real.seen import ZONE, Must, Seen
+from tests.real.stand_in import Service, mail_service
 from tests.schedule.test_delivery import free_port
 
 #: A reply that takes longer is stopped and counted as a failure.
@@ -121,10 +125,21 @@ class Result:
 
 
 @contextlib.contextmanager
-def _folders(own: Path, models: Path) -> Iterator[None]:
+def _folders(own: Path, models: Path, backs_up: Settings | None = None) -> Iterator[None]:
     """Enzo's private folders for one ask. The search model is shared: it is 90 MB."""
     names = {"ENZO_DATA_DIR": own / "data", "ENZO_STATE_DIR": own / "state"}
-    before = {n: os.environ.get(n) for n in names}
+    more = {}
+    if backs_up:  # the backup is a process of its own: it finds this Enzo in the environment
+        (own / "home").mkdir(parents=True)
+        more = {
+            "HOME": str(own / "home"),
+            "ENZO_AUTO_BACKUP": "on",
+            "ENZO_DATABASE_URL": backs_up.database_url,
+            "ENZO_CONFIG_DIR": str(backs_up.config_dir),
+            "ENZO_WORKSPACE_DIR": str(backs_up.workspace_dir),
+        }
+    before = {n: os.environ.get(n) for n in (*names, *more)}
+    os.environ |= more
     for name, folder in names.items():
         folder.mkdir(parents=True)
         os.environ[name] = str(folder)
@@ -182,9 +197,31 @@ def a_site(pages: Mapping[str, str]) -> Iterator[str]:
 
 
 @asynccontextmanager
-async def _site(pages: Mapping[str, str]) -> AsyncIterator[str]:
-    with a_site(pages) as site:
-        yield site
+async def _outside(
+    ask: Ask, own: Path, pages: Mapping[str, str]
+) -> AsyncIterator[tuple[dict[str, str], Service, Path]]:
+    """What is there besides Enzo: a site, a mail service, a code project. With their addresses,
+    as the messages name them."""
+    service = mail_service() if ask.service else contextlib.nullcontext(Service())
+    project = own / "code" / "pizza"
+    if ask.project:
+        for name, words in ask.project.items():
+            (project / name).parent.mkdir(parents=True, exist_ok=True)
+            (project / name).write_text(words, encoding="utf-8")
+        me = ("-c", "user.name=Jo Park", "-c", "user.email=jo@example.com")
+        for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-qm", "First")):
+            subprocess.run(("git", *me, *args), cwd=project, check=True)  # noqa: S603, S607, ASYNC221
+    with a_site(pages) as site, service as mail:
+        yield {"site": site, "service": mail.address, "project": str(project)}, mail, project
+
+
+def picture(words: str) -> bytes:
+    """A photo of a note, as far as a test needs one: black words on white."""
+    image = Image.new("RGB", (900, 120 + 70 * words.count("\n")), "white")
+    ImageDraw.Draw(image).multiline_text((30, 30), words, "black", ImageFont.load_default(44))
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
 
 
 def notifications(own: Path) -> tuple[tuple[str, str], ...]:
@@ -231,10 +268,21 @@ class Enzo:
 
     async def say(self, step: Say, moment: Moment, *, new_chat: bool = False) -> None:
         if self.chat is None or new_chat:
-            made = await self.http.post("/conversations", json={"brain": self._model})
+            made = await self.http.post(
+                "/conversations", json={"brain": self._model, "temporary": step.temporary}
+            )
             self.chat = str(made.raise_for_status().json()["id"])
         began = time.perf_counter()
-        body = {"message": moment.said, "timezone": step.zone or str(ZONE), "device": "web"}
+        images = []
+        if step.picture and moment.said == step.text:
+            kept = await self.http.post("/images", content=picture(step.picture))
+            images = [kept.raise_for_status().json()["id"]]
+        body: dict[str, Any] = {
+            "images": images,
+            "message": moment.said,
+            "timezone": step.zone or str(ZONE),
+            "device": "web",
+        }
         path, sent = f"/conversations/{self.chat}/turns", body
         while True:
             pending: list[dict[str, Any]] = []
@@ -253,7 +301,7 @@ class Enzo:
             if not pending or moment.failure:
                 break
             for card in pending:
-                yes = card["tool"] in step.yes
+                yes = card["tool"] in step.yes or card["tool"] in MILD - {*step.no}
                 moment.cards.append((card["tool"], yes, card["summary"] or ""))
                 answer = f"/conversations/{self.chat}/approvals/{card['id']}"
                 (await self.http.post(answer, json={"approved": yes})).raise_for_status()
@@ -307,6 +355,8 @@ async def _enzo(
         path = workspace / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+        if name in ask.private:
+            path.chmod(0o600)
     workspace.mkdir(parents=True, exist_ok=True)
     async with throwaway_database(database_url) as url:
         store = Store.from_url(url)
@@ -321,7 +371,7 @@ async def _enzo(
             desktop=False,
             browser_headless=True,
         )
-        with _folders(own, models):
+        with _folders(own, models, settings if ask.backups else None):
             enzo = Enzo(settings, accounts, brain)
             try:
                 await enzo.open()
@@ -349,10 +399,18 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
     pages = dict(ask.site)
     try:
         async with (
-            _site(pages) as site,
+            _outside(ask, own, pages) as (places, service, project),
             _enzo(ask, own, database_url, accounts, models, brain, brains_config) as parts,
         ):
             enzo, store, workspace = parts
+            for name, words in ask.pictures.items():
+                (workspace / name).write_bytes(picture(words))
+
+            def named(words: str) -> str:
+                for name, place in places.items():
+                    words = words.replace(f"{{{name}}}", place)
+                return words
+
             now = datetime.now(ZONE)
 
             async def look(cards: Sequence[tuple[str, bool, str]], since: int = 0) -> Seen:
@@ -367,6 +425,8 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                     since=since,
                     fired=await _fired(store.engine),
                     notes=notifications(own),
+                    sent=tuple(service.sent),
+                    project=project if ask.project else None,
                     rows={t: await _rows(store.engine, f"SELECT * FROM {t}") for t in ROWS},  # noqa: S608
                 )
 
@@ -386,14 +446,16 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                 """Says it, and stays with it until it is done or this person would give up."""
                 since, words, cards = (
                     len(run.turns),
-                    step.text.replace("{site}", site),
+                    named(step.text),
                     list[tuple[str, bool, str]](),
                 )
                 left = list(step.answers)
                 for turn in range(step.turns):
                     moment = Moment(words)
                     result.moments.append(moment)
-                    await enzo.say(step, moment, new_chat=step.new_chat and turn == 0)
+                    await enzo.say(
+                        step, moment, new_chat=(step.new_chat or step.temporary) and turn == 0
+                    )
                     if moment.failure:
                         return False
                     cards += moment.cards
@@ -442,17 +504,29 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                         break
                     await wait_for(step, f"({step.words}; types nothing)")
                 elif isinstance(step, Change):
-                    for name, words in step.files.items():
-                        if words is None:
+                    for name, new_words in step.files.items():
+                        if new_words is None:
                             (workspace / name).unlink(missing_ok=True)
                         else:
-                            (workspace / name).write_text(words, encoding="utf-8")
+                            (workspace / name).write_text(new_words, encoding="utf-8")
+                    for name, (old, new) in step.edits.items():
+                        words = (workspace / name).read_text(encoding="utf-8")
+                        if old not in words:
+                            raise RuntimeError(f"{name} has no “{old}” to change by hand")
+                        (workspace / name).write_text(words.replace(old, new), encoding="utf-8")
                     pages.update(step.site)
+                    service.lose_answer = step.lose_answer
+                    service.down = service.down if step.service_down is None else step.service_down
                 elif isinstance(step, InApp):
                     moment = Moment(f"({step.words})")
                     result.moments.append(moment)
-                    path = step.path.format_map(await _newest(store.engine))
-                    did = await enzo.http.request(step.method, path, json=step.body)
+                    ids = {**places, **await _newest(store.engine)}
+                    body = {
+                        k: v.format_map(ids) if isinstance(v, str) and v.startswith("{") else v
+                        for k, v in (step.body or {}).items()
+                    }
+                    path = step.path.format_map(ids)
+                    did = await enzo.http.request(step.method, path, json=body or None)
                     seen = await look(())
                     said = "" if did.is_success else f"HTTP {did.status_code}: {did.text[:200]}"
                     moment.musts = [("the app did it", said)]
@@ -505,7 +579,9 @@ async def _rows(engine: AsyncEngine, query: str) -> list[dict[str, Any]]:
 async def _newest(engine: AsyncEngine) -> dict[str, Any]:
     tables = {"job": "jobs", "watch": "hooks", "panel": "panels", "memory": "memories"}
     found = {n: await _rows(engine, f"SELECT max(id) AS id FROM {t}") for n, t in tables.items()}  # noqa: S608
-    return {n: r[0]["id"] for n, r in found.items()}
+    token = await _rows(engine, "SELECT preview_token FROM panels ORDER BY id DESC LIMIT 1")
+    ids = {n: r[0]["id"] for n, r in found.items()}
+    return ids | {"token": token[0]["preview_token"] if token else ""}
 
 
 async def _fired(engine: AsyncEngine) -> tuple[dict[str, Any], ...]:

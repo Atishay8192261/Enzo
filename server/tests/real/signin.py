@@ -24,6 +24,8 @@ from enzo.brain.config import BrainsConfig, load_config
 from enzo.config import Settings
 from enzo.gateway.connections import SERVICES
 
+#: Set while a scripted AI answers.
+SCRIPTED = "REAL_TESTS_SCRIPTED"
 HERE = ("localhost", "127.0.0.1", "::1")
 
 
@@ -75,6 +77,8 @@ class SignIn:
     brains_file: Path | None
     #: The model on this computer, by the name its server knows; None: ChatGPT.
     local: str | None
+    #: It can look at pictures.
+    sees: bool
     web: bool
     store: SharedStore
     host: str
@@ -123,10 +127,20 @@ def sign_in() -> SignIn:
         config=config,
         brains_file=mine.brains_config if local else None,
         local=", ".join(sorted({b.model for b in local.values()})) or None,
+        sees=not local or any(config.sees(n) for n in local),
         web="tavily" in store.connections(),
         store=store,
         host=host_id(mine.config_dir),
     )
+
+
+def which_ai(model: str) -> str:
+    """What to print above a result: a scripted AI, or one here, is never passed off as ChatGPT."""
+    if os.environ.get(SCRIPTED):
+        return "SCRIPTED AI, PROVES NOTHING ABOUT ENZO"
+    if file := Settings().brains_config:
+        return f"REAL AI ON THIS COMPUTER ({load_config(file).brains[model].model})"
+    return f"REAL AI ({model})"
 
 
 def clear_settings() -> None:
@@ -134,3 +148,5 @@ def clear_settings() -> None:
     for name in [n for n in os.environ if n.startswith("ENZO_")]:
         del os.environ[name]
     os.environ["ENZO_UPDATE_CHECK"] = "off"
+    # A test's Enzo must not put its backups among the person's own in ~/Enzo-backups.
+    os.environ["ENZO_AUTO_BACKUP"] = "off"

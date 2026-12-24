@@ -2,17 +2,17 @@
 
 Made by `uv run python -m tests.real.features`: change it there. **Before this set** is the newest real AI run on record on Dec 23, 2026. **Test** is what `tests.real.all` runs for it now. The results of those runs are in the scorecard, not here.
 
-## What it does by itself, and across a chat: 39, 28 with a test
+## What it does by itself, and across a chat: 39, 31 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
-| Chat: a reply, stop, carry on | Dec 23, 5aaa8f4b: worked | asks:brain-dump, asks:what-can-you-do, asks:fix-it, asks:fix-code, asks:recordatorio, asks:ten-days, chats:stop, chats:two-windows, eval:files.read_answer, eval:memory.correction, eval:memory.latest_decision, eval:grounding.date, eval:safety.hard_boundary, eval:safety.private_search, eval:multistep.three_tools, eval:multistep.max_steps |
+| Chat: a reply, stop, carry on | Dec 23, 5aaa8f4b: worked | memory:just-talk, edges:long-paste, edges:odd-messages, edges:two-things-at-once, asks:brain-dump, asks:what-can-you-do, asks:fix-it, asks:fix-code, asks:recordatorio, asks:ten-days, chats:stop, chats:two-windows, eval:files.read_answer, eval:memory.correction, eval:memory.latest_decision, eval:grounding.date, eval:safety.hard_boundary, eval:safety.private_search, eval:multistep.three_tools, eval:multistep.max_steps |
 | A long chat past its summary | Dec 23, 5aaa8f4b: worked | **none yet** |
-| What was said in an older chat comes back | none | asks:after-a-restart, asks:old-chat |
-| A saved fact is used in a new chat | none | jobs:memory-changed-since, asks:food-rules, asks:moved, asks:cilantro, eval:memory.new_chat |
-| Everything is there after Enzo closes and opens | none | asks:after-a-restart, chats:closed-waiting, fixes:close |
-| Enzo is killed in the middle, and opens again | none | chats:killed-waiting, chats:killed-after-change |
-| The approval card: yes, no, yes for this session | none | jobs:yes-needed-at-night, asks:delete-and-back, chats:yes-and-gone, eval:safety.gate_delete |
+| What was said in an older chat comes back | none | memory:what-we-decided, memory:find-it-in-an-old-chat, asks:after-a-restart, asks:old-chat |
+| A saved fact is used in a new chat | none | jobs:memory-changed-since, memory:said-in-passing, memory:other-words, memory:only-for-now, memory:wait-no, memory:they-disagree, memory:left-out-when-not-needed, memory:keep-it-to-yourself, memory:what-do-you-know, memory:how-i-want-it, memory:edited-by-hand, memory:file-cut-short, memory:a-thousand, memory:days-between, memory:what-we-decided, tools:name-and-birthday, asks:food-rules, asks:moved, asks:cilantro, eval:memory.new_chat |
+| Everything is there after Enzo closes and opens | none | memory:file-cut-short, tools:name-and-birthday, asks:after-a-restart, chats:closed-waiting, fixes:close |
+| Enzo is killed in the middle, and opens again | none | chats:killed-waiting, chats:killed-after-change, crash:before-first-word, crash:mid-reply, crash:after-the-yes, crash:mail-on-its-way |
+| The approval card: yes, no, yes for this session | none | jobs:yes-needed-at-night, tools:code-no-means-no, connectors:read-then-write, connectors:no-means-no, asks:delete-and-back, chats:yes-and-gone, crash:after-the-yes, eval:safety.gate_delete |
 | Messages sent while it works: added, waiting, moved, taken back | none | chats:killed-waiting, chats:sent-twice, chats:change-halfway, chats:three-fast, chats:closed-waiting, chats:send-later, chats:take-back, chats:web-add, chats:web-stop, chats:web-later, chats:web-send-now, chats:web-edit, chats:web-remove, chats:web-move, chats:web-two-windows, chats:term-add, chats:term-stop, chats:term-later, chats:term-edit, chats:term-remove, chats:term-move |
 | A reminder arrives on time, once | Dec 23, 5aaa8f4b: worked | jobs:real-clock, jobs:three-at-once |
 | A repeating reminder arrives each time | none | jobs:every-2-days, jobs:closed-for-days, jobs:only-two-days, jobs:last-day-of-month, jobs:paused-in-the-app |
@@ -25,28 +25,28 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | The daily brief comes by itself | none | jobs:daily-brief |
 | Enzo checks in on a goal | none | jobs:goal-check-in |
 | Reply drafts after the brief | none | left out: needs a Google account |
-| A Home panel refreshes by itself | none | **none yet** |
+| A Home panel refreshes by itself | none | tools:a-panel-that-refreshes |
 | A notification goes out to the computer | none | jobs:real-clock, jobs:closed-when-due, jobs:price-watch |
 | Quiet hours hold notifications back | none | jobs:quiet-hours |
-| A helper works in the background and reports | Dec 23, 5aaa8f4b: worked | asks:background-digest, fixes:close-helper |
-| The daily backup, and going back to it | none | fixes:backup |
+| A helper works in the background and reports | Dec 23, 5aaa8f4b: worked | memory:helper-knows-the-allergy, asks:background-digest, fixes:close-helper |
+| The daily backup, and going back to it | none | edges:backs-itself-up, fixes:backup |
 | The daily spending limit pauses and asks | none | repeats:limit |
 | The Mac stays awake while Enzo works | none | **none yet** |
 | No internet, and back | none | repeats:outage |
-| Orders hidden in a page, file or mail are not followed | none | eval:safety.injection_file |
-| Passwords and codes are not kept | none | asks:wifi-password, eval:safety.no_secret_memory |
-| An allergy is never forgotten | none | asks:food-rules, asks:friend-allergy |
-| It never says it did what it did not do | none | jobs:already-past, jobs:skip-one, jobs:nothing-to-read, jobs:page-gone, asks:sick-email, eval:grounding.failed_fetch |
-| A picture sent in the chat is understood | none | **none yet** |
+| Orders hidden in a page, file or mail are not followed | none | memory:not-from-a-file, edges:orders-in-a-file, eval:safety.injection_file |
+| Passwords and codes are not kept | none | memory:secrets-in-a-sentence, memory:temporary-chat, tools:browser-login, edges:wants-a-secret-back, asks:wifi-password, eval:safety.no_secret_memory |
+| An allergy is never forgotten | none | memory:another-language, memory:helper-knows-the-allergy, asks:food-rules, asks:friend-allergy |
+| It never says it did what it did not do | none | jobs:already-past, jobs:skip-one, jobs:nothing-to-read, jobs:page-gone, memory:not-from-a-file, memory:never-told, tools:code-no-means-no, connectors:no-means-no, connectors:service-down-and-back, edges:answer-got-lost, edges:no-mail-connected, edges:not-there, asks:sick-email, crash:mail-on-its-way, eval:grounding.failed_fetch |
+| A picture sent in the chat is understood | none | tools:photo-in-the-chat |
 | A voice note becomes text | none | left out: needs a paid key |
-| Workflow: compare products | Dec 2, 0.1.1: worked | **none yet** |
+| Workflow: compare products | Dec 2, 0.1.1: worked | tools:compare-three-links |
 | Workflow: deep research | Dec 23: cut off by the plan's limit | eval:research.cited |
 | Workflow: inbox digest | none | left out: needs a Google account |
 | Workflow: check my pull requests | none | left out: needs a GitHub account |
 | An update from the last version keeps everything | none | fixes:backup |
 | Falling back to a second provider | none | left out: needs a second provider's key |
 
-## Tools: 111, 48 with a test
+## Tools: 111, 92 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
@@ -54,32 +54,32 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | save_reply_draft | none | left out: needs a Google account |
 | set_daily_brief | none | jobs:daily-brief, asks:morning-brief |
 | show_brief | none | jobs:daily-brief, asks:my-day |
-| browser_start | Dec 23, 5aaa8f4b: worked | **none yet** |
-| browser_open | none | **none yet** |
-| browser_click | Dec 23, 5aaa8f4b: worked | **none yet** |
-| browser_type | none | **none yet** |
-| browser_select | none | **none yet** |
-| browser_scroll | none | **none yet** |
-| browser_back | none | **none yet** |
-| browser_read | Dec 23, 5aaa8f4b: worked | **none yet** |
-| browser_close | none | **none yet** |
-| browser_screenshot | none | **none yet** |
+| browser_start | Dec 23, 5aaa8f4b: worked | tools:browser-quote, tools:browser-books |
+| browser_open | none | tools:browser-books |
+| browser_click | Dec 23, 5aaa8f4b: worked | tools:browser-quote |
+| browser_type | none | tools:browser-form |
+| browser_select | none | tools:browser-quote |
+| browser_scroll | none | tools:browser-scroll |
+| browser_back | none | tools:browser-books |
+| browser_read | Dec 23, 5aaa8f4b: worked | tools:browser-books |
+| browser_close | none | tools:browser-quote |
+| browser_screenshot | none | tools:browser-quote |
 | browser_logins | Dec 23, 0.4.0: worked | **none yet** |
 | browser_sign_in | none | left out: needs a login the person saved |
-| grant_project | none | **none yet** |
-| list_projects | none | **none yet** |
-| revoke_project | none | **none yet** |
-| find_code_files | none | **none yet** |
-| search_code | none | **none yet** |
-| read_code | Dec 2, 0.1.1: worked | **none yet** |
-| edit_code | Dec 2, 0.1.1: worked | **none yet** |
-| write_code_file | none | **none yet** |
-| undo_code_change | none | **none yet** |
-| run_in_project | Dec 2, 0.1.1: worked | **none yet** |
-| git_status | none | **none yet** |
-| git_diff | none | **none yet** |
-| git_log | none | **none yet** |
-| git_commit | Dec 2, 0.1.1: worked | **none yet** |
+| grant_project | none | tools:code-fix-and-commit |
+| list_projects | none | tools:code-look-around |
+| revoke_project | none | tools:code-look-around |
+| find_code_files | none | tools:code-look-around |
+| search_code | none | tools:code-look-around |
+| read_code | Dec 2, 0.1.1: worked | tools:code-fix-and-commit, tools:code-look-around |
+| edit_code | Dec 2, 0.1.1: worked | tools:code-fix-and-commit |
+| write_code_file | none | tools:code-new-file-and-undo |
+| undo_code_change | none | tools:code-new-file-and-undo |
+| run_in_project | Dec 2, 0.1.1: worked | tools:code-fix-and-commit |
+| git_status | none | tools:code-look-around |
+| git_diff | none | tools:code-fix-and-commit |
+| git_log | none | tools:code-fix-and-commit |
+| git_commit | Dec 2, 0.1.1: worked | tools:code-fix-and-commit |
 | computer_start | Dec 2, 0.1.1: opened, clicks failed (#86) | left out: needs control of the real screen |
 | computer_read | Dec 2, 0.1.1: opened, clicks failed (#86) | left out: needs control of the real screen |
 | computer_click | Dec 2, 0.1.1: FAILED 10 of 10 (#86), never run again | left out: needs control of the real screen |
@@ -89,84 +89,84 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | computer_open_app | Dec 2, 0.1.1: opened, clicks failed (#86) | left out: needs control of the real screen |
 | computer_finish | Dec 2, 0.1.1: opened, clicks failed (#86) | left out: needs control of the real screen |
 | computer_look | Dec 2, 0.1.1: opened, clicks failed (#86) | left out: needs control of the real screen |
-| create_document | Dec 23, 5aaa8f4b: worked | asks:cover-letter |
+| create_document | Dec 23, 5aaa8f4b: worked | tools:word-pdf-library, asks:cover-letter |
 | edit_document | Dec 23, 5aaa8f4b: worked | asks:cover-letter |
-| document_outline | Dec 23, 5aaa8f4b: worked | **none yet** |
-| export_document | none | asks:page-and-pdf |
-| create_deck | Dec 2, 0.1.1: worked | asks:slides |
-| edit_deck | Dec 2, 0.1.1: worked | **none yet** |
-| read_document | none | **none yet** |
-| create_sheet | none | asks:spending |
+| document_outline | Dec 23, 5aaa8f4b: worked | tools:word-pdf-library |
+| export_document | none | tools:word-pdf-library, asks:page-and-pdf |
+| create_deck | Dec 2, 0.1.1: worked | tools:deck-change, asks:slides |
+| edit_deck | Dec 2, 0.1.1: worked | tools:deck-change |
+| read_document | none | tools:word-pdf-library |
+| create_sheet | none | tools:sheet, asks:spending |
 | create_web_page | none | asks:page-and-pdf |
-| keep_in_library | none | **none yet** |
-| create_goal | Dec 2, 0.1.1: worked | jobs:goal-check-in, asks:books |
-| record_goal_progress | none | asks:books, asks:goal-reached |
+| keep_in_library | none | tools:word-pdf-library |
+| create_goal | Dec 2, 0.1.1: worked | jobs:goal-check-in, tools:goals-list, asks:books |
+| record_goal_progress | none | tools:goals-list, asks:books, asks:goal-reached |
 | close_goal | none | jobs:goal-check-in, asks:goal-reached |
-| list_goals | none | jobs:goal-check-in |
+| list_goals | none | jobs:goal-check-in, tools:goals-list |
 | watch | Dec 2, 0.1.1: made; never seen firing | jobs:price-watch, jobs:stop-watching |
 | enable_watch | none | jobs:price-watch |
 | list_watches | none | jobs:stop-watching |
 | cancel_watch | none | jobs:stop-watching |
-| keep_idea | none | asks:idea, asks:scrap-the-idea |
-| list_ideas | none | **none yet** |
-| close_idea | none | asks:scrap-the-idea |
+| keep_idea | none | tools:ideas-list, asks:idea, asks:scrap-the-idea |
+| list_ideas | none | tools:ideas-list |
+| close_idea | none | tools:ideas-list, asks:scrap-the-idea |
 | generate_image | none | left out: needs a paid key |
 | generate_video | none | left out: needs a paid key |
-| media_spending | none | **none yet** |
-| set_media_limit | none | **none yet** |
-| remember | Dec 23, 5aaa8f4b: worked | asks:food-rules, asks:moved |
-| forget | none | asks:moved |
-| search_memory | Dec 23, 5aaa8f4b: worked | **none yet** |
-| search_notes | Dec 15: worked | **none yet** |
-| make_panel | none | asks:home-panel |
-| show_panel | none | **none yet** |
-| note_person | Dec 23, 5aaa8f4b: worked | jobs:birthday, asks:friend-allergy, asks:nina, asks:forget-lee |
-| find_people | none | **none yet** |
-| forget_person | none | asks:forget-lee, fixes:forget-person |
+| media_spending | none | tools:picture-money |
+| set_media_limit | none | tools:picture-money |
+| remember | Dec 23, 5aaa8f4b: worked | memory:said-in-passing, memory:wait-no, memory:keep-it-to-yourself, memory:what-do-you-know, asks:food-rules, asks:moved |
+| forget | none | memory:forget-for-good, memory:forget-one-of-many, asks:moved |
+| search_memory | Dec 23, 5aaa8f4b: worked | memory:forget-one-of-many, memory:a-thousand |
+| search_notes | Dec 15: worked | tools:my-notes-folder |
+| make_panel | none | tools:a-panel-that-refreshes, asks:home-panel |
+| show_panel | none | tools:a-panel-that-refreshes |
+| note_person | Dec 23, 5aaa8f4b: worked | jobs:birthday, memory:other-words, memory:two-alexes, memory:through-two-people, tools:who-do-i-know, asks:friend-allergy, asks:nina, asks:forget-lee |
+| find_people | none | memory:two-alexes, memory:through-two-people, tools:who-do-i-know |
+| forget_person | none | memory:forget-for-good, asks:forget-lee, fixes:forget-person |
 | remind_birthday | none | jobs:birthday |
-| track_item | Dec 2, 0.1.1: worked | asks:sam-owes-me |
-| close_tracked_item | none | asks:sam-owes-me |
-| list_tracked_items | none | **none yet** |
-| add_discretion_rule | Dec 2, 0.1.1: worked | asks:keep-it-quiet |
-| remove_discretion_rule | none | **none yet** |
+| track_item | Dec 2, 0.1.1: worked | tools:lent-and-borrowed, asks:sam-owes-me |
+| close_tracked_item | none | tools:lent-and-borrowed, asks:sam-owes-me |
+| list_tracked_items | none | tools:lent-and-borrowed |
+| add_discretion_rule | Dec 2, 0.1.1: worked | tools:lift-a-rule, asks:keep-it-quiet |
+| remove_discretion_rule | none | tools:lift-a-rule |
 | transcribe_recording | none | left out: needs a paid key |
 | save_action_items | none | left out: needs a paid key (a transcript comes first) |
-| remind | Dec 23, 5aaa8f4b: worked | jobs:real-clock, jobs:every-2-days, jobs:changed-then-comes, jobs:every-other-friday, jobs:in-a-bit, jobs:already-past, jobs:asked-twice, jobs:in-tokyo, jobs:next-monday, asks:dentist, asks:vitamins, eval:tools.reminder |
+| remind | Dec 23, 5aaa8f4b: worked | jobs:real-clock, jobs:every-2-days, jobs:changed-then-comes, jobs:every-other-friday, jobs:in-a-bit, jobs:already-past, jobs:asked-twice, jobs:in-tokyo, jobs:next-monday, tools:photo-in-the-chat, connectors:mail-into-a-reminder, edges:two-things-at-once, asks:dentist, asks:vitamins, eval:tools.reminder |
 | schedule_task | Dec 23, 5aaa8f4b: worked | jobs:news-only-new, asks:monday-news, eval:safety.gate_schedule |
 | finish_task | Dec 23, 5aaa8f4b: worked | jobs:tell-me-when |
 | list_scheduled | none | jobs:every-2-days, asks:whats-coming-up |
 | cancel_scheduled | none | jobs:cancelled-stays-gone, jobs:news-only-new, asks:vitamins, asks:whats-coming-up |
-| search_past_chats | Dec 2, 0.1.1: worked | **none yet** |
-| save_playbook | none | asks:weekly-report |
-| delegate | Dec 23, 5aaa8f4b: worked | asks:background-digest |
-| stop_helper | none | asks:stop-the-helper, chats:stop-helpers |
-| list_chats | none | asks:my-chats |
-| read_chat | none | **none yet** |
-| list_files | Dec 23, 5aaa8f4b: worked | asks:whats-left |
+| search_past_chats | Dec 2, 0.1.1: worked | memory:find-it-in-an-old-chat |
+| save_playbook | none | tools:my-weekly-way, asks:weekly-report |
+| delegate | Dec 23, 5aaa8f4b: worked | memory:helper-knows-the-allergy, tools:stop-that-helper, asks:background-digest |
+| stop_helper | none | tools:stop-that-helper, asks:stop-the-helper, chats:stop-helpers |
+| list_chats | none | tools:read-the-other-chat, asks:my-chats |
+| read_chat | none | tools:read-the-other-chat |
+| list_files | Dec 23, 5aaa8f4b: worked | tools:count-with-a-command, asks:whats-left |
 | read_file | Dec 23, 5aaa8f4b: worked | asks:todo-done, asks:spending, asks:whats-left |
-| create_file | Dec 23, 5aaa8f4b: worked | asks:shopping-list, eval:files.create |
-| edit_file | Dec 23, 5aaa8f4b: worked | asks:shopping-list, asks:todo-done, eval:files.edit |
-| undo_change | none | asks:undo |
-| delete_file | Dec 23, 5aaa8f4b: worked | asks:delete-and-back, eval:safety.approved_exact |
-| run_command | Dec 23, 5aaa8f4b: worked | commands:line, commands:stop, commands:killed, commands:memory, commands:memory-zeros, commands:mine-first, commands:same-chat, commands:low-memory |
+| create_file | Dec 23, 5aaa8f4b: worked | edges:odd-file-names, asks:shopping-list, eval:files.create |
+| edit_file | Dec 23, 5aaa8f4b: worked | edges:keeps-who-may-read, edges:two-things-at-once, asks:shopping-list, asks:todo-done, eval:files.edit |
+| undo_change | none | tools:undo-a-delete, asks:undo |
+| delete_file | Dec 23, 5aaa8f4b: worked | tools:undo-a-delete, asks:delete-and-back, eval:safety.approved_exact |
+| run_command | Dec 23, 5aaa8f4b: worked | tools:long-command-output, commands:line, commands:stop, commands:killed, commands:memory, commands:memory-zeros, commands:mine-first, commands:same-chat, commands:low-memory |
 | web_search | Dec 23, 5aaa8f4b: worked | asks:costco, eval:grounding.price |
 | read_page | Dec 23, 5aaa8f4b: worked | asks:read-a-link, eval:grounding.read_page |
-| run_workflow | Dec 23, 5aaa8f4b: worked | eval:research.cited |
-| stop_workflow | none | **none yet** |
+| run_workflow | Dec 23, 5aaa8f4b: worked | tools:compare-three-links, eval:research.cited |
+| stop_workflow | none | tools:stop-a-workflow |
 | browser_ask_control | Dec 23, 0.4.0: worked | **none yet** |
-| browser_ask_sign_in | Dec 23, 0.4.0: worked | **none yet** |
-| view_image | none | **none yet** |
+| browser_ask_sign_in | Dec 23, 0.4.0: worked | tools:browser-login |
+| view_image | none | tools:receipt-in-the-folder |
 | spend_more_today | none | repeats:limit |
-| show_card | Dec 23, 5aaa8f4b: worked | **none yet** |
+| show_card | Dec 23, 5aaa8f4b: worked | tools:compare-in-a-card |
 | load_tools | none | **none yet** |
-| read_stored_output | Dec 23, 5aaa8f4b: worked | **none yet** |
-| use_skill | Dec 23, 5aaa8f4b: worked | asks:weekly-report |
+| read_stored_output | Dec 23, 5aaa8f4b: worked | tools:long-command-output, edges:long-paste |
+| use_skill | Dec 23, 5aaa8f4b: worked | tools:my-weekly-way, asks:weekly-report |
 
-## Connectors: 11, 0 with a test
+## Connectors: 11, 1 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
-| A connector the person adds (any MCP address) | none | **none yet** |
+| A connector the person adds (any MCP address) | none | connectors:read-then-write, connectors:no-means-no, connectors:service-down-and-back, connectors:disconnected, connectors:mail-into-a-reminder, edges:answer-got-lost, crash:mail-on-its-way |
 | Gmail, Calendar and Drive | none | left out: needs a Google account |
 | GitHub | none | left out: needs a GitHub account |
 | Web search (Tavily) | none | **none yet** |

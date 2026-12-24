@@ -56,6 +56,7 @@ async def serve(job: dict) -> None:
     print(f"places: {line.COMMANDS.places}, low on memory: {line.memory_is_low()}", flush=True)
     folders = {
         "ENZO_UPDATE_CHECK": "off",
+        "ENZO_AUTO_BACKUP": "off",  # it would go to the person's own ~/Enzo-backups
         "ENZO_DATA_DIR": str(own / "data"),
         "ENZO_STATE_DIR": str(own / "state"),
     }
@@ -468,8 +469,10 @@ async def main() -> int:
     own = Path(tempfile.mkdtemp(prefix="enzo-line-")).resolve()
     folder = (args.folder.resolve() if args.folder else own) / "Enzo"
     folder.mkdir(parents=True, exist_ok=True)
+    from tests.real.signin import which_ai
+
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    say(f"case {args.case}, {AI or f'REAL AI ({args.model})'}, commit {head.stdout.strip()}, "
+    say(f"case {args.case}, {AI or which_ai(args.model)}, commit {head.stdout.strip()}, "
         f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC, places set to {places or 'as this computer has'}")  # fmt: skip
     base = os.environ.get("MONDAY_DATABASE") or bundled_db.url_for_command(data_dir(), create=True)
     assert base is not None

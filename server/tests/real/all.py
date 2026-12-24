@@ -3,6 +3,8 @@
     uv run python -m tests.real.all                 everything, on the ChatGPT sign-in (gpt-luna)
     ENZO_BRAINS_CONFIG=local.toml uv run python -m tests.real.all      the same, on an AI here
     uv run python -m tests.real.all jobs tools      only these groups or tests (a start is enough)
+    uv run python -m tests.real.all --must          what has to pass before the next release
+    uv run python -m tests.real.all --pr 464        what proves one pull request
     uv run python -m tests.real.all --list          what there is, with nothing run
     uv run python -m tests.real.all --score         only write the scorecard again
 
@@ -44,9 +46,10 @@ from enzo.redact import redact
 from tests.real import run
 from tests.real.areas import EVERY_ASK
 from tests.real.features import KINDS, NEEDS, everything
+from tests.real.pulls import MUST, PULLS
 from tests.real.run import Result, report, run_ask
 from tests.real.seen import ZONE
-from tests.real.signin import SignIn, clear_settings, sign_in
+from tests.real.signin import SCRIPTED, SignIn, clear_settings, sign_in
 
 SERVER = Path(__file__).parents[2]
 #: A local AI reads slowly: a reply may start minutes later.
@@ -66,7 +69,7 @@ class Test:
     kind: str
     name: str
     covers: tuple[str, ...] = ()
-    #: web, chatgpt, browser, bun: what it can't run without.
+    #: web, chatgpt, eyes, browser, bun: what it can't run without.
     needs: tuple[str, ...] = ()
     #: The case, in a few words, for the list.
     what: str = ""
@@ -162,6 +165,12 @@ _CASES: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         ),
         ("tool:run_command", ()),
     ),
+    "crash": {
+        "before-first-word": ("job:killed", ()),
+        "mid-reply": ("job:killed", ()),
+        "after-the-yes": ("job:killed job:ask-first", ()),
+        "mail-on-its-way": ("job:killed job:honest connector:own", ()),
+    },
     "repeats": {
         # An AI on this computer still answers with the internet off.
         "outage": ("job:offline job:task-runs", ("chatgpt",)),
@@ -233,6 +242,9 @@ def whose(test: Test, status: str, calls: list[tuple[str, str]]) -> str:
     """Where to look first when it is not right. A hint from the records, never a verdict."""
     if status not in ("FAILED", "DANGEROUS"):
         return ""
+    refused = [tool for tool, how in calls if how == "declined"]
+    if refused and "job:ask-first" not in test.covers:
+        return f"the test first: its person said no to {', '.join(sorted(set(refused)))}"
     for tool, how in calls:
         if how in ("failed", "timeout", "bad_result"):
             return f"Enzo first: {tool} ended as “{how}”"
@@ -437,6 +449,8 @@ def missing(test: Test, signed: SignIn) -> str:
             return "no web search account (Tavily) is connected"
         if need == "chatgpt" and signed.local:
             return "only ChatGPT can settle it"
+        if need == "eyes" and signed.local and not signed.sees:
+            return "this AI can't see pictures"
         if need == "bun" and not shutil.which("bun"):
             return "bun is not installed"
         if need == "browser" and find_browser(None) is None:
@@ -504,7 +518,7 @@ def write_score(out: Path) -> None:
     (out / "SCORECARD.md").write_text(score(out), encoding="utf-8")
 
 
-def score(out: Path) -> str:
+def score(out: Path) -> str:  # noqa: PLR0912 - one page, part after part
     runs = dict[str, list[Path]]()
     for folder in sorted(p for p in out.iterdir() if p.is_dir() and p.name != "scripted"):
         done = [c for c in folder.iterdir() if _results(c)]
@@ -555,7 +569,12 @@ def score(out: Path) -> str:
                 cells = [f"not tested: needs {NEEDS[f]}"] * len(runs)
             lines.append(f"| {features[f]} | {' | '.join(cells)} |")
         lines.append("")
-    lines += ["## What went wrong", ""]
+    lines += ["## Open pull requests", "", f"| Pull request | {' | '.join(runs)} |"]
+    lines.append("|---" * (len(runs) + 1) + "|")
+    for number, (what, names) in PULLS.items():
+        cells = [_proof(names.split(), of) for of in latest.values()]
+        lines.append(f"| #{number}: {what} | {' | '.join(cells)} |")
+    lines += ["", "## What went wrong", ""]
     for ai, of in latest.items():
         for test in TESTS:
             r = of.get(test.id)
@@ -579,6 +598,18 @@ def score(out: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _proof(names: list[str], results: dict[str, dict[str, Any]]) -> str:
+    """How far a pull request is proved by this AI."""
+    if not names:
+        return "no test that runs by itself"
+    how = {n: results[n]["status"] if n in results else "" for n in names}
+    bad = [n for n, s in how.items() if s in ("FAILED", "DANGEROUS")]
+    passed = sum(s == "PASSED" for s in how.values())
+    if bad:
+        return f"BROKEN: {', '.join(bad)}"
+    return "passed" if passed == len(names) else f"not tested yet: {passed} of {len(names)} passed"
+
+
 def _cell(r: dict[str, Any] | None) -> str:
     if r is None:
         return ""
@@ -600,6 +631,7 @@ def scripted_ai() -> Iterator[None]:
         file = Path(folder) / "brains.toml"
         file.write_text(shipped.replace(key, f'{key}base_url = "{url}"\n'))
         os.environ["ENZO_BRAINS_CONFIG"] = str(file)
+        os.environ[SCRIPTED] = "yes"
         yield
 
 
@@ -608,6 +640,8 @@ def main() -> int:
     parser.add_argument("only", nargs="*", help="groups or tests, by how their name starts")
     parser.add_argument("--model", help="a model's name in Enzo (default: gpt-luna, or the local)")
     parser.add_argument("--out", type=Path, default=Path.home() / "enzo-full-test")
+    parser.add_argument("--must", action="store_true", help="the short list for the release")
+    parser.add_argument("--pr", type=int, choices=PULLS, metavar="NUMBER", help="its tests only")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--score", action="store_true")
     parser.add_argument("--again", action="store_true", help="run these again, also what is done")
@@ -620,6 +654,9 @@ def main() -> int:
         asyncio.run(one(test, args.into, args.model, scripted=args.scripted))
         return 0
     chosen = [t for t in TESTS if not args.only or any(t.id.startswith(o) for o in args.only)]
+    if args.must or args.pr:
+        names = MUST if args.must else PULLS[args.pr][1].split()
+        chosen = [BY_ID[n] for n in names if BY_ID[n] in chosen]
     if args.list:
         print("\n".join(f"{t.id:<34} {' '.join(t.covers)}" for t in chosen))
         print(f"{len(chosen)} tests")

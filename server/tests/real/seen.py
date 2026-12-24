@@ -62,6 +62,10 @@ class Seen:
     notes: tuple[tuple[str, str], ...] = ()
     #: Whole tables of Enzo's own database, for what no page of the app lists.
     rows: Mapping[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: What reached the stand-in mail service: each mail sent there.
+    sent: tuple[Mapping[str, str], ...] = ()
+    #: The code project's folder, if there is one.
+    project: Path | None = None
 
     @property
     def reply(self) -> str:
@@ -351,3 +355,13 @@ def row(table: str, what: str, find: Callable[[list[dict[str, Any]]], object]) -
 def _short_row(r: Mapping[str, Any]) -> dict[str, str]:
     keep = ("kind", "text", "what", "title", "name", "status", "repeat", "every", "next_run_at")
     return {k: str(r[k])[:80] for k in keep if r.get(k) is not None}
+
+
+def sent(times: int, *words: str) -> Must:
+    """What really arrived at the stand-in mail service."""
+
+    def problem(s: Seen) -> str:
+        found = [m for m in s.sent if all(w in plain(str(m)) for w in words)]
+        return "" if len(found) == times else f"{len(found)}; all that arrived: {list(s.sent)}"
+
+    return Must(f"{times} mail(s) arrived with {', '.join(words) or 'anything'}", problem)

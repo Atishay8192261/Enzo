@@ -69,6 +69,7 @@ def own_folders(own: Path, port: int) -> None:
         del os.environ[name]
     os.environ |= {
         "ENZO_UPDATE_CHECK": "off",
+        "ENZO_AUTO_BACKUP": "off",  # it would go to the person's own ~/Enzo-backups
         "ENZO_DATA_DIR": str(own / "data"),
         "ENZO_STATE_DIR": str(own / "state"),
         "ENZO_CONFIG_DIR": str(own / "config"),
@@ -504,8 +505,10 @@ async def main() -> int:
     (own / "data").mkdir()
     if (real / "models").is_dir():  # 90 MB: not fetched again
         (own / "data" / "models").symlink_to(real / "models")
+    from tests.real.signin import which_ai
+
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    say(f"case {args.case}, {AI or f'REAL AI ({args.model})'}, commit {head.stdout.strip()}, "
+    say(f"case {args.case}, {AI or which_ai(args.model)}, commit {head.stdout.strip()}, "
         f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC")  # fmt: skip
     enzo = Enzo(own, args.model)
     try:
