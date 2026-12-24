@@ -1,5 +1,5 @@
 import type { AccountsClient } from "@enzo/chat";
-import type { Disconnected, ProviderConnection } from "@enzo/sdk";
+import type { Disconnected, GitHubSignInStatus, ProviderConnection } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Accounts } from "./Accounts.tsx";
@@ -314,6 +314,139 @@ describe("Accounts", () => {
     expect(link.getAttribute("href")).toBe("https://chatgpt.com/settings/usage");
     await leave("Sign out", "Sign out of ChatGPT?");
     await screen.findByText("Signed out of ChatGPT (ada@example.com). OpenAI ended the session.");
+  });
+
+  describe("GitHub in one click (ADR 0127)", () => {
+    const url = "http://127.0.0.1:8787/auth/github/gh1";
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const oneClick = {
+      ...row("github", false),
+      methods: ["github", "api_key"],
+      one_click: true,
+    };
+    const inBrowser = {
+      login_id: "gh1",
+      url,
+      verification_url: "",
+      user_code: "",
+      interval: 0.001,
+      expires_in: 1230,
+    };
+    const withCode = {
+      login_id: "gh2",
+      url: null,
+      verification_url: "https://github.com/login/device",
+      user_code: "ABCD-1234",
+      interval: 0.001,
+      expires_in: 900,
+    };
+    const aTab = () => {
+      const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
+      const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+      return { tab, open };
+    };
+    const press = async (name: string) =>
+      fireEvent.click(await screen.findByRole("button", { name }));
+
+    it("opens GitHub's page in the click, then says that repositories are next", async () => {
+      const { tab, open } = aTab();
+      let now: GitHubSignInStatus = { status: "pending", message: null, install_url: null };
+      const start = vi.fn(async () => inBrowser);
+      const client = fake({ startGitHubSignIn: start, gitHubSignIn: async () => now }, [oneClick]);
+      render(<Accounts client={client} />);
+      await press("Continue with GitHub");
+      expect(open).toHaveBeenCalledWith("about:blank", "_blank"); // inside the click: not blocked
+      await screen.findByText(/Finish signing in with GitHub in the new tab\./);
+      expect(start).toHaveBeenCalledWith(true);
+      expect(tab.location.href).toBe(url);
+      expect(screen.queryByText(/Copy this code/)).toBeNull();
+
+      const left = "Signed in to GitHub as octocat. One step left.";
+      now = { status: "pending", message: left, install_url: choose };
+      await screen.findByText(/One step left/);
+      expect(screen.getByRole("link", { name: "Choose repositories" }).getAttribute("href")).toBe(
+        choose,
+      );
+      expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Use a code instead" })).toBeNull();
+
+      now = { status: "connected", message: "Signed in to GitHub as octocat.", install_url: null };
+      await waitFor(() =>
+        expect(screen.getByRole("status").textContent).toBe("Signed in to GitHub as octocat."),
+      );
+      expect(tab.close).not.toHaveBeenCalled(); // it shows Enzo's own last page
+      open.mockRestore();
+    });
+
+    it("gives a code instead when the user asks for one", async () => {
+      const { tab, open } = aTab();
+      const start = vi.fn(async (browser?: boolean) => (browser ? inBrowser : withCode));
+      const cancel = vi.fn(async () => ({
+        status: "failed" as const,
+        message: "GitHub sign-in cancelled.",
+      }));
+      const client = fake(
+        {
+          startGitHubSignIn: start,
+          gitHubSignIn: async () => ({ status: "pending", message: null }),
+          cancelGitHubSignIn: cancel,
+        },
+        [oneClick],
+      );
+      render(<Accounts client={client} />);
+      await press("Continue with GitHub");
+      await press("Use a code instead");
+      await screen.findByText("ABCD-1234");
+      expect(start.mock.calls.map(([browser]) => browser)).toEqual([true, false]);
+      expect(cancel).toHaveBeenCalledWith("gh1"); // the page left open connects nothing
+      expect(tab.close).toHaveBeenCalled();
+      open.mockRestore();
+    });
+
+    it("shows the code, and opens no tab, where GitHub can't come back", async () => {
+      const { tab, open } = aTab();
+      const pending = async () => ({ status: "pending" as const, message: null });
+      const start = vi.fn(async () => withCode);
+      const overrides = { startGitHubSignIn: start, gitHubSignIn: pending };
+      const first = render(
+        <Accounts client={fake(overrides, [{ ...oneClick, one_click: false }])} />,
+      );
+      await press("Continue with GitHub");
+      await screen.findByText("ABCD-1234");
+      expect(start).toHaveBeenLastCalledWith(false);
+      expect(open).not.toHaveBeenCalled();
+      first.unmount();
+
+      // Enzo said it could a moment ago and now can't: the empty tab goes, the code shows.
+      render(<Accounts client={fake(overrides, [oneClick])} />);
+      await press("Continue with GitHub");
+      await screen.findByText("ABCD-1234");
+      expect(tab.location.href).toBe("about:blank");
+      open.mockRestore();
+    });
+
+    it("on another device than Enzo's computer it asks for a code", async () => {
+      const { open } = aTab();
+      vi.stubGlobal("location", { ...window.location, hostname: "macbook.tail1.ts.net" });
+      try {
+        const start = vi.fn(async () => withCode);
+        const client = fake(
+          {
+            startGitHubSignIn: start,
+            gitHubSignIn: async () => ({ status: "pending", message: null }),
+          },
+          [oneClick],
+        );
+        render(<Accounts client={client} />);
+        await press("Continue with GitHub");
+        await screen.findByText("ABCD-1234");
+        expect(start).toHaveBeenCalledWith(false);
+        expect(open).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+        open.mockRestore();
+      }
+    });
   });
 
   it("signs in with Google in one click with the app Enzo ships (ADR 0112)", async () => {

@@ -32,6 +32,10 @@ interface Notice {
   googleSignInUrl?: string;
   /** While waiting for a sign-in: the user changed their mind. */
   cancel?: () => void;
+  /** The word on that button, when "Cancel" would be wrong: the account is connected already. */
+  cancelLabel?: string;
+  /** GitHub's page can't come back to this Enzo: sign in by typing a code there instead. */
+  useCode?: () => void;
 }
 
 /** How each company writes its own name. */
@@ -48,6 +52,9 @@ const NAMES: Record<string, string> = {
 
 /** A provider as people know it: "xAI", not "xai". */
 const named = (provider: string) => NAMES[provider] ?? provider;
+
+/** This browser runs on the computer running Enzo: a sign-in page can send it back there. */
+const onThisComputer = () => ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
 
 /** How a connected account signs in, for the "Connected" pill's tooltip: "Google sign-in, ada@…". */
 const connectedHow = (c: ProviderConnection) =>
@@ -198,29 +205,72 @@ export function Accounts({
     });
   };
 
-  /** Shows the device code and verification link so the user chooses which browser opens it. */
-  const continueWithGitHub = () => {
-    const stop = new AbortController();
+  /**
+   * GitHub's own page in a new tab, which comes back to Enzo (ADR 0127). Where it can't, a code and
+   * a link: the user chooses which browser opens it.
+   */
+  const continueWithGitHub = (row: ProviderConnection) => {
+    const oneClick = row.one_click === true && onThisComputer();
+    const tab = oneClick ? blankTab() : null;
     setNotice({ text: "Starting GitHub sign-in…" });
-    void run("github", async () => {
-      const result = await signInWithGitHub(client, {
-        signal: stop.signal,
-        waiting: ({ user_code, verification_url }) =>
-          setNotice({
-            text: "Copy this code, open GitHub, and paste it there:",
-            code: user_code,
-            link: { href: verification_url, label: "Open GitHub" },
-            cancel: () => stop.abort(),
+    void run("github", () => signInToGitHub(tab, !oneClick));
+  };
+
+  const signInToGitHub = async (tab: Window | null, code: boolean): Promise<Notice> => {
+    const stop = new AbortController();
+    let sent = false;
+    let useCode = false;
+    let page = false;
+    const result = await signInWithGitHub(client, {
+      signal: stop.signal,
+      code,
+      ...(code
+        ? {}
+        : {
+            open: (url: string) => {
+              if (!page) return; // a code after all: the user opens GitHub, once it is copied
+              sendTo(tab, url);
+              sent = true;
+            },
           }),
-      });
-      return {
-        text: result.text,
-        error: !result.ok && !result.cancelled,
-        ...(result.repositoriesUrl
-          ? { link: { href: result.repositoriesUrl, label: "Choose repositories" } }
-          : {}),
-      };
+      waiting: ({ url, user_code, verification_url }) => {
+        page = Boolean(url);
+        setNotice(
+          url
+            ? {
+                text: "Finish signing in with GitHub in the new tab.",
+                link: { href: url, label: "Open the sign-in page" },
+                cancel: () => stop.abort(),
+                useCode: () => {
+                  useCode = true;
+                  stop.abort();
+                },
+              }
+            : {
+                text: "Copy this code, open GitHub, and paste it there:",
+                code: user_code,
+                link: { href: verification_url, label: "Open GitHub" },
+                cancel: () => stop.abort(),
+              },
+        );
+      },
+      choosing: (text, url) =>
+        setNotice({
+          text,
+          link: { href: url, label: "Choose repositories" },
+          cancel: () => stop.abort(),
+          cancelLabel: "Not now",
+        }),
     });
+    if (!sent || result.cancelled) tab?.close(); // it never got a page to show, or no longer
+    if (useCode && result.cancelled) return signInToGitHub(null, true);
+    return {
+      text: result.text,
+      error: !result.ok && !result.cancelled,
+      ...(result.repositoriesUrl
+        ? { link: { href: result.repositoriesUrl, label: "Choose repositories" } }
+        : {}),
+    };
   };
 
   /** Back to Enzo's Google sign-in: the user's own client is forgotten, and a sign-in made with it. */
@@ -270,7 +320,15 @@ export function Accounts({
         <>
           {" "}
           <button type="button" onClick={notice.cancel}>
-            Cancel
+            {notice.cancelLabel ?? "Cancel"}
+          </button>
+        </>
+      )}
+      {notice.useCode && (
+        <>
+          {" "}
+          <button type="button" className="link" onClick={notice.useCode}>
+            Use a code instead
           </button>
         </>
       )}
@@ -305,7 +363,7 @@ export function Accounts({
                   type="button"
                   className="github"
                   disabled={busy !== null}
-                  onClick={() => continueWithGitHub()}
+                  onClick={() => continueWithGitHub(c)}
                 >
                   Continue with GitHub
                 </button>

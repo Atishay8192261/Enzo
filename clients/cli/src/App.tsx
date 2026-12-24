@@ -106,7 +106,9 @@ import {
   connectorLine,
   type ErrorReply,
   echoOf,
+  farFromBrowser,
   finishWords,
+  gitHubWords,
   helperLine,
   importCard,
   memoryLine,
@@ -807,17 +809,19 @@ export function App({
       setLogin({ provider: "google", card, google: "full" });
       return `Your own Google setup takes about 2 minutes, once. Follow the steps, then paste the client ID and secret below (the client file works too):\n${GOOGLE_SETUP_DOC}`;
     },
-    signInWithGitHub: async () => {
+    signInWithGitHub: async (code = false) => {
       card.show("Starting GitHub sign-in…");
       const result = await cancellable((signal) =>
         signInWithGitHub(client, {
           signal,
+          code: code || farFromBrowser(),
           open: openUrl,
-          // Yield so the terminal draws the code before the browser opens.
-          waiting: async ({ user_code, verification_url }) => {
-            card.show(codeWords(user_code, verification_url));
+          // Yield so the terminal draws the words before the browser opens.
+          waiting: async ({ url, user_code, verification_url }) => {
+            card.show(url ? gitHubWords(url) : codeWords(user_code, verification_url));
             await new Promise((r) => setTimeout(r, 20));
           },
+          choosing: (message, url) => card.show(`${message}\n${url}`),
         }),
       );
       if (!result.ok) return notSignedIn(result);

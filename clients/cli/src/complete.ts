@@ -95,7 +95,10 @@ function argumentsFor(
           ? [["google enzo", "with Enzo's sign-in, not your own setup"] as [string, string]]
           : []),
         ...(connections.some((c) => c.methods.includes("github"))
-          ? [["github token", "paste a personal access token instead"] as [string, string]]
+          ? [
+              ["github code", "type a code at GitHub, on any computer"] as [string, string],
+              ["github token", "paste a personal access token instead"] as [string, string],
+            ]
           : []),
         ...(connections.some((c) => c.methods.includes("tavily"))
           ? [["tavily key", "paste an API key instead"] as [string, string]]
