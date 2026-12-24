@@ -107,13 +107,13 @@ uv run python -m tests.real.all --gemini asks:ten-days                       # f
 uv run python -m tests.real.all --gemini --big --must --budget 6             # the run
 ```
 
-- Enzo itself offers no Gemini. A test's Enzo gets three of them, one a tier, and Auto picks.
+- A test's Enzo gets only the Gemini models that Enzo ships, one a tier, and Auto picks.
 - **The key stays in the Keychain.** Only the run's own meter reads it. Every Enzo in the run calls the
   meter, on this computer, and the meter calls Google. No file, log, result or command line has the key.
 - **The sum is never passed.** Before each call the meter sets aside the most that call could cost. If
   that would go over `--budget`, the call is not made and the run ends. What was spent is kept in
   `~/enzo-full-test/gemini-spent.jsonl`, and a new start goes on counting from there. Each test's own
-  cost is printed behind it. The prices are in `tests/real/gemini.toml`.
+  cost is printed behind it. The prices are Enzo's own, in `brains.toml`.
 - A wrong key or model name ends the run before anything is spent.
 
 ## What is safe

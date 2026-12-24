@@ -9,28 +9,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from tests.app import model
+from tests.app.gemini import _as_sent_to_openai
 
 #: How big the prompts were, in characters: what a call costs depends on little else.
 SIZES: list[int] = []
-
-
-def _as_sent_to_openai(body: dict[str, Any]) -> dict[str, Any]:
-    items: list[dict[str, Any]] = []
-    for content in body["contents"]:
-        for part in content["parts"]:
-            if call := part.get("functionCall"):
-                items.append({"type": "function_call", "name": call["name"]})
-            elif "text" in part and content["role"] == "user":
-                items.append({"role": "user", "content": part["text"]})
-    declared = [d for t in body.get("tools", []) for d in t["functionDeclarations"]]
-    return {"input": items, "tools": declared}
 
 
 def _reply(body: dict[str, Any]) -> dict[str, Any]:
     item = model.answer(_as_sent_to_openai(body))
     if item["type"] == "function_call":
         call = {"name": item["name"], "args": json.loads(item["arguments"])}
-        parts = [{"functionCall": call, "thoughtSignature": "signed"}]
+        parts = [{"functionCall": call, "thoughtSignature": "c2lnbmVk"}]
     else:
         parts = [{"text": item["content"][0]["text"]}]
     size = len(json.dumps(body))

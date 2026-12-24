@@ -50,11 +50,14 @@ def key_from_keychain() -> str:
 
 
 def brains_file(meter: str) -> str:
-    """Enzo's own brains file, with Gemini in place of its models: Auto picks among them."""
+    """Enzo's own brains file with only its Gemini models, just as people get them: Auto picks
+    among them."""
     shipped = (resources.files("enzo") / "brain" / "brains.toml").read_text(encoding="utf-8")
-    first, last = shipped.index("# ---------- Anthropic"), shipped.index("# ---------- Routing")
-    ours = (Path(__file__).parent / "gemini.toml").read_text(encoding="utf-8")
-    return shipped[:first] + ours.replace("{meter}", meter) + "\n" + shipped[last:]
+    marks = ("# ---------- Anthropic", "# ---------- Google (Gemini)", "# ---------- Routing")
+    first, ours, last = (shipped.index(m) for m in marks)
+    key = 'api_key_env = "GEMINI_API_KEY"\n'
+    gemini = shipped[ours:last].replace(key, f'{key}base_url = "{meter}"\n')
+    return shipped[:first] + gemini + shipped[last:]
 
 
 class Meter:

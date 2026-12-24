@@ -370,7 +370,7 @@ AUTO = "auto"
 
 def _named_model(model: str) -> str:
     """For a script that asks for one by name: Auto's everyday one."""
-    return "gemini-balanced" if model == AUTO else model
+    return "gemini-helium" if model == AUTO else model
 
 
 class Set:
@@ -788,9 +788,9 @@ def main() -> int:
     return _go(args, chosen)
 
 
-#: One call on Gemini 3.8 Flash: some 10,000 tokens in, about half of them from its cache, and 500
+#: One call on Gemini Helium: some 10,000 tokens in, about half of them from its cache, and 500
 #: out. What each test really cost stands behind it in the run.
-CALL_USD = 0.006
+CALL_USD = 0.012
 
 
 def _guess(chosen: list[Test]) -> str:

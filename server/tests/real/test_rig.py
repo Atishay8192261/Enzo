@@ -465,25 +465,25 @@ def test_the_meter_counts_what_google_says_and_stops_before_the_total(tmp_path: 
     hello = {"contents": [{"role": "user", "parts": [{"text": "Hi"}]}]}
     settings = {"generationConfig": {"maxOutputTokens": 1000}}
     with fake_gemini.serve() as base:
-        # A reply may cost $0.00375 at most here, and costs $0.001: three fit under $0.006.
-        meter = Meter("the-secret-key", ledger, 0.006, base=base)
+        # A reply may cost $0.0075 at most here, and costs $0.002: three fit under $0.012.
+        meter = Meter("the-secret-key", ledger, 0.012, base=base)
         with meter.running(tmp_path) as file:
             config = load_config(file)
             assert {b.provider_name for b in config.brains.values()} == {"gemini"}
             assert not meter.problem()
             assert {b.tier for b in config.brains.values()} == {"fast", "balanced", "powerful"}
-            url = f"{meter.address}/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
+            url = f"{meter.address}/models/gemini-helium:streamGenerateContent?alt=sse"
             codes = [_post(url, **hello, **settings).status_code for _ in range(5)]
             assert codes == [200, 200, 200, 402, 402]
             assert meter.over
-            assert _post(url.replace("gemini-3.8-flash", "gemini-4-carbon")).status_code == 404
+            assert _post(url.replace("gemini-helium", "gemini-4-carbon")).status_code == 404
             other = f"http://127.0.0.1:{meter.address.split(':')[2].split('/')[0]}/wrong"
-            assert _post(f"{other}/models/gemini-3.8-flash:countTokens").status_code == 404
+            assert _post(f"{other}/models/gemini-helium:countTokens").status_code == 404
         assert "the-secret-key" not in file.read_text() + ledger.read_text()
-    assert 0.0029 < meter.spent < 0.006
+    assert 0.0058 < meter.spent < 0.012
     # Started again, it goes on counting from there.
-    assert Meter("k", ledger, 0.006).spent == pytest.approx(meter.spent, abs=1e-5)
-    assert told(ledger).startswith("gemini-3.8-flash: 3 calls")
+    assert Meter("k", ledger, 0.012).spent == pytest.approx(meter.spent, abs=1e-5)
+    assert told(ledger).startswith("gemini-helium: 3 calls")
 
 
 def test_a_call_with_no_count_is_taken_as_the_dearest_it_could_be(tmp_path: Path) -> None:
