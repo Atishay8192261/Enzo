@@ -20,7 +20,7 @@ from enzo.schedule.runner import Runner
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
-from tests.real.all import BY_ID, TESTS, verdict
+from tests.real.all import BY_ID, TESTS, score, verdict
 from tests.real.areas import EVERY_ASK
 from tests.real.areas.connectors import ADD
 from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait
@@ -310,6 +310,26 @@ def test_a_feature_works_only_when_its_test_passed_and_the_tool_ran() -> None:
     )
     assert verdict("tool:remind", {"asks:dentist": {"status": "BROKE"}}) == "not tested"
     assert verdict("tool:remind", {}) == "not tested"
+
+
+def test_the_scorecard_tells_an_enzo_bug_from_one_ais_mistake(tmp_path: Path) -> None:
+    def saved(ai: str, test: str, status: str) -> None:
+        folder = tmp_path / ai / "abc" / test.replace(":", ".")
+        folder.mkdir(parents=True)
+        result = {"test": test, "status": status, "wrong": ["no reminder"], "calls": []}
+        (folder / "result.json").write_text(json.dumps(result))
+
+    for ai, dentist, nina in (("local-a", "FAILED", "FAILED"), ("local-b", "FAILED", "PASSED")):
+        saved(ai, "asks:dentist", dentist)
+        saved(ai, "asks:nina", nina)
+    saved("scripted", "asks:costco", "PASSED")
+    page = score(tmp_path)
+    every, some = page.split("### Failed on every AI")[1].split("### Failed on some")[:2]
+    assert "asks:dentist" in every
+    assert "asks:nina" not in every
+    assert "asks:nina" in some.split("###")[0]
+    assert "| Feature | local-a | local-b |" in page
+    assert "| none yet |" in page
 
 
 def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:

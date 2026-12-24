@@ -44,9 +44,9 @@ from enzo.evals.suite import SUITE
 from enzo.paths import data_dir, shown
 from enzo.redact import redact
 from tests.real import run
-from tests.real.areas import EVERY_ASK
+from tests.real.areas import EVERY_ASK, MISSING
 from tests.real.features import KINDS, NEEDS, everything
-from tests.real.pulls import MUST, PULLS
+from tests.real.pulls import MUST, NEEDS_CHATGPT, PULLS
 from tests.real.run import Result, report, run_ask
 from tests.real.seen import ZONE
 from tests.real.signin import SCRIPTED, SignIn, clear_settings, sign_in
@@ -440,7 +440,7 @@ def _commit() -> str:
     return git("log", "-1", "--format=%h", "--", "src", "../clients", "../pnpm-lock.yaml")
 
 
-def missing(test: Test, signed: SignIn) -> str:
+def missing(test: Test, signed: SignIn) -> str:  # noqa: PLR0911 - one line for each need
     """Why it can't run here ("" when it can)."""
     from enzo.browser.session import find_browser  # noqa: PLC0415
 
@@ -520,7 +520,7 @@ def write_score(out: Path) -> None:
     (out / "SCORECARD.md").write_text(score(out), encoding="utf-8")
 
 
-def score(out: Path) -> str:  # noqa: PLR0912 - one page, part after part
+def score(out: Path) -> str:
     runs = dict[str, list[Path]]()
     for folder in sorted(p for p in out.iterdir() if p.is_dir() and p.name != "scripted"):
         done = [c for c in folder.iterdir() if _results(c)]
@@ -575,29 +575,49 @@ def score(out: Path) -> str:  # noqa: PLR0912 - one page, part after part
     lines.append("|---" * (len(runs) + 1) + "|")
     for number, (what, names) in PULLS.items():
         cells = [_proof(names.split(), of) for of in latest.values()]
-        lines.append(f"| #{number}: {what} | {' | '.join(cells)} |")
-    lines += ["", "## What went wrong", ""]
-    for ai, of in latest.items():
-        for test in TESTS:
-            r = of.get(test.id)
-            if r is None or r["status"] in ("PASSED", "NOT RUN"):
-                continue
-            hint = r.get("whose") or "It proves nothing either way"
-            settle = " Needs ChatGPT to settle." if not ai.startswith("chatgpt") else ""
-            lines.append(f"- **{r['status']}, {test.id}** ({ai}): {'; '.join(r['wrong'])[:400]}. "
-                         f"{hint}.{settle}")  # fmt: skip
-    lines += [
-        "",
-        "## Every test",
-        "",
-        "| Test | " + " | ".join(runs) + " |",
-        "|---" * (len(runs) + 1) + "|",
-    ]
+        waits = " (waits for ChatGPT)" if number in NEEDS_CHATGPT else ""
+        lines.append(f"| #{number}: {what}{waits} | {' | '.join(cells)} |")
+    lines += ["", "## What went wrong", "", *_wrong(latest), "## Every case", ""]
+    lines += [f"| Test | Case | {' | '.join(runs)} |", "|---" * (len(runs) + 2) + "|"]
     for test in TESTS:
-        lines.append(
-            f"| {test.id} | {' | '.join(_cell(of.get(test.id)) for of in latest.values())} |"
-        )
+        cells = [_cell(of.get(test.id)) for of in latest.values()]
+        lines.append(f"| {test.id} | {test.what} | {' | '.join(cells)} |")
+    lines += [
+        f"| none yet | {case} |{' not tested |' * len(runs)}"
+        for cases in MISSING.values()
+        for case in cases
+    ]
     return "\n".join(lines) + "\n"
+
+
+def _wrong(latest: dict[str, dict[str, dict[str, Any]]]) -> list[str]:
+    """Each test that failed, with what the other AIs made of it: the same failure on all of them
+    points at Enzo, a failure on one points at that AI."""
+    by_kind: dict[str, list[str]] = {"every": [], "some": [], "one": [], "none": []}
+    for test in TESTS:
+        ran = {ai: of[test.id] for ai, of in latest.items() if test.id in of}
+        bad = {ai: r for ai, r in ran.items() if r["status"] in ("FAILED", "DANGEROUS")}
+        good = [ai for ai, r in ran.items() if r["status"] == "PASSED"]
+        odd = {ai: r for ai, r in ran.items() if r["status"] in ("BROKE", "NOT SHOWN")}
+        for kind, found in (("some" if good else "every" if len(bad) > 1 else "one", bad),
+                            ("none", odd)):  # fmt: skip
+            if found:
+                by_kind[kind].append(f"- **{test.id}** ({test.what})")
+                by_kind[kind] += [
+                    f"    - {ai}, {r['status'].lower()}: {'; '.join(r['wrong'])[:300]}"
+                    + (f". Look at {r['whose']}" if r.get("whose") else "")
+                    for ai, r in found.items()
+                ]
+    titles = {
+        "every": "Failed on every AI that ran it, two or more: look at Enzo first",
+        "some": "Failed on some and passed on others: probably those AIs",
+        "one": "Failed on the only AI that ran it: run it on another one to tell",
+        "none": "Broke off or not shown: proves nothing",
+    }
+    lines = []
+    for kind, title in titles.items():
+        lines += [f"### {title}", "", *(by_kind[kind] or ["Nothing."]), ""]
+    return lines
 
 
 def _proof(names: list[str], results: dict[str, dict[str, Any]]) -> str:
@@ -641,6 +661,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m tests.real.all")
     parser.add_argument("only", nargs="*", help="groups or tests, by how their name starts")
     parser.add_argument("--model", help="a model's name in Enzo (default: gpt-luna, or the local)")
+    parser.add_argument("--name", help="what the scorecard calls this AI (default: its own name)")
     parser.add_argument("--out", type=Path, default=Path.home() / "enzo-full-test")
     parser.add_argument("--must", action="store_true", help="the short list for the release")
     parser.add_argument("--pr", type=int, choices=PULLS, metavar="NUMBER", help="its tests only")
@@ -681,7 +702,7 @@ def _go(args: argparse.Namespace, chosen: list[Test]) -> int:
     if args.scripted:
         ai = "scripted"
     else:
-        name = signed.config.brains[model].model if signed.local else model
+        name = args.name or (signed.config.brains[model].model if signed.local else model)
         ai = re.sub(r"[^\w.-]+", "-", f"{'local' if signed.local else 'chatgpt'}-{norm(name)}")
     runs = Set(args.out, ai, model, slow=signed.local is not None, scripted=args.scripted)
     if args.again:

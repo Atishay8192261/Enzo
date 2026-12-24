@@ -1,7 +1,8 @@
 """Which tests prove which open pull request, and what has to pass before 0.4.2 goes out.
 
 ``all.py --pr 464`` runs one pull request's tests, ``all.py --must`` the short list. A pull request
-is proved only by a real AI on ChatGPT; an AI on this computer finds bugs before that.
+may merge once its tests pass on a real AI on this computer (Atie, Dec 24), after a security look
+where it needs one. What Enzo remembers, ``NEEDS_CHATGPT``, and every release wait for ChatGPT.
 """
 
 PULLS: dict[int, tuple[str, str]] = {
@@ -78,6 +79,9 @@ PULLS: dict[int, tuple[str, str]] = {
 }
 #: Pull requests of 0.4.2, most important first.
 BATCH = (464, 462, 459, 458, 467, 478, 465, 414, 415, 435)
+
+#: An allergy missed or a secret kept could hurt someone: a small AI does not settle these.
+NEEDS_CHATGPT = frozenset({462, 463, 414, 415, 439, 440})
 
 #: What a person counts on every day, beyond the fixes themselves.
 _DAILY = """

@@ -84,6 +84,8 @@ uv run python -m tests.real.all --list                             # what there 
   Started again, it runs what is left. At a plan's limit, or when a local AI is down, it waits.
 - **The scorecard,** `~/enzo-full-test/SCORECARD.md`, says for each feature and each AI: works, BROKEN or
   not tested. A change in Enzo's code starts a new run, and the scorecard shows what got worse.
+- **Several AIs:** each has its own column (`--name qwen4-strata` names it). What fails on every one
+  points at Enzo; what fails on one points at that AI. The scorecard lists them apart.
 - **An AI on this computer:** any server with OpenAI's Responses API, named by `base_url` in a brains
   file. Its own mistakes are many, so what it fails needs ChatGPT to settle. Each test keeps
   `trace.json` (every tool call and every call to the AI) and a hint of where to look first.
