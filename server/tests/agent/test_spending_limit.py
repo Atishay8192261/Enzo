@@ -102,6 +102,7 @@ async def test_a_helper_pauses_too(store: Store, limit: Spent) -> None:
     (helper,) = await r.helpers.store.recent(1)
     await r.settled(helper.id, "waiting")
     assert r.brain.asked[LAPTOPS] == 0
+    await r.idle()  # its last line is still being written
 
 
 async def test_only_todays_money_counts(store: Store, tmp_path: Path) -> None:
