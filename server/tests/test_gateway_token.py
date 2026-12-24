@@ -100,3 +100,28 @@ def test_enzo_web_opens_the_browser_with_a_one_time_link(
     url = "http://127.0.0.1:8787"
     assert cli._web_address(launcher.Gateway(url, False, token="t")) == f"{url}/auth/web?code=abc"
     assert cli._web_address(launcher.Gateway(url, False)) == url
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_enzo_web_shows_the_sign_in_link_when_no_browser_opens(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, opened: bool
+) -> None:
+    """Over SSH or in WSL nothing opens, and the page itself only says to run `enzo web`."""
+
+    @contextlib.contextmanager
+    def gateway(_dep: object) -> Iterator[launcher.Gateway]:
+        yield launcher.Gateway("http://127.0.0.1:8787", started=False, token="t")
+
+    def ctrl_c(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    link = "http://127.0.0.1:8787/auth/web?code=abc"
+    monkeypatch.setattr("enzo.cli.web_bundled", lambda: True)
+    monkeypatch.setattr("enzo.cli._gateway", gateway)
+    monkeypatch.setattr("enzo.cli._web_address", lambda _gateway: link)
+    monkeypatch.setattr("enzo.cli.webbrowser.open", lambda _url: opened)
+    monkeypatch.setattr("enzo.cli.time.sleep", ctrl_c)
+    assert cli.main(["web"]) == 0
+    said = capsys.readouterr().out
+    assert (link in said) is not opened
+    assert ("No browser opened here" in said) is not opened

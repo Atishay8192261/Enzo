@@ -18,7 +18,8 @@ uv tool install enzo-agent
 ```
 
 Nothing else to install: Python, the database (Postgres with pgvector) and the terminal app come
-with it. macOS (Apple silicon or Intel) and Linux (x64 or arm64). On Windows, use WSL.
+with it. It runs on a Mac with Apple silicon (macOS 14 or newer) and on Linux (x64 or arm64). On
+Windows, use WSL.
 
 ## Use
 

@@ -18,6 +18,7 @@ import contextlib
 import logging
 import secrets
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -67,6 +68,8 @@ class SignInStorage:
     def __init__(self, held: str | None = None, save: Callable[[str], None] | None = None) -> None:
         self._held = _Held.model_validate_json(held) if held else _Held()
         self._save = save
+        #: Tokens replaced lately: a slow answer may still name one.
+        self._replaced: deque[str] = deque(maxlen=6)
 
     def dump(self) -> str:
         return self._held.model_dump_json(exclude_none=True)
@@ -83,7 +86,24 @@ class SignInStorage:
             return tokens.model_copy(update={"access_token": ""})
         return tokens
 
+    def secrets(self) -> list[str]:
+        """What must never be shown: the tokens now, the ones just replaced, and the client's
+        secret if the service gave one."""
+        now = self._held.tokens
+        client = self._held.client
+        return [
+            s
+            for s in (
+                *((now.access_token, now.refresh_token) if now else ()),
+                client.client_secret if client else None,
+                *self._replaced,
+            )
+            if s
+        ]
+
     async def set_tokens(self, tokens: OAuthToken) -> None:
+        if (old := self._held.tokens) is not None:
+            self._replaced += [t for t in (old.access_token, old.refresh_token) if t]
         self._held.tokens = tokens
         self._held.expires_at = time.time() + tokens.expires_in if tokens.expires_in else None
         self._changed()
@@ -129,6 +149,9 @@ class Provider(OAuthClientProvider):
     ) -> None:
         super().__init__(url, metadata, storage, redirect, callback)
         self._kept = storage
+
+    def secrets(self) -> list[str]:
+        return self._kept.secrets()
 
     def reload(self) -> None:
         """Read the vault again before the next request (a sign-in that ended may be back)."""
@@ -239,6 +262,10 @@ class Attempt:
     #: Set when the attempt ended.
     done: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
+    #: The tokens are being kept (``keep``), or were.
+    saving: bool = False
+    #: Run once signed in, before the attempt says so (keep the tokens); a CustomError fails it.
+    keep: Callable[["Attempt"], Awaitable[None]] | None = None
 
     async def redirect(self, url: str) -> None:
         if not _safe_url(url):  # the server chose it: never send the browser to javascript: etc.
@@ -252,7 +279,7 @@ class Attempt:
         return await self.code
 
 
-type ConnectorFor = Callable[[httpx2.Auth], McpConnector]
+type ConnectorFor = Callable[[Provider], McpConnector]
 
 
 class SignIns:
@@ -268,13 +295,18 @@ class SignIns:
         return self._attempts.get(login_id)
 
     async def start(
-        self, spec: ServerSpec, connector_for: ConnectorFor, *, again: bool = False
+        self,
+        spec: ServerSpec,
+        connector_for: ConnectorFor,
+        *,
+        again: bool = False,
+        keep: Callable[[Attempt], Awaitable[None]] | None = None,
     ) -> Attempt:
         """Begin signing in: the attempt runs in the background, listing the tools through the
         SDK's provider. Returns once the server's sign-in page is known; a CustomError if the
         server could not be reached or asks for no sign-in."""
         self._forget_stale()
-        attempt = Attempt(secrets.token_urlsafe(16), spec, self._clock(), again)
+        attempt = Attempt(secrets.token_urlsafe(16), spec, self._clock(), again, keep=keep)
         auth = provider(
             spec.url or "",
             self.callback_url,
@@ -306,6 +338,9 @@ class SignIns:
     async def _run(self, attempt: Attempt, connector: McpConnector) -> None:
         try:
             attempt.tools = await list_tools(connector, None, wait_s=ATTEMPT_TTL_S)
+            if attempt.keep is not None:
+                attempt.saving = True
+                await attempt.keep(attempt)
             attempt.status = "connected"
         except CustomError as exc:
             attempt.status, attempt.message = "failed", str(exc)
@@ -318,7 +353,8 @@ class SignIns:
 
     async def finish(self, params: dict[str, str]) -> Attempt | None:
         """The browser came back. None for an unknown state (nothing is touched then). Each
-        state is accepted once."""
+        state is accepted once. Still "pending" when the service is slow: the attempt goes on, and
+        only the browser stops waiting."""
         state = params.get("state", "")
         attempt = next(
             (
@@ -344,9 +380,6 @@ class SignIns:
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(DISCOVERY_TIMEOUT_S):
                 await attempt.done.wait()
-        if attempt.status == "pending":
-            attempt.status = "failed"
-            attempt.message = "The server took too long to finish signing in. Try again."
         return attempt
 
     async def _end(self, attempt: Attempt) -> None:
@@ -358,6 +391,23 @@ class SignIns:
         for attempt in list(self._attempts.values()):
             await self._end(attempt)
         self._attempts.clear()
+
+    async def cancel(self, login_id: str) -> Attempt | None:
+        """The user changed their mind: a page left open in the browser connects nothing now. A
+        finished sign-in that nothing used yet is forgotten, tokens and all. Too late when the
+        tokens are being kept: the attempt then says how it ended."""
+        attempt = self.attempt(login_id)
+        if attempt is None:
+            return None
+        if attempt.saving:
+            await attempt.done.wait()
+        elif attempt.status == "pending":
+            await self._end(attempt)
+            attempt.status = "failed"
+            attempt.message = "The sign-in was cancelled, so nothing was connected."
+        elif attempt.status == "connected":
+            self.forget(login_id)
+        return attempt
 
     def forget(self, login_id: str) -> None:
         self._attempts.pop(login_id, None)

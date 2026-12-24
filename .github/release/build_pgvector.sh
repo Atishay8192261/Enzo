@@ -86,8 +86,7 @@ case "$target" in
     ;;
   darwin-*)
     arch=$(lipo -archs "$library")
-    want=$([ "$target" = darwin-x64 ] && echo x86_64 || echo arm64)
-    [ "$arch" = "$want" ] || fail "built for $arch, not $want"
+    [ "$arch" = arm64 ] || fail "built for $arch, not arm64"
     codesign --force --sign - "$library"
     codesign --verify --verbose "$library"
     ;;

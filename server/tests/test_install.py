@@ -4,6 +4,8 @@ migrations shipped inside the package."""
 import asyncio
 import hashlib
 import json
+import lzma
+from dataclasses import replace
 from importlib import resources
 from pathlib import Path
 
@@ -20,8 +22,13 @@ from enzo.store.migrate import upgrade
 from tests.pg import create_database, drop_database
 
 BINARY = b"\x7fELF pretend terminal app"
+PACKED = lzma.compress(BINARY)
 ASSET = tui.Asset(
-    name="enzo-tui-linux-x64", sha256=hashlib.sha256(BINARY).hexdigest(), size=len(BINARY)
+    name="enzo-tui-linux-x64.xz",
+    sha256=hashlib.sha256(PACKED).hexdigest(),
+    size=len(PACKED),
+    binary_sha256=hashlib.sha256(BINARY).hexdigest(),
+    binary_size=len(BINARY),
 )
 
 
@@ -46,13 +53,13 @@ def github(body: bytes, seen: list[str]) -> httpx2.Client:
 @pytest.mark.usefixtures("released")
 def test_the_terminal_app_is_downloaded_once_and_verified(tmp_path: Path) -> None:
     seen: list[str] = []
-    with github(BINARY, seen) as http:
+    with github(PACKED, seen) as http:
         binary = tui.ensure(tmp_path, http)
         assert binary.read_bytes() == BINARY
         assert binary.stat().st_mode & 0o777 == 0o700
         assert tmp_path.stat().st_mode & 0o777 == 0o700  # the data folder is private too
         assert seen[0] == (
-            f"https://github.com/Atishay8192261/Enzo/releases/download/v{__version__}/enzo-tui-linux-x64"
+            f"https://github.com/Atishay8192261/Enzo/releases/download/v{__version__}/enzo-tui-linux-x64.xz"
         )
         tui.ensure(tmp_path, http)
     assert len(seen) == 2  # one download (with its redirect), then the verified copy is reused
@@ -72,7 +79,7 @@ def test_a_download_that_does_not_match_the_release_is_refused(tmp_path: Path) -
 def test_a_download_larger_than_the_release_stops_before_the_hash(tmp_path: Path) -> None:
     """Security review: a huge reply filled the disk first, the hash said no only after."""
     with (
-        github(BINARY + b"\0" * 100_000, []) as http,
+        github(PACKED + b"\0" * 100_000, []) as http,
         pytest.raises(tui.TuiError, match="larger than this release's terminal app"),
     ):
         tui.ensure(tmp_path, http)
@@ -97,8 +104,41 @@ def test_a_tampered_copy_on_disk_is_replaced(tmp_path: Path) -> None:
     target = tui.path(tmp_path)
     target.parent.mkdir(parents=True)
     target.write_bytes(b"changed after download")
-    with github(BINARY, []) as http:
+    with github(PACKED, []) as http:
         assert tui.ensure(tmp_path, http).read_bytes() == BINARY
+
+
+@pytest.mark.usefixtures("released")
+def test_the_terminal_apps_of_earlier_versions_are_removed(tmp_path: Path) -> None:
+    """Every update left the old one behind, over 100 MB each time."""
+    old = tmp_path / "bin" / "enzo-tui-0.0.1"
+    old.parent.mkdir()
+    old.write_bytes(BINARY)
+    with github(b"broken", []) as http, pytest.raises(tui.TuiError):
+        tui.ensure(tmp_path, http)
+    assert old.exists()  # only once the new one is in place
+    with github(PACKED, []) as http:
+        target = tui.ensure(tmp_path, http)
+    assert list(old.parent.iterdir()) == [target]
+
+
+@pytest.mark.usefixtures("released")
+@pytest.mark.parametrize(
+    "packed",
+    [b"not xz at all", lzma.compress(b"another binary"), lzma.compress(BINARY * 1000), PACKED[:-9]],
+    ids=["not packed", "another binary", "larger inside", "cut off"],
+)
+def test_what_is_inside_is_checked_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packed: bytes
+) -> None:
+    pinned = replace(ASSET, sha256=hashlib.sha256(packed).hexdigest(), size=len(packed))
+    monkeypatch.setattr(tui, "release_assets", lambda: {"linux-x64": pinned})
+    with (
+        github(packed, []) as http,
+        pytest.raises(tui.TuiError, match="does not match this release"),
+    ):
+        tui.ensure(tmp_path, http)
+    assert not list((tmp_path / "bin").iterdir())
 
 
 def test_a_copy_not_built_as_a_release_says_what_to_do(
@@ -106,7 +146,7 @@ def test_a_copy_not_built_as_a_release_says_what_to_do(
 ) -> None:
     monkeypatch.delenv("ENZO_TUI", raising=False)
     monkeypatch.setattr(tui, "release_assets", lambda: None)
-    with github(BINARY, []) as http, pytest.raises(tui.TuiError, match=r"scripts/dev\.sh"):
+    with github(PACKED, []) as http, pytest.raises(tui.TuiError, match=r"scripts/dev\.sh"):
         tui.ensure(tmp_path, http)
 
 
