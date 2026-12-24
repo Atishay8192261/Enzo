@@ -172,6 +172,20 @@ async def test_a_command_that_kills_its_keeper_does_not_live_on(root: Path, comm
     assert not (root / "late").exists()
 
 
+async def test_a_program_left_behind_does_not_keep_the_output_open(root: Path) -> None:
+    """The keeper is killed and a program Enzo cannot find lives on with the output: Enzo lets go
+    of its own end, or each such command holds a file open for as long as that program runs."""
+    before = len(os.listdir("/dev/fd"))
+    # setsid(2) by hand, since macOS has no setsid command; a cleared environment hides it.
+    away = f"exec env -i '{sys.executable}' -c 'import os, time; os.setsid(); time.sleep(4)'"
+    # Outside a box: in one, the system refuses the kill (Linux 6.12 and later, macOS).
+    space = Space(Boxes(), root, outside_sandbox=True)
+    out = await sh.run(f"({away}) & sleep 0.3; kill -9 $PPID; sleep 5", root, 30, space)
+    assert out.exit_code == 137
+    await asyncio.sleep(0.1)  # the loop closes it on its next round
+    assert len(os.listdir("/dev/fd")) == before
+
+
 async def test_a_command_ended_by_a_signal_says_so_like_a_shell(root: Path) -> None:
     out = await run("kill -TERM $$", root, 30)
     assert (out.exit_code, out.timed_out) == (143, False)

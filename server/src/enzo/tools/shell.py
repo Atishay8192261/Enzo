@@ -640,7 +640,7 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
         watching.cancel()
         done.cancel()
         lifeline.close()
-        await asyncio.shield(_ended(proc, exited, reader, Path(job["own"])))
+        await asyncio.shield(_ended(transport, proc, exited, reader, Path(job["own"])))
     stopped = watching.result() if too_much else None
     code = proc.returncode
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
@@ -666,7 +666,11 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
 
 
 async def _ended(
-    proc: asyncio.subprocess.Process, exited: asyncio.Event, reader: asyncio.Task[None], own: Path
+    transport: asyncio.SubprocessTransport,
+    proc: asyncio.subprocess.Process,
+    exited: asyncio.Event,
+    reader: asyncio.Task[None],
+    own: Path,
 ) -> None:
     """Waits for the keeper to stop everything, then for the rest of the output. A keeper that was
     killed, or that cannot finish, leaves its folder behind, and the stopping to Enzo."""
@@ -680,6 +684,7 @@ async def _ended(
     await asyncio.to_thread(settle, own, now=True)
     if not (await asyncio.wait({reader}, timeout=1))[0]:
         reader.cancel()
+    transport.close()  # a program still alive may hold the output: Enzo lets go of its own end
 
 
 def _env() -> dict[str, str]:
