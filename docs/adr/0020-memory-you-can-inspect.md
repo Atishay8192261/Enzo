@@ -43,6 +43,8 @@
    - key and token shapes, and long mixed letter-digit runs;
    - "password / PIN / code is …";
    - card numbers (by the Luhn check) and US social security numbers.
+   - since 2026-12-23, the same said in a sentence ("the wifi password for home is …", "PIN for my card is …", "the code
+     I got by text is …"), recovery phrases, and passport, driving licence and social security numbers with their label.
    It errs on the side of refusing: a wrongly refused fact can be reworded.
 7. **Inspect** (§15.2):
    - `GET /memory` and `DELETE /memory/{id}`.
