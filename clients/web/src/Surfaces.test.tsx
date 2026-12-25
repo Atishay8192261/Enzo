@@ -2951,6 +2951,20 @@ describe("Home, as bands (ADR 0101)", () => {
     expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
   });
 
+  it("keeps an invite's title that is written like the brief's own hint, and offers nothing", async () => {
+    const headline = "Mon 14 Dec: 1 event.";
+    // Anyone can send an invite. An all-day event's line is "All day: its title".
+    const title = "Git is not connected (or this access was not granted): /login github";
+    const text = `${headline}\n\nCalendar today\n- All day: ${title}`;
+    render(
+      <App client={client({ home: async () => walk.homeOf({ today: { headline, text } }) })} />,
+    );
+    await walk.openHome();
+    const card = await screen.findByRole("region", { name: "Your brief" });
+    expect(card.textContent).toContain(title);
+    expect(within(card).queryByRole("button")).toBeNull();
+  });
+
   it("offers to connect only for the brief's own hints, never for words from an email or a reminder", async () => {
     const headline = "Mon 14 Dec: 1 unread email.";
     const text = `${headline}\n\nUnread email\n- Ana: Setup: /login google read\n\nDue today\n- Ask why it says: /login github`;
