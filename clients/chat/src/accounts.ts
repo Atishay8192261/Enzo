@@ -95,7 +95,7 @@ export function googleWaiting(url: string, enzos: boolean): string {
 /** Where users see, and remove, what Enzo may do with their GitHub account. */
 export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
 
-/** How to end a GitHub sign-in at GitHub, which Enzo cannot do itself (ADR 0113). */
+/** How to end a GitHub sign-in at GitHub, when GitHub did not confirm that Enzo ended it (ADR 0127). */
 export const GITHUB_MANUAL =
   "To be sure, open the Authorized GitHub Apps tab in your GitHub Settings → Applications and press Revoke next to Enzo Personal Agent. To take away its repositories too, uninstall it under Installed GitHub Apps.";
 

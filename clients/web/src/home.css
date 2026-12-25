@@ -36,6 +36,7 @@ button.wide-cell {
 .hcard.setup .wide-cell + .link {
   margin-top: 10px;
 }
+.hcard.today button.wide-cell,
 .share-location button.wide-cell {
   margin-top: 12px;
 }

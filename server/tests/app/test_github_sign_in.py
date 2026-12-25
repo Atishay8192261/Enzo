@@ -66,7 +66,8 @@ def test_approve_choose_repositories_and_land_back_in_enzo(
     expect(page.get_by_text("One step left")).to_have_count(0)
 
     with enzo.http() as http:
-        assert http.delete("/connections/github").json()["label"] == "ada"
+        out = http.delete("/connections/github").json()
+        assert (out["label"], out["remote_sign_out"]) == ("ada", "confirmed")
         github.installed = False
 
 
