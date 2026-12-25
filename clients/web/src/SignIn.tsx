@@ -271,7 +271,6 @@ export function useSignIn(
     rows,
     unread,
     notice,
-    setNotice,
     noticeFor,
     busy,
     refresh,
