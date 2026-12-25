@@ -65,6 +65,7 @@ Before, Enzo never asked GitHub, so it said `not_confirmed`. Now it asks. Only t
 It holds when these four lines read HOLDS: `signed out here`, `GitHub confirmed the sign-out: confirmed`,
 `GitHub refuses the old sign-in: HTTP 401`, `and it can't be renewed: bad_refresh_token`.
 It ends Enzo's access for the whole GitHub account, so any other Enzo signed in to it must sign in again.
-Do it before the test secret is deleted.
+Don't call Atie back only for this. If his last sign-in ran on older code, prove it the next time he signs in anyway:
+press Disconnect on GitHub in Accounts (or `/logout github`). It holds when Enzo says "GitHub removed Enzo's access".
 
 Not covered: the terminal app's `/login github` (try it once by hand in that build), an organization that must approve, Safari.
