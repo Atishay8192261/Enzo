@@ -663,6 +663,15 @@ button.link {
   border: 1px solid var(--line);
   background: var(--glass-strong);
 }
+.account-head > .pill-step.needs {
+  height: 32px;
+  min-width: 88px;
+  justify-content: center;
+}
+.account > button.link {
+  margin-top: 8px;
+  font-size: 13px;
+}
 .account .get-a-key {
   margin: 6px 0 0;
 }
