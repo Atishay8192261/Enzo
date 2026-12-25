@@ -231,9 +231,7 @@ class GeminiBrain:
         settings: dict[str, Any] = {"maxOutputTokens": max_output_tokens}
         if self._thinking_level:
             settings["thinkingConfig"] = {"thinkingLevel": self._thinking_level}
-        # Google keeps every request of a new paid project for 55 days unless told not to (its
-        # release notes of 2026-10-26; "Logs and datasets", read 2026-12-24).
-        request = {**self._prompt(messages, tools), "generationConfig": settings, "store": False}
+        request = {**self._prompt(messages, tools), "generationConfig": settings}
         if tools:
             request["toolConfig"] = {"functionCallingConfig": {"mode": _MODES[tool_choice]}}
         elif tool_choice == "required":
@@ -243,7 +241,10 @@ class GeminiBrain:
 
     def _prompt(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> dict[str, Any]:
         system, contents = to_wire_contents(messages, self._provider)
-        prompt: dict[str, Any] = {"contents": contents}
+        # Google keeps every request of a new paid project for 55 days unless told not to (its
+        # release notes of 2026-10-26; "Logs and datasets", read 2026-12-24). A count holds the
+        # whole chat too.
+        prompt: dict[str, Any] = {"contents": contents, "store": False}
         if system:
             prompt["systemInstruction"] = {"parts": [{"text": system}]}
         offered = [to_wire_tool(t) for t in tools if t.loaded is not False]

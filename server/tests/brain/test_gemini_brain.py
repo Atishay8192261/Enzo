@@ -367,6 +367,7 @@ async def test_counts_the_whole_prompt_and_embeds_nothing() -> None:
     whole = seen[0]["generateContentRequest"]
     assert whole["model"] == f"models/{MODEL}"
     assert {"contents", "systemInstruction", "tools"} <= whole.keys()
+    assert whole["store"] is False
     with pytest.raises(UnsupportedCapabilityError):
         await gemini.embed(["x"])
     with pytest.raises(ValueError, match="at least one tool"):
