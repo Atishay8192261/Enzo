@@ -327,12 +327,12 @@ def _error_words(response: httpx2.Response) -> str:
         else:  # OAuth's form, or a plain one
             found = (body.get(k) for k in ("error_description", "message", "detail", "error"))
             words = next((w for w in found if isinstance(w, str) and w), "")
-    if not words and not _is_page(response):
+    if not words and not is_page(response):
         words = response.text[:300]
     return " ".join(f"{scope_error} {words}".split())[:500]
 
 
-def _is_page(response: httpx2.Response) -> bool:
+def is_page(response: httpx2.Response) -> bool:
     """A web page (a proxy's error page): its code is no words for anyone."""
     kind = response.headers.get("content-type", "").lower()
     return "html" in kind or response.text.lstrip()[:1] == "<"

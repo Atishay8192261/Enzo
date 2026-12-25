@@ -206,7 +206,7 @@ async def test_coming_back_without_a_code_says_which_it_was(
         assert says in ended["message"]
 
 
-@pytest.mark.parametrize("answer", [DOWN, BROKEN, BUSY, PORTAL])
+@pytest.mark.parametrize("answer", [DOWN, BROKEN, BUSY, PORTAL, FORBIDDEN])
 async def test_a_renewal_that_fails_for_now_never_ends_the_sign_in(
     store: Store, tmp_path: Path, answer: Answer
 ) -> None:
