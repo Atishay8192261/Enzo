@@ -12,6 +12,7 @@ import {
 import type { DesktopPermissions, GoogleAccess, ProviderConnection } from "@enzo/sdk";
 import { useKeyboard } from "@opentui/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { farFromBrowser } from "./commands.ts";
 import { KeyPrompt } from "./KeyPrompt.tsx";
 import {
   connectedAs,
@@ -120,7 +121,7 @@ export function Setup({
     setMarks((m) => ({ ...m, [id]: undefined }));
     const fix =
       id === "github" && last.current?.kind === "github"
-        ? "Make sure you entered the code on GitHub and approved access, then try again."
+        ? "Make sure you approved access on GitHub, then try again."
         : last.current?.kind === "tavily"
           ? "Finish on Tavily's page in your browser, then try again. Or skip: search works without it."
           : STEPS[id].fix;
@@ -309,14 +310,18 @@ export function Setup({
     const result = await signInWithGitHub(client, {
       open: openUrl,
       signal,
+      code: farFromBrowser(),
       // Code and link get their own lines so a terminal never wraps the URL; yield so the
       // terminal draws them before the browser opens.
-      waiting: async ({ user_code, verification_url }) => {
+      waiting: async ({ url, user_code, verification_url }) => {
         waitForBrowser(
-          `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
+          url
+            ? `Finish signing in with GitHub in your browser. If no page opened, go to:\n${url}`
+            : `Enter this code on GitHub:\n${user_code}\nAt:\n${verification_url}\nIf your browser did not open, go to the link above.`,
         );
         await new Promise((r) => setTimeout(r, 20));
       },
+      choosing: (message, url) => waitForBrowser(`${message}\n${url}`),
     });
     if (signal.aborted && !result.ok) return; // else it connected just before the cancel
     if (!result.ok) return failed("github", result.text);
