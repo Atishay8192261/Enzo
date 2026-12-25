@@ -32,9 +32,10 @@ Enzo reaches only those repositories, and can't create new ones with this sign-i
 that has **Administration: read and write**. If Enzo says it was not given a repository, add it on the same page.
 If GitHub won't install the app, connect a token instead (Option B): `/login github token`.
 
-`/logout github` removes the sign-in from this computer. To end it at GitHub too, open
-[GitHub's settings](https://github.com/settings/applications), the **Authorized GitHub Apps** tab, and press **Revoke**
-next to Enzo Personal Agent. Taking away its repositories is separate: uninstall it under **Installed GitHub Apps**.
+`/logout github` removes the sign-in from this computer and ends Enzo's access at GitHub, on your other computers too.
+If GitHub didn't confirm it, Enzo says so. Then open [GitHub's settings](https://github.com/settings/applications), the
+**Authorized GitHub Apps** tab, and press **Revoke** next to Enzo Personal Agent. A copy of Enzo without the app's secret
+(a clone) always needs that step. Taking away its repositories is separate: uninstall it under **Installed GitHub Apps**.
 
 If you would rather not use Enzo's app, there are two other ways:
 
@@ -57,7 +58,7 @@ enabled; no client secret is used), `/connections` advertises the `github` sign-
    tokens. Sign in again if the refresh token expires or you revoke the grant. [GitHub's token settings](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#expiring-access-tokens)
 6. **Sign-out:** `/logout github` removes your tokens from this computer immediately and cancels any
    pending sign-in. Because GitHub's remote OAuth token revocation API requires a `client_secret`
-   that Enzo does not ship, also remove Enzo in GitHub's settings if you want to revoke the grant at
+   that Enzo doesn't have for your own app, also remove Enzo in GitHub's settings if you want to revoke the grant at
    GitHub: <https://github.com/settings/applications>.
 
 ### Option B: Fine-grained personal access token (narrower scope fallback, always available)

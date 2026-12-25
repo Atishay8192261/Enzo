@@ -61,6 +61,7 @@ import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
 import { RunningNow } from "./Running.tsx";
 import { clockLines, toNextMinute } from "./Shell.tsx";
+import { fakeTab, signInFake } from "./signIn.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
 import { CHATS_MOST, CHATS_PAGE, chatName, SEARCH_MOST, since } from "./Workbench.tsx";
@@ -2905,41 +2906,62 @@ describe("Home, as bands (ADR 0101)", () => {
     new: true,
   };
 
-  it("shows the brief's headline once, and says where to connect on the web, not a terminal command", async () => {
-    const brief = vi.fn(async () => ({
-      headline: "Mon 14 Dec: nothing on record.",
-      // As the gateway sends it: the headline, then the sections (the chat shows it whole).
-      text:
-        "Mon 14 Dec: nothing on record.\n\nNot included\n" +
-        "- Calendar: Google Calendar is not connected (or this access was not granted): /login google\n" +
-        "- Pull requests: GitHub is not connected (or this access was not granted): /login github",
-    }));
-    render(<App client={client({ home: async () => walk.homeOf({ today: await brief() }) })} />);
+  it("shows the brief's headline once, and connects what it left out right there", async () => {
+    const accounts = signInFake();
+    const { tab } = fakeTab();
+    const headline = "Mon 14 Dec: nothing on record.";
+    // As the gateway sends it: the headline, then the sections (the chat shows it whole).
+    const missing = (part: string, service: string, login: string) =>
+      `- ${part}: ${service} is not connected (or this access was not granted): /login ${login}`;
+    const text = [
+      headline,
+      "",
+      "Not included",
+      missing("Calendar", "Google Calendar", "google"),
+      missing("Email", "Gmail", "google"),
+      missing("Pull requests", "GitHub", "github"),
+    ].join("\n");
+    render(
+      <App
+        client={client({
+          ...accounts,
+          home: async () => walk.homeOf({ today: { headline, text } }),
+        })}
+      />,
+    );
     await walk.openHome();
     const card = await screen.findByRole("region", { name: "Your brief" });
-    expect(card.textContent?.split("Mon 14 Dec: nothing on record.").length).toBe(2); // once
+    expect(card.textContent?.split(headline).length).toBe(2); // once
     expect(card.textContent).toContain("Not included");
-    expect(card.textContent).toContain("Calendar: connect Google in Settings");
-    expect(card.textContent).toContain("Pull requests: connect GitHub in Settings");
-    expect(card.textContent).not.toContain("not granted");
-    expect(card.textContent).not.toContain("/login");
+    expect(
+      within(card)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Calendar", "Email", "Pull requests"]);
+    expect(card.textContent).not.toMatch(/in Settings|not granted|\/login/);
+    // Once for each account, however many parts need it.
+    expect(
+      within(card)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Connect Google", "Connect GitHub"]);
+    fireEvent.click(within(card).getByRole("button", { name: "Connect Google" }));
+    await within(card).findByText(/Finish signing in with Google in the new tab/);
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/1");
+    expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
   });
 
-  it("rewrites only the brief's own hints, never words from an email or a reminder", async () => {
-    const brief = vi.fn(async () => ({
-      headline: "Mon 14 Dec: 1 unread email.",
-      text:
-        "Mon 14 Dec: 1 unread email.\n\nUnread email\n" +
-        "- Ana: Setup: /login google read\n\nDue today\n" +
-        "- Ask why it says: /login github\n\nNot included\n" +
-        "- Calendar: Google Calendar is not connected (or this access was not granted): /login google",
-    }));
-    render(<App client={client({ home: async () => walk.homeOf({ today: await brief() }) })} />);
+  it("offers to connect only for the brief's own hints, never for words from an email or a reminder", async () => {
+    const headline = "Mon 14 Dec: 1 unread email.";
+    const text = `${headline}\n\nUnread email\n- Ana: Setup: /login google read\n\nDue today\n- Ask why it says: /login github`;
+    render(
+      <App client={client({ home: async () => walk.homeOf({ today: { headline, text } }) })} />,
+    );
     await walk.openHome();
     const card = await screen.findByRole("region", { name: "Your brief" });
     expect(card.textContent).toContain("Ana: Setup: /login google read");
     expect(card.textContent).toContain("Ask why it says: /login github");
-    expect(card.textContent).toContain("Calendar: connect Google in Settings");
+    expect(within(card).queryByRole("button")).toBeNull();
   });
 
   it("names smart routing in a word the menu shows whole, and says what it does", async () => {
