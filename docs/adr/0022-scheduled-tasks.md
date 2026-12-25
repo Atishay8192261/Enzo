@@ -37,6 +37,8 @@
    - `needs_approval`: the run reached a gated step. The task waits in its own chat, and nothing is
      sent or changed without the user (§12.3);
    - `failed`: the brain failed, refused, ran out of steps or budget, or the run broke.
+   A run that ended without a word never reads "Done." (2026-12-24): with no step that worked it is
+   `failed`; otherwise it is `reported`, also for a watch, and says that nobody told how it went.
 6. **Delivery**, as for reminders: a one-line report ("<what>: <first line of the answer>", plus "Done:
    it stops now.", "That was its last run." or "It stopped after failing several times.") goes to the
    originating chat's timeline, to every open app (`/events`, event `task`), and as a desktop

@@ -11,6 +11,7 @@ import pytest
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, RateLimitError, ToolCall
 from enzo.brain.fake import ScriptedBrain
+from enzo.brain.models import BrainResponse, NativePart, Usage
 from enzo.brain.router import Router
 from enzo.context import job_var
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule, schedule_tools
@@ -280,6 +281,44 @@ async def test_a_run_that_needs_an_approval_waits_for_the_user(
     assert t.ran == []  # a schedule can never send on its own (§12.3)
     waits = "Email the weekly report to Bob: It waits for your approval to go on."
     assert shown == [f"{waits} That was its last run."]
+
+
+def nothing_said() -> BrainResponse:
+    """What a provider's empty answer comes to: replay data and not a word."""
+    return BrainResponse(
+        provider="fake",
+        model="m-main",
+        message=Message(role="assistant", parts=(NativePart(provider="fake", payload={}),)),
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=1, output_tokens=0),
+        latency_ms=0.0,
+    )
+
+
+async def test_an_empty_run_never_says_done(store: Store, schedule: Schedule) -> None:
+    def step(cid: str, words: str | None = None) -> Message:
+        call = ToolCall(id=cid, name="step", arguments_json='{"value": "x"}')
+        return Message.assistant(words, tool_calls=(call,))
+
+    brain = ScriptedBrain(
+        [
+            nothing_said(),
+            *(step("s1"), nothing_said()),
+            *(step("s2", "Two parcels came in."), nothing_said()),
+        ]
+    )
+    _svc, _runner, tasks, _bus, shown = runner_for(store, brain, schedule)
+    await task(schedule, repeat="hourly", max_runs=9, stop_when="it rains")
+    ends = [await tasks.run((await schedule.claim_tasks(la(21, h)))[0]) for h in (8, 9, 10)]
+    # Work that got done is no failure, but it is always said: nobody knows if "it rains" is met.
+    assert [e.outcome for e in ends] == ["failed", "reported", "reported"]
+    what = "Check the weather: "
+    assert shown == [
+        f"{what}The model gave an empty answer, and no step worked.",
+        f"{what}It ran 1 step and stopped without a report. Open its chat to see what it did.",
+        f"{what}It ran 1 step and stopped without a report. The last thing it said: "
+        "“Two parcels came in.”",
+    ]
 
 
 async def test_a_failing_run_is_reported_and_the_task_goes_on(

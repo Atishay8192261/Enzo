@@ -22,6 +22,7 @@ from enzo.tools.registry import ToolRegistry
 from tests.agent.test_loop import run
 from tests.gateway.test_api import client, config, events, new_conversation
 from tests.hooks.test_sources import SHOP, URL, Site
+from tests.schedule.test_tasks import nothing_said
 
 
 class Clock:
@@ -239,3 +240,27 @@ async def test_what_a_watch_reads_comes_back_to_enzo_as_outside_content(
         found = world.registry.get(name)
         assert found is not None
         assert found.untrusted_output, name
+
+
+async def test_a_change_the_model_answered_with_nothing_is_not_done(
+    store: Store, site: Site
+) -> None:
+    world = World(store, ScriptedBrain([nothing_said()]), site)
+    hooks = world.watcher.hooks
+    made = await hooks.create(
+        what="the kettle",
+        target=PageTarget(url=URL, selector=".price"),
+        rule="changes",
+        instruction="Tell me",
+        interval_s=600,
+        timezone="UTC",
+        max_wakes=5,
+    )
+    dry = await world.watcher.check(made.id)
+    await hooks.enable(made.id, dry.token, world.clock.now)
+    site.pages[URL] = (200, SHOP.replace("$59.99", "$39.00"))
+    await world.ticks(1)
+    assert world.shown == [
+        "the kettle: it changed, but acting on it failed. The model gave an empty answer, and "
+        "no step worked."
+    ]
