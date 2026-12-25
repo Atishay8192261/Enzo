@@ -63,7 +63,12 @@ def vector(text: str) -> list[float]:
 
 #: Floors for this embedder's spread (concept overlap gives clear gaps).
 TUNING = Tuning(
-    memory_floor=0.30, chat_floor=0.35, search_floor=0.20, margin=0.15, same_subject=0.50
+    memory_floor=0.30,
+    chat_floor=0.35,
+    search_floor=0.20,
+    margin=0.15,
+    same_subject=0.50,
+    subject_floor=0.25,
 )
 
 

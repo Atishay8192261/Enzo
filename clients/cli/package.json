@@ -9,7 +9,7 @@
   "scripts": {
     "start": "bun src/bin.tsx",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test --timeout 20000"
   },
   "dependencies": {
     "@enzo/chat": "workspace:*",

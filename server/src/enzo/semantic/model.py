@@ -57,6 +57,8 @@ class Tuning:
     #: Two memories this close to each other (memory to memory, not a question) are about the
     #: same thing: if they disagree, the newer is the user's latest word (spec §6.2, §14).
     same_subject: float
+    #: A message this close to a named subject ("food") is about it (``SemanticIndex.touches``).
+    subject_floor: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +125,12 @@ MINILM = ModelSpec(
     # same_subject: 11 of 12 changed facts scored 0.54-0.92, 12 unrelated pairs 0.11-0.35
     # (``tests/semantic/same_subject.json``, read 2026-12-15).
     tuning=Tuning(
-        memory_floor=0.30, chat_floor=0.35, search_floor=0.20, margin=0.15, same_subject=0.50
+        memory_floor=0.30,
+        chat_floor=0.35,
+        search_floor=0.20,
+        margin=0.15,
+        same_subject=0.50,
+        subject_floor=0.25,
     ),
 )
 

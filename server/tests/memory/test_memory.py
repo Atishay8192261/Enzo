@@ -109,7 +109,7 @@ async def test_recall_matches_any_word_in_any_form_and_skips_unrelated_messages(
     memory: Memory,
 ) -> None:
     await memory.remember("Prefers window seats on flights.", kind="preference")
-    await memory.remember("Allergic to peanuts.", kind="about")
+    await memory.remember("Loves peanuts.", kind="about")
     await memory.remember("Sister, lives in Austin.", kind="person", about="Priya")
     assert [f.text for f in await memory.recall("Where should I sit on my next flight?")] == [
         "Prefers window seats on flights."

@@ -182,6 +182,8 @@ class SemanticIndex:
         #: The Library, whose documents are indexed too (it sets itself here, ADR 0047).
         self.library: Library | None = None
         self.notes: Notes | None = None
+        #: Vectors of the subjects ``touches`` compares with, by model: they never change.
+        self._subjects: dict[tuple[str, tuple[str, ...]], list[list[float]]] = {}
 
     @property
     def by_meaning(self) -> bool:
@@ -596,6 +598,23 @@ class SemanticIndex:
             [chat_of[c] for c in words if c in chat_of],
         )
         return [pieces[chat] for chat in order]
+
+    async def touches(self, message: str, subjects: Sequence[str]) -> bool | None:
+        """Whether ``message`` is about any of ``subjects``, by meaning. None: cannot tell (the
+        model is not ready)."""
+        if not self.embedder.ready:
+            return None
+        try:
+            (asked,) = await self.embedder.embed([message[:2_000]], use="query")
+            key = (self.embedder.id, tuple(subjects))
+            if key not in self._subjects:
+                self._subjects[key] = await self.embedder.embed(subjects, use="document")
+        except EmbedderNotReadyError:
+            return None
+        floor = self.embedder.tuning.subject_floor
+        return any(
+            sum(a * b for a, b in zip(asked, n, strict=True)) >= floor for n in self._subjects[key]
+        )
 
     async def alike(self, memory_ids: Collection[int]) -> list[tuple[int, int]]:
         """The pairs of these memories that are about the same thing: their own vectors at

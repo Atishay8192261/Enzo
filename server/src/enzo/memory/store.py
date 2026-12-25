@@ -33,6 +33,7 @@ from enzo.context import current_conversation, turn_var
 from enzo.memory.facts import HAND_EDIT, KINDS, Fact, Kind, SaidBy, provenance, same_key
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, before_ends, parse, render
+from enzo.memory.must_know import SUBJECTS, must_know, other_script
 from enzo.memory.sensitive import KeepOut, Topic
 from enzo.store.schema import Conversation, MemoryRow
 
@@ -312,11 +313,25 @@ class Memory:
 
     async def recall(self, message: str) -> list[Fact]:
         """What rides with a new message: the few memories it is about (spec §3 step 2), never a
-        quiet one (ADR 0094); the gap it leaves is not filled from further down."""
+        quiet one (ADR 0094); the gap it leaves is not filled from further down. First come those
+        that are dangerous to miss, such as an allergy, when they bear on it (ADR 0020 #12)."""
         found = await self.search(message, RECALL, mode="recall")
-        facts = [f for f in found if not f.quiet]
+        facts = await self._must_know(message)
+        first = {f.id for f in facts}
+        facts += [f for f in found if not f.quiet and f.id not in first]
         if facts:
             log.info("memory.recalled", extra={"memories": [f.id for f in facts]})
+        return facts
+
+    async def _must_know(self, message: str) -> list[Fact]:
+        if not message.strip():
+            return []
+        facts = must_know(await self._facts())
+        # Whether the message bears on them takes the model, which reads English. When Enzo
+        # cannot tell they come: a line too many is better than a missed allergy.
+        if facts and self._index is not None and not other_script(message):
+            touches = await self._index.touches(message, SUBJECTS)
+            return [] if touches is False else facts
         return facts
 
     async def outranked(self, facts: Sequence[Fact]) -> dict[int, int]:

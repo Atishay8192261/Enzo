@@ -259,7 +259,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   framing rides in `TurnMeta.note` (context part), so clients show only the instruction. `job_var` tells
   `finish_task` which task is running. A task is claimed only while `running_since` is null.
 - Bun's default 5 s test timeout kills a slow test but leaves it running, which breaks the tests after it:
-  `clients/cli/bunfig.toml` sets 20 s. Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
+  the `test` script passes
+  `--timeout 20000` (Bun 1.4 ignores a `timeout` in `bunfig.toml`). Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
 - React reuses a component at the same spot: dialogs get `key={kind}`, or a typed filter carries over.
 - Tree-sitter code highlighting fails inside `bun test` (it warns and falls back) but works from source and
   in compiled binaries.
@@ -429,6 +430,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   `Tuning.same_subject` (0.50, measured in `tests/semantic/same_subject.json`) close (`SemanticIndex.alike` catches up
   first); the user's word outranks Enzo's guess, else the later one. A new `Tuning` field needs a value in `tests/semantic/embedders.py` too. Run real-model tests with
   `ENZO_TEST_MODEL_DIR=~/.local/share/enzo/models` when the model is there.
+- Must-know memories (#448, ADR 0020 #12, `enzo.memory.must_know`): an allergy, a diet or a wheelchair rides with every
+  message about food, health or going out, and whenever Enzo cannot tell (no model, another script). A test that checks
+  recall by wording uses another sample memory than "Allergic to …".
 - Memory recall by words (#90): the message's lexemes are already stemmed, so the query uses `to_tsquery('simple', …)`;
   `'english'` stems them again ("coffe" → "coff") and misses. Eval suite v4: `memory.correction` corrects the user's own
   coffee preference and asks for it indirectly; facts about another person go to People, not memory.
