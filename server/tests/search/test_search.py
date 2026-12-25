@@ -1,0 +1,381 @@
+"""Enzo's own search (ADR 0128): what each source is asked, how answers are ranked, and what
+happens when a source fails."""
+
+import asyncio
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from enzo.brain import ToolCall
+from enzo.config import Settings
+from enzo.gateway.app import create_app
+from enzo.search import OwnSearch, OwnSearchParams, own_search_tool
+from enzo.search import engine as e
+from enzo.search.rank import clean, coverage, keywords, language_of, rank, same_page
+from enzo.search.sources import (
+    Arxiv,
+    Ask,
+    Found,
+    Gdelt,
+    GitHub,
+    Site,
+    SourceError,
+    Wikipedia,
+    public_sources,
+)
+from enzo.tools import ToolRegistry
+from enzo.tools.web import SearchParams, WebToolError
+from tests.search.answers import WIKIPEDIA, Web
+
+
+async def search(web: Web, query: str = "PostgreSQL", **params: Any) -> e.OwnSearchResults:
+    asked = OwnSearchParams.model_validate({"query": query} | params)
+    async with web.client() as http:
+        return await OwnSearch(http).search(asked)
+
+
+# ---------- which sources, and what they are asked ----------
+
+
+@pytest.mark.parametrize(
+    ("params", "hosts"),
+    [
+        ({}, {"en.wikipedia.org", "www.wikidata.org", "hn.algolia.com"}),
+        (
+            {"topic": "news"},
+            {
+                "en.wikipedia.org",
+                "www.wikidata.org",
+                "hn.algolia.com",
+                "api.gdeltproject.org",
+            },
+        ),
+        (
+            {"topic": "code"},
+            {
+                "en.wikipedia.org",
+                "www.wikidata.org",
+                "hn.algolia.com",
+                "api.stackexchange.com",
+                "api.github.com",
+            },
+        ),
+        (
+            {"topic": "science"},
+            {"en.wikipedia.org", "www.wikidata.org", "export.arxiv.org"},
+        ),
+        # An encyclopedia is no source for this week.
+        ({"time_range": "week"}, {"hn.algolia.com", "api.gdeltproject.org"}),
+    ],
+)
+async def test_only_the_sources_that_suit_the_topic_hear_the_query(
+    params: dict[str, Any], hosts: set[str]
+) -> None:
+    web = Web()
+    out = await search(web, **params)
+    assert web.hosts() == hosts
+    assert out.results
+    assert out.no_answer == []
+
+
+async def test_every_request_says_who_asks_and_carries_no_cookie_or_account() -> None:
+    web = Web()
+    await search(web, topic="code")
+    for request in web.asked:
+        assert request.method == "GET"
+        assert request.headers["user-agent"].startswith("Enzo (")
+        assert "authorization" not in request.headers
+        assert "cookie" not in request.headers
+
+
+async def test_a_question_is_asked_by_its_key_words() -> None:
+    web = Web()
+    await search(web, "What is the latest news about PostgreSQL 19?", topic="news")
+    assert web.query("hn.algolia.com", "query") == "PostgreSQL 19"
+    # GDELT refuses words of one or two letters.
+    assert web.query("api.gdeltproject.org", "query") == "PostgreSQL sourcelang:english"
+
+
+async def test_other_wordings_are_searched_too_but_not_on_slow_sources() -> None:
+    web = Web()
+    await search(web, "PostgreSQL", also=["Postgres database"], topic="news")
+    asked = [r.url.params["query"] for r in web.asked if r.url.host == "hn.algolia.com"]
+    assert set(asked) == {"Postgres database", "PostgreSQL"}
+    assert sum(r.url.host == "api.gdeltproject.org" for r in web.asked) == 1
+
+
+async def test_another_language_asks_that_wikipedia() -> None:
+    web = Web(ja_wikipedia_org=WIKIPEDIA, de_wikipedia_org=WIKIPEDIA)
+    await search(web, "東京の天気")
+    assert "ja.wikipedia.org" in web.hosts()  # read from the writing itself
+    assert "hn.algolia.com" not in web.hosts()  # an English site
+    await search(web, "Mietpreisbremse Berlin", language="de")
+    assert "de.wikipedia.org" in web.hosts()
+
+
+@pytest.mark.parametrize("language", ["en.evil.example/", "EN", "e", "../x", "en#"])
+def test_a_language_cannot_change_the_address_asked(language: str) -> None:
+    with pytest.raises(ValidationError):
+        OwnSearchParams(query="x", language=language)
+
+
+# ---------- reading the answers ----------
+
+
+async def test_the_official_site_comes_first_when_the_search_names_it() -> None:
+    out = await search(Web(), "PostgreSQL documentation")
+    assert out.results[0].url == "https://www.postgresql.org"
+    assert out.results[0].cite == "[postgresql.org](https://www.postgresql.org)"
+
+
+async def test_no_official_site_for_a_page_the_search_does_not_name() -> None:
+    web = Web()
+    await search(web, "free relational database")
+    assert "www.wikidata.org" not in web.hosts()
+
+
+async def test_answers_are_read_as_plain_words() -> None:
+    out = await search(Web(), "PostgreSQL upsert", topic="code", max_results=10)
+    by_url = {h.url: h for h in out.results}
+    question = by_url["https://stackoverflow.com/q/17267417"]
+    assert question.title == 'PostgreSQL "upsert" syntax'
+    assert question.snippet == "How do I upsert in PostgreSQL? (2013-06-23)"
+    ask = by_url["https://news.ycombinator.com/item?id=4242"]
+    assert ask.snippet.startswith("Which one & why?")
+    assert "18000 stars" in by_url["https://github.com/postgres/postgres"].snippet
+
+
+async def test_a_paper_is_read_from_the_feed() -> None:
+    async with Web().client() as http:
+        (paper,) = await Arxiv().find(Ask("query planning", ("query", "planning")), http)
+    assert paper.title == "Query planning in PostgreSQL"
+    assert paper.url == "https://arxiv.org/abs/2601.00001v1"
+    assert paper.published == datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def test_a_feed_cannot_pull_in_a_file() -> None:
+    feed = (
+        b'<?xml version="1.0"?><!DOCTYPE f [<!ENTITY x SYSTEM "file:///etc/hostname">]>'
+        b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1</id>'
+        b"<title>T &x;</title></entry></feed>"
+    )
+    async with Web(export_arxiv_org=feed).client() as http:
+        found = await Arxiv().find(Ask("t", ("t",)), http)
+    assert [f.title for f in found] == ["T"]
+
+
+async def test_an_address_that_is_no_web_page_is_left_out() -> None:
+    bad = {"articles": [{"title": "x", "url": u} for u in ("javascript:alert(1)", "", None, 7)]}
+    async with Web(api_gdeltproject_org=bad).client() as http:
+        assert await Gdelt().find(Ask("postgres", ("postgres",)), http) == []
+
+
+# ---------- ranking ----------
+
+
+async def test_one_page_from_two_sources_is_one_result_and_rises() -> None:
+    out = await search(Web(), "PostgreSQL 19 released", topic="news", max_results=10)
+    urls = [h.url for h in out.results]
+    assert sum("postgres-19" in u for u in urls) == 1
+    assert "postgres-19" in urls[0]
+    assert "utm_" not in " ".join(urls)
+
+
+def test_a_result_about_the_search_beats_one_that_only_came_first() -> None:
+    far = Found("Ten best pans", "https://a.example/pans")
+    near = Found("PostgreSQL 19 release notes", "https://b.example/notes")
+    best = rank([("One", [far, near])], ["PostgreSQL", "19"], limit=2)
+    assert [p.found for p in best] == [near, far]
+
+
+def test_newer_news_comes_first() -> None:
+    now = datetime.now(UTC)
+    old = Found("Storm hits coast", "https://a.example/1", published=now - timedelta(days=60))
+    new = Found("Storm hits coast", "https://b.example/2", published=now)
+    order = [p.found for p in rank([("N", [old, new])], ["storm"], limit=2, news=True)]
+    assert order == [new, old]
+    assert [p.found for p in rank([("N", [old, new])], ["storm"], limit=2)] == [old, new]
+
+
+def test_no_site_fills_the_list() -> None:
+    many = [Found("storm", f"https://a.example/{n}") for n in range(5)]
+    other = Found("something else", "https://b.example/")
+    best = rank([("N", [*many, other])], ["storm"], limit=3)
+    assert [same_page(p.found.url).split("/")[2] for p in best] == [
+        "a.example",
+        "a.example",
+        "b.example",
+    ]
+    assert len(rank([("N", many)], ["storm"], limit=5)) == 5  # nothing else: all of them
+
+
+@pytest.mark.parametrize(
+    ("one", "two", "same"),
+    [
+        ("https://www.a.example/x/", "http://a.example/x#top", True),
+        ("https://a.example/x?id=1&utm_source=y", "https://a.example/x?id=1", True),
+        ("https://en.m.wikipedia.org/wiki/X", "https://en.wikipedia.org/wiki/X", True),
+        ("https://a.example/x?id=1", "https://a.example/x?id=2", False),
+        ("https://a.example/x", "https://b.example/x", False),
+    ],
+)
+def test_same_page(one: str, two: str, *, same: bool) -> None:
+    assert (same_page(one) == same_page(two)) is same
+
+
+def test_words() -> None:
+    assert keywords("What is the best C++ library for PDF?") == ("C++", "library", "PDF")
+    assert keywords("The Who") == ()  # the sources then get the query as it is
+    assert (language_of("погода"), language_of("날씨"), language_of("café")) == ("ru", "ko", "en")
+    assert clean("https://a.example/x?b=1") == "https://a.example/x?b=1"
+    assert coverage(Found("Cats", "https://a.example"), ["cat"]) == 1.0
+    assert coverage(Found("Concatenate", "https://a.example"), ["cat"]) == 0.0
+
+
+async def test_a_search_of_only_filler_words_still_searches() -> None:
+    web = Web()
+    await search(web, "The Who")
+    assert web.query("en.wikipedia.org", "gsrsearch") == "The Who"
+
+
+# ---------- when a source fails ----------
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx2.Response(500),
+        httpx2.Response(200, content=b"The specified phrase is too short."),
+        httpx2.Response(200, content=b"[]"),
+        httpx2.Response(302, headers={"location": "http://127.0.0.1/"}),
+    ],
+)
+async def test_one_source_down_is_named_and_the_others_still_answer(
+    answer: httpx2.Response,
+) -> None:
+    out = await search(Web(api_gdeltproject_org=answer), topic="news")
+    assert out.no_answer == ["GDELT"]
+    assert out.results
+
+
+async def test_a_source_that_breaks_never_breaks_the_search() -> None:
+    odd = {"query": {"pages": [{"title": "x", "index": "seven", "fullurl": "https://a.example"}]}}
+    out = await search(Web(en_wikipedia_org=odd))
+    assert out.no_answer == ["Wikipedia"]
+
+
+async def test_no_answer_at_all_is_a_failure_not_an_empty_web() -> None:
+    down = httpx2.Response(500)
+    with pytest.raises(WebToolError, match="no answer from Hacker News, Wikipedia"):
+        await search(Web(en_wikipedia_org=down, hn_algolia_com=down))
+
+
+async def test_a_slow_source_does_not_hold_up_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(e, "DEADLINE_S", 0.2)
+
+    class Slow:
+        name = "Slow"
+        paced = False
+
+        def suits(self, _ask: Ask) -> bool:
+            return True
+
+        async def find(self, _ask: Ask, _http: httpx2.AsyncClient) -> list[Found]:
+            await asyncio.sleep(60)
+            return []
+
+    async with Web().client() as http:
+        start = time.monotonic()
+        own = OwnSearch(http, [Slow(), Wikipedia()])
+        out = await own.search(OwnSearchParams(query="PostgreSQL"))
+    assert time.monotonic() - start < 5
+    assert out.no_answer == ["Slow"]
+    assert out.results
+
+
+async def test_a_source_that_says_too_many_is_left_alone() -> None:
+    web = Web(
+        api_github_com=httpx2.Response(
+            403, headers={"x-ratelimit-remaining": "0", "retry-after": "120"}
+        )
+    )
+    async with web.client() as http:
+        source = GitHub()
+        ask = Ask("postgres", ("postgres",), "code")
+        for _ in range(2):
+            with pytest.raises(SourceError):
+                await source.find(ask, http)
+    assert len(web.asked) == 1
+
+
+async def test_a_site_is_never_asked_faster_than_its_rule() -> None:
+    web = Web()
+    site = Site(every_s=0.2)
+    async with web.client() as http:
+        start = time.monotonic()
+        await asyncio.gather(*(site.json(http, "https://hn.algolia.com/", {}) for _ in range(3)))
+    assert time.monotonic() - start >= 0.4
+
+
+async def test_an_endless_answer_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("enzo.search.sources.MAX_ANSWER_BYTES", 10)
+    async with Web().client() as http:
+        with pytest.raises(SourceError, match="too large"):
+            await Site().json(http, "https://hn.algolia.com/", {})
+
+
+# ---------- the tool ----------
+
+
+async def test_results_reach_the_brain_fenced_as_outside_content() -> None:
+    async with Web().client() as http:
+        registry = ToolRegistry([own_search_tool(OwnSearch(http))])
+        call = ToolCall(id="1", name="web_search", arguments_json='{"query": "PostgreSQL"}')
+        outcome = await registry.execute(call)
+    assert outcome.status == "ok"
+    assert outcome.result.content.startswith("<untrusted-data")
+
+
+def test_every_wording_is_checked_for_private_details() -> None:
+    tool = own_search_tool(OwnSearch(httpx2.AsyncClient()))
+    params = OwnSearchParams(query="a", also=["b", "c"])
+    assert tool.outbound is not None
+    assert [(o.text, o.channel) for o in tool.outbound(params)] == [
+        ("a", "search"),
+        ("b", "search"),
+        ("c", "search"),
+    ]
+    assert tool.summary is not None
+    assert tool.summary(params) == "Search the web for “a / b / c”"
+
+
+def test_every_paced_source_keeps_a_pace() -> None:
+    for source in public_sources():
+        site = getattr(source, "_site", None)
+        if source.paced:
+            assert site is not None
+            assert site.every_s >= 3
+
+
+@pytest.mark.parametrize(("chosen", "params"), [("tavily", SearchParams), ("own", OwnSearchParams)])
+def test_the_setting_decides_who_searches(
+    chosen: Literal["tavily", "own"], params: type, tmp_path: Path, database_url: str
+) -> None:
+    settings = Settings(
+        env="test",
+        database_url=database_url,
+        config_dir=tmp_path / "config",
+        workspace_dir=tmp_path / "Enzo",
+        search=chosen,
+    )
+    app = create_app(settings)
+    with TestClient(app):
+        searcher = app.state.service.registry.get("web_search")
+    assert searcher.params is params
+    assert Settings().search == "tavily"  # until Enzo's own has done as well (ADR 0128)
