@@ -334,13 +334,9 @@
   background: none;
   opacity: 1;
 }
-.fr-page .fr-note,
 .fr-page .fr-error,
 .fr-page .fr-ok {
   font-size: 14px;
-}
-.fr-note a {
-  color: inherit;
 }
 .fr-error {
   color: #ffd6d6;
@@ -442,6 +438,24 @@
 .fr-row-text small {
   color: #555;
   font-size: 12px;
+}
+.fr-row.on {
+  box-sizing: border-box;
+  cursor: default;
+}
+.fr-row.on .fr-row-go {
+  color: #1c6b3a;
+}
+.first-run .sign-in-notice {
+  margin-top: 6px;
+  max-width: 420px;
+  border-radius: 16px;
+  background: #ffffffd0;
+  color: #1d1d1f;
+  font-size: 14px;
+}
+.first-run .sign-in-notice[role="alert"] {
+  color: #b3261e;
 }
 .fr-row-go {
   margin-left: auto;

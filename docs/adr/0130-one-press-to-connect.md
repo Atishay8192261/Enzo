@@ -1,0 +1,43 @@
+# ADR 0130 — One press connects an account, on the screen where it is offered
+
+- **Status:** Proposed (2026-12-24), from Atishay's words after his first real GitHub sign-in: "it took me first to this
+  page, which I think is of no reason … get rid of them". Waits for security's look and one real press for GitHub and one
+  for Google on his Mac.
+- **Spec:** §8.2, §10.3. Builds on ADR 0127 (GitHub in one click), 0112 (Google) and 0120 (services in one press). Replaces
+  the last part of ADR 0109's rows: Google and GitHub no longer open Accounts to be connected.
+
+## Context
+
+The web app offered to connect an account in ten places. Two signed in: the cards in Settings → Accounts, and Continue with
+ChatGPT in setup. The others opened Accounts, where the person had to find the card and press again, then find the way back.
+Setup and Accounts also each had their own copy of the ChatGPT sign-in.
+
+## Decision
+
+1. **A button that says connect or sign in starts that sign-in.** The service's page opens in a new tab, in that same press.
+2. **It says how it goes under the button, and the person stays where they are.** When it is done, that place shows it: the
+   row says Connected, or the card is gone and Home says who signed in.
+3. **One way to do it:** `useSignIn` in `clients/web/src/SignIn.tsx`. Accounts, setup, Home, Chat and Connections all use
+   it, so a blocked tab, a cancel, "Use a code instead" and Google's warning are the same everywhere.
+4. **Where more is needed, that opens, once.** No Google sign-in app in this Enzo: Accounts opens with its setup steps
+   showing. A browser on another device: GitHub gives a code.
+5. **"Connect a model account" is Continue with ChatGPT**, the only model account with a sign-in, and "Use another account or
+   an API key" beside it opens Accounts.
+6. **An account connected on one screen is known on the others at once.** Setup, Home and Chat used to find out later, or
+   after a reload.
+7. **Home doesn't ask for Google a third time:** the "Connect Google so Enzo can…" card stays away while the Calendar or
+   Inbox widget offers it. On a wide screen, "Enzo can do more" stays away while the chat beside it asks for the same.
+   Today's brief names the parts it left out, not "connect Google in Settings", with one Connect button for each account that
+   no other card or widget on Home offers.
+
+## Consequences
+
+- Nothing changes in the gateway: the same addresses, one-time links and checks.
+- Phone pings still open Settings: they need a choice there.
+
+## How to verify
+
+1. A new Enzo: in "Make Enzo yours", press Connect on GitHub. GitHub's page opens at once. Approve, choose repositories, and
+   go back: setup is on the same step, and GitHub says Connected.
+2. The same for Google.
+3. Skip setup with nothing connected: Continue with ChatGPT works from Home and from Chat.

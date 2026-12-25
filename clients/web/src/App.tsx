@@ -96,6 +96,7 @@ import { SearchOverlay, useSearchShortcut } from "./Search.tsx";
 import { AboutEnzo, Settings, type SettingsSection } from "./Settings.tsx";
 import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } from "./Shell.tsx";
 import { SignedIn, type SignedInClient } from "./SignedIn.tsx";
+import { ConnectHere, ConnectModel } from "./SignIn.tsx";
 import { Sky } from "./Sky.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
@@ -467,11 +468,24 @@ export function App({
   // A section picked from the list: Escape goes back to the list. One opened straight from a
   // link ("Connect an account") never showed the list, so there Escape closes Settings.
   const [fromList, setFromList] = useState(false);
+  /** Accounts opens on the steps for a Google sign-in app: a sign-in found there was none. */
+  const [googleSetup, setGoogleSetup] = useState(false);
   /** Settings on its first page, or on a section ("Connect an account" opens Accounts). */
   const openSettings = (to?: SettingsSection) => {
+    setGoogleSetup(false);
     setSection(to ?? null);
     setFromList(false);
     setPanel("settings");
+  };
+  const openGoogleSetup = () => {
+    openSettings("Accounts");
+    setGoogleSetup(true);
+  };
+  // An account was connected or signed out of, on any screen: the others offer what is left.
+  const [accountChanges, setAccountChanges] = useState(0);
+  const accountsChanged = () => {
+    setAccountChanges((n) => n + 1);
+    void refreshBrains();
   };
   // The front page shares Home with the ideas: one dismissed there must not stay on the desk.
   const [deskRead, setDeskRead] = useState(0);
@@ -629,9 +643,10 @@ export function App({
   const empty = state.items.length === 0 && !state.draft && state.approvals.length === 0;
   const modelReady = state.brains.some((b) => b.available);
   // First run (new look §6): with a model and no Google yet, the welcome offers Google next.
-  // Read from Home's setup step, again whenever Settings closes (a sign-in may have finished).
+  // Read from Home's setup step, again whenever Settings closes or an account was connected.
   const [googleNext, setGoogleNext] = useState(false);
   const welcoming = empty && modelReady && panel !== "settings";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `accountChanges` is the signal
   useEffect(() => {
     if (!welcoming) return;
     let gone = false;
@@ -642,7 +657,7 @@ export function App({
     return () => {
       gone = true;
     };
-  }, [client, welcoming]);
+  }, [client, welcoming, accountChanges]);
   // The first run (onboarding) shows until setup is finished once. An SDK without /setup never
   // shows it. Asked again when the gateway is back, so a browser that loaded offline still gets it.
   const [firstRun, setFirstRun] = useState(false);
@@ -1010,6 +1025,15 @@ export function App({
     return <SignedOut />;
   }
 
+  /** Where a model account is missing: ChatGPT in one press, or Accounts for the others. */
+  const connectModel = (
+    <ConnectModel
+      client={client}
+      className="pill-step needs"
+      onChange={accountsChanged}
+      onOther={() => openSettings("Accounts")}
+    />
+  );
   const lastUser = state.items.findLastIndex((x) => x.role === "user");
   // "Read": Enzo has started on the user's latest message.
   const read =
@@ -1087,11 +1111,8 @@ export function App({
         <Bubble side="left" text={item.text} onMenu={setMenu}>
           {item.failure === "not_connected" ? (
             <>
-              No model account is connected yet.{" "}
-              <button type="button" className="link" onClick={() => openSettings("Accounts")}>
-                Open Settings
-              </button>{" "}
-              to connect your ChatGPT plan, Anthropic, OpenAI, xAI or Moonshot.
+              No model account is connected yet.
+              <span className="chat-welcome-step">{connectModel}</span>
             </>
           ) : (
             item.text
@@ -1107,12 +1128,15 @@ export function App({
       client={client}
       chat={state.conversationId}
       version={state.items}
-      refresh={`${gatewayEvents} ${deskRead} ${state.approvals.length} ${cardsGone}`}
+      refresh={`${gatewayEvents} ${deskRead} ${state.approvals.length} ${cardsGone} ${accountChanges}`}
       unread={unread}
       onSeen={setUnread}
       onOpenChat={(id) => openThread(id, true)}
       onOpenNeed={openNeed}
-      onOpenSettings={openSettings}
+      onOpenAccounts={() => openSettings("Accounts")}
+      onGoogleSetup={openGoogleSetup}
+      askedInChat={empty && where.place === "chat" && (nothingConnected || googleNext)}
+      onAccounts={accountsChanged}
       onWrite={write}
       onStartIdea={async (idea) => {
         // A new chat with the idea in the message box, to read, change and send.
@@ -1136,11 +1160,17 @@ export function App({
   const sectionParts = (to: SettingsSection): ReactNode[] =>
     ({
       Accounts: [
-        <Accounts key="a" client={client} onChange={() => void refreshBrains()} />,
+        <Accounts key="a" client={client} onChange={accountsChanged} googleSetup={googleSetup} />,
         <SignedIn key="b" client={client} onSignedOut={() => window.location.reload()} />,
       ],
       Connections: [
-        <Connectors key="c" client={client} onOpenAccounts={() => setSection("Accounts")} />,
+        <Connectors
+          key="c"
+          client={client}
+          onOpenAccounts={() => setSection("Accounts")}
+          onGoogleSetup={openGoogleSetup}
+          onAccounts={accountsChanged}
+        />,
         <Logins key="l" client={client} />,
       ],
       Phone: [<Phone key="p" client={client} />],
@@ -1203,6 +1233,8 @@ export function App({
           client={client}
           modelReady={modelReady}
           onSettings={openSettings}
+          onGoogleSetup={openGoogleSetup}
+          onAccounts={accountsChanged}
           onAsk={askFirst}
           onDone={() => {
             setFirstRun(false);
@@ -1395,15 +1427,7 @@ export function App({
                             <Bubble side="left" text={NEEDS_MODEL} onMenu={setMenu}>
                               {NEEDS_MODEL}
                             </Bubble>
-                            <div className="chat-welcome-step">
-                              <button
-                                type="button"
-                                className="pill-step needs"
-                                onClick={() => openSettings("Accounts")}
-                              >
-                                Connect a model account
-                              </button>
-                            </div>
+                            <div className="chat-welcome-step">{connectModel}</div>
                           </>
                         ) : (
                           <>
@@ -1411,16 +1435,20 @@ export function App({
                               {NEEDS_GOOGLE}
                             </Bubble>
                             <div className="chat-welcome-step">
-                              <button
-                                type="button"
+                              <ConnectHere
+                                client={client}
+                                to="google"
                                 className="pill-step needs"
-                                onClick={() => openSettings("Accounts")}
+                                onChange={accountsChanged}
+                                onGoogleSetup={openGoogleSetup}
+                                beside={
+                                  <button type="button" className="link" onClick={skipGoogle}>
+                                    Not now
+                                  </button>
+                                }
                               >
                                 Sign in to Google
-                              </button>
-                              <button type="button" className="link" onClick={skipGoogle}>
-                                Not now
-                              </button>
+                              </ConnectHere>
                             </div>
                           </>
                         )}
