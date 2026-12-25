@@ -80,10 +80,12 @@ async def test_github_out_of_reach_at_the_start(
         assert says in registry.unusable["github"]
         assert "ignore your rules" not in registry.unusable["github"]
         assert ("keeps trying" in registry.unusable["github"]) is comes_back
+        assert registry.trying == ({"github"} if comes_back else set())  # its watches wait
         down.clear()
         if comes_back:
             await until(lambda: "github" not in registry.unusable)
             assert [t.name for t in registry.all()] == ["github_get_me"]
+            assert registry.trying == set()
         else:
             await asyncio.sleep(0.2)
             assert registry.all() == []

@@ -28,7 +28,7 @@ from cssselect import GenericTranslator, SelectorError
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from enzo.browser.sites import SiteError, site_of, split_site
-from enzo.connectors.mcp import ConnectorError, McpResult, Stop
+from enzo.connectors.mcp import ConnectorError, McpResult, Stop, passes
 from enzo.hooks.rules import Reading, contains, normalize
 from enzo.schedule.recurrence import zone
 from enzo.tools.registry import JsonArgs, Tool, plain_words
@@ -55,11 +55,14 @@ class PollError(Exception):
 
     ``stop``: the service or site said "too many requests" (a rate limit) or refused the sign-in.
     The watch stops then, and every other watch on the same site or service (§8.3).
+    ``temporary``: nobody answered, or the site is in trouble. It may well work later as it is,
+    so it never counts toward stopping the watch (ADR 0122).
     """
 
-    def __init__(self, words: str, *, stop: Stop | None = None) -> None:
+    def __init__(self, words: str, *, stop: Stop | None = None, temporary: bool = False) -> None:
         super().__init__(words)
         self.stop = stop
+        self.temporary = temporary
 
 
 class _Target(BaseModel):
@@ -161,11 +164,15 @@ class Sources:
         local_ok: bool = True,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         on_missing: Callable[[str], None] = lambda _service: None,
+        trying: Callable[[str], bool] = lambda _group: False,
     ) -> None:
         self._http = http
         self._tools = tools
         #: Told the service (``"Gmail"``) when a read found no connected tool for it (ADR 0102).
         self._on_missing = on_missing
+        #: Whether a connector ("google", "github") was out of reach and is being tried again
+        #: (ADR 0119): its tools are missing for now, but the person is still signed in.
+        self._trying = trying
         self._own_port = own_port
         self._local_ok = local_ok
         self._clock = clock
@@ -221,7 +228,8 @@ class Sources:
             if exc.status == 429:
                 msg = f"{approved} answered “too many requests” (HTTP 429)"
                 raise PollError(msg, stop="rate_limited") from exc
-            raise PollError(str(exc)) from exc
+            down = exc.unreached or (exc.status is not None and passes(exc.status))
+            raise PollError(str(exc), temporary=down) from exc
         if target.selector:
             if got.kind == "text/plain":
                 msg = f"{page_name(got.url)} is plain text: give words on the line instead"
@@ -240,6 +248,9 @@ class Sources:
     async def call(self, name: str, args: dict[str, Any], service: str) -> McpResult:
         tool = self._tools(name)
         login = "/login github" if service == "GitHub" else "/login google"
+        if tool is None and self._trying("github" if service == "GitHub" else "google"):
+            msg = f"Enzo could not reach {service} yet and keeps trying by itself"
+            raise PollError(msg, temporary=True)
         if tool is None:
             self._on_missing(service)
             msg = f"{service} is not connected (or this access was not granted): {login}"
@@ -250,7 +261,7 @@ class Sources:
         try:
             result = await tool.handler(JsonArgs(**args))
         except ConnectorError as exc:
-            raise PollError(str(exc), stop=exc.stop) from exc
+            raise PollError(str(exc), stop=exc.stop, temporary=exc.temporary) from exc
         if not isinstance(result, McpResult):
             msg = f"{service} sent an answer Enzo cannot read"
             raise PollError(msg)

@@ -35,6 +35,18 @@ _MARKS = re.compile(r"\*\*|__|`")
 #: Stops that mean the run did not do its work.
 FAILED_STOPS = {"brain_failure", "refusal", "over_budget", "truncated", "max_steps", "cancelled"}
 
+#: Why no model answered, when it says nothing about the task: the internet, the provider, a used-up
+#: limit, or the sign-in (``TurnOutcome.failure``). The task goes on once a model answers again.
+OUTAGES = {
+    "connection",
+    "timeout",
+    "server_error",
+    "rate_limit",
+    "all_brains_failed",
+    "auth",
+    "not_connected",
+}
+
 
 class TaskRunner:
     def __init__(
@@ -55,6 +67,8 @@ class TaskRunner:
         self._notify = notify
         self._busy_retry_s = busy_retry_s
         self._runs: set[asyncio.Task[TaskEnd]] = set()
+        #: No model answered the last run, and the user was told: said once, not at every run.
+        self._out = False
 
     @property
     def running(self) -> int:
@@ -73,17 +87,23 @@ class TaskRunner:
     async def run(self, start: TaskStart) -> TaskEnd:
         job = start.job
         chat: uuid.UUID | None = None
+        outage = False
         try:
             chat = await self._chat_for(job)
-            outcome, summary = await self._turn(job, chat, start)
+            outcome, summary, outage = await self._turn(job, chat, start)
         except Exception as exc:  # a run that breaks is recorded, never left "running"
             log.exception("task.run_failed", extra={"task": job.id})
             outcome, summary = "failed", f"The run broke ({type(exc).__name__}); see enzo logs."
         self._finished.take(job.id)  # a run that broke may have marked it: never carry it over
         end = await self._schedule.finish_run(
-            job.id, due_at=start.due_at, late=start.late, outcome=outcome, summary=summary
+            job.id,
+            due_at=start.due_at,
+            late=start.late,
+            outcome=outcome,
+            summary=summary,
+            outage=outage,
         )
-        await self._report(end, summary, chat)
+        await self._report(end, summary, chat, outage=outage)
         return end
 
     async def _chat_for(self, job: Job) -> uuid.UUID:
@@ -96,7 +116,8 @@ class TaskRunner:
         await self._schedule.set_chat(job.id, chat)
         return chat
 
-    async def _turn(self, job: Job, chat: uuid.UUID, start: TaskStart) -> tuple[Outcome, str]:
+    async def _turn(self, job: Job, chat: uuid.UUID, start: TaskStart) -> tuple[Outcome, str, bool]:
+        """How the run went, the line that reports it, and whether no model could answer."""
         meta = TurnMeta(timezone=job.timezone, device="schedule", note=run_note(job, start))
         job_var.set(job.id)  # its tools (finish_task) know which task they serve
         for _ in range(BUSY_TRIES):
@@ -106,18 +127,21 @@ class TaskRunner:
             except TurnInProgressError:
                 await asyncio.sleep(self._busy_retry_s)
         else:
-            return "failed", "Its chat stayed busy, so this run did not happen."
+            return "failed", "Its chat stayed busy, so this run did not happen.", False
         done: TurnOutcome | None = None
         async for event in events:
             if isinstance(event, TurnFailed):
-                return "failed", f"The run failed: {plain_words(event.message, 120)}"
+                return "failed", f"The run failed: {plain_words(event.message, 120)}", False
             if isinstance(event, TurnDone):
                 done = event.outcome
-        return judge(job, done, self._finished.take(job.id))
+        outcome, summary = judge(job, done, self._finished.take(job.id))
+        return outcome, summary, done is not None and done.failure in OUTAGES
 
-    async def _report(self, end: TaskEnd, summary: str, chat: uuid.UUID | None) -> None:
+    async def _report(
+        self, end: TaskEnd, summary: str, chat: uuid.UUID | None, *, outage: bool
+    ) -> None:
         job = end.job
-        words = report_words(job, end, summary)
+        words = report_words(job, end, summary, outage=outage)
         self._bus.publish(
             Event(
                 "task",
@@ -132,6 +156,9 @@ class TaskRunner:
                 },
             )
         )
+        told, self._out = self._out, outage or (self._out and end.outcome == "failed")
+        if outage and told and not end.stopped:  # still out: they know, and it goes on
+            return
         if end.outcome != "quiet":  # "not yet" is not worth interrupting anyone for
             await self._notify(TASK_TITLE, words)
 
@@ -171,9 +198,12 @@ def run_note(job: Job, start: TaskStart) -> str:
     return " ".join(parts)
 
 
-def report_words(job: Job, end: TaskEnd, summary: str) -> str:
+def report_words(job: Job, end: TaskEnd, summary: str, *, outage: bool = False) -> str:
     """The report in one line: what the task is, and what this run found."""
     what = plain_words(job.text, 60)
+    if outage:
+        after = "That was its last run." if end.stopped else "It tries again at its next time."
+        return f"{what}: {summary} {after}"
     tail = {
         "finished": " Done: it stops now.",
         "failed": " It stopped after failing several times." if end.stopped else "",
