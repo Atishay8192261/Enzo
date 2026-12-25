@@ -600,6 +600,7 @@ export function HomeBoard({
     onPointerCancel: () => press.current && clearTimeout(press.current),
   });
 
+  const brief = home.today && briefBody(home.today);
   const setup = home.setup;
   const first = setup?.step && setup.text && !askedInChat ? setup : null;
   // The calendar and inbox ask for Google themselves, right where the mail or the events will be.
@@ -680,17 +681,22 @@ export function HomeBoard({
           )}
         </Band>
       )}
-      {home.today && (
+      {home.today && brief && (
         <Band label="Today">
           <section
             className="hcard today"
             aria-label="Your brief"
-            {...menu(`${home.today.headline}\n\n${briefBody(home.today)}`)}
+            {...menu(`${home.today.headline}\n\n${brief.text}`)}
           >
             <h3 className="lead">
               <TodayLine text={home.today.headline} />
             </h3>
-            <Markdown text={briefBody(home.today)} />
+            <Markdown text={brief.text} />
+            {brief.connect.map((service) => (
+              <ConnectHere key={service} {...signIn} to={service} className="wide-cell">
+                Connect {service === "google" ? "Google" : "GitHub"}
+              </ConnectHere>
+            ))}
           </section>
         </Band>
       )}
