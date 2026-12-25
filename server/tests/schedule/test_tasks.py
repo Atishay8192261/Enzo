@@ -202,6 +202,30 @@ async def test_no_card_for_a_task_that_cannot_be_set(
     assert why in result.content
 
 
+async def test_a_task_the_user_said_no_to_is_not_asked_again_this_turn(
+    store: Store, schedule: Schedule
+) -> None:
+    """The check before the card must not make the same card come back after a no."""
+    again = plan(repeat="daily", times=3).model_copy(update={"id": "p2"})
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(plan(repeat="daily", times=3),)),
+            Message.assistant(tool_calls=(again,)),
+            Message.assistant("I did not set it."),
+        ]
+    )
+    svc, runner, _tasks, bus, _shown = runner_for(store, brain, schedule)
+    async with client(svc, background=Background(schedule, bus, runner)) as c:
+        cid = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "daily"})).text)
+        card = dict(got)["approval_needed"]
+        await c.post(f"/conversations/{cid}/approvals/{card['id']}", json={"approved": False})
+        after = events((await c.post(f"/conversations/{cid}/resume")).text)
+    assert "approval_needed" not in [kind for kind, _ in after]
+    assert after[-1][1]["text"] == "I did not set it."
+    assert await schedule.active() == []
+
+
 async def test_approved_once_run_in_its_own_chat_and_reported_where_it_was_set(
     store: Store, schedule: Schedule
 ) -> None:
