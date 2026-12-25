@@ -14,6 +14,7 @@ import json
 from collections.abc import Callable, Sequence
 
 from enzo.brain.models import Message, ToolCall, ToolResult
+from enzo.tools.fence import unfence
 from enzo.tools.registry import ToolError
 
 MOVED_ON = (
@@ -96,8 +97,11 @@ def _canonical(arguments: str) -> str:
 
 
 def _repeatable(content: str) -> str | None:
-    error = _error(content)
-    return error.message if error is not None and error.error in _REPEATS else None
+    inside, fenced = unfence(content)
+    error = _error(inside)
+    if error is None or error.error not in _REPEATS:
+        return None
+    return "its error is in that call's result" if fenced else error.message  # stays fenced
 
 
 def _kind(content: str) -> str | None:
