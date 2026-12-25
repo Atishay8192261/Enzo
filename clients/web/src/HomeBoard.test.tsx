@@ -1234,6 +1234,22 @@ describe("the calendar and inbox panels", () => {
     expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/1");
   });
 
+  it("have the only button for Google: today's brief just names what it left out", async () => {
+    const hint = "is not connected (or this access was not granted): /login google";
+    const headline = "Mon 14 Dec: nothing on record.";
+    const text = `${headline}\n\nNot included\n- Calendar: Google Calendar ${hint}`;
+    const today = { headline, text };
+    const calendar = panelOf("calendar", "Calendar", { icon: "calendar", asks: "google" });
+    board(fake(homeOf({ today, panels: [calendar] })));
+    const brief = await screen.findByRole("region", { name: "Your brief" });
+    expect(within(brief).getByRole("listitem").textContent).toBe("Calendar");
+    expect(within(brief).queryByRole("button")).toBeNull();
+    const widget = screen.getByRole("region", { name: "Calendar" });
+    expect(screen.getAllByRole("button", { name: "Connect Google" })).toEqual([
+      within(widget).getByRole("button", { name: "Connect Google" }),
+    ]);
+  });
+
   it("show the rows, the unread count, and a plain line when there is nothing", async () => {
     board(
       fake(
