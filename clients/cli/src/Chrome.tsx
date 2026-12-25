@@ -339,7 +339,7 @@ export function Home({
         <box flexDirection="column" alignItems="center" flexShrink={0}>
           <text fg={COLOR.warn}>No model account is connected yet. Connect one:</text>
           <text fg={COLOR.warn}>your ChatGPT plan, no key needed: /login chatgpt</text>
-          <text fg={COLOR.warn}>an API key: /login anthropic, openai, xai or moonshot</text>
+          <text fg={COLOR.warn}>an API key: /login anthropic, openai, xai, moonshot or gemini</text>
         </box>
       ) : null}
       {lastChat ? (

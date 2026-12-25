@@ -65,6 +65,10 @@ const KEY_HELP: Record<string, KeyHelp> = {
     page: "https://platform.kimi.ai/console/api-keys",
     why: "Kimi has no public sign-in for other apps, so it takes a key.",
   },
+  gemini: {
+    page: "https://aistudio.google.com/apikey",
+    why: "Google lets only a few apps sign in to Gemini, so it takes a key. Use one with billing on: with a free key, Google may read what Enzo sends and learn from it.",
+  },
   maps: {
     page: "https://github.com/Atishay8192261/Enzo/blob/main/docs/connectors/maps.md#setup",
     why: "Google bills Maps to your own project, so it takes a key.",

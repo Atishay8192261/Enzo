@@ -16,10 +16,12 @@ from typing import Any
 
 import httpx2
 
+from enzo import __version__
 from enzo.brain.errors import (
     AuthError,
     BadRequestError,
     BrainError,
+    KeyAdviceError,
     ProviderConnectionError,
     ProviderServerError,
     ProviderTimeoutError,
@@ -44,15 +46,29 @@ from enzo.brain.models import (
     ToolSpec,
     Usage,
 )
+from enzo.redact import redact
 
 PROVIDER = "gemini"
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 #: Google's own placeholder for a call that another model made: there is no signature to return.
 NOT_SIGNED = "skip_thought_signature_validator"
+#: What Google's refusals about billing mean ("API errors" and "Billing", read 2026-12-24).
+NO_CREDIT = "The credit on this Gemini key is used up. Add some in Google AI Studio, under Billing."
+NO_FREE_KEYS_HERE = "Google has no free keys in this country. Turn on billing in Google AI Studio."
+FREE_KEY = (
+    "This free Gemini key can't do more on this model now. Turn on billing in Google AI Studio, "
+    "or pick another model with /model."
+)
+_KINDS: dict[int, type[BrainError]] = {
+    408: ProviderTimeoutError,
+    429: RateLimitError,
+    504: ProviderTimeoutError,
+}
 _MODES = {"auto": "AUTO", "required": "ANY", "none": "NONE"}
 _STOPS: dict[str, StopReason] = {
     "STOP": "end_turn",
     "MAX_TOKENS": "max_tokens",
+    "CONTINUATION": "max_tokens",
     "SAFETY": "refusal",
     "RECITATION": "refusal",
     "BLOCKLIST": "refusal",
@@ -87,8 +103,12 @@ class GeminiBrain:
         self._client = client
         self._base = (base_url or BASE_URL).rstrip("/")
         # In a header, never in the address: addresses end up in logs. A redirect would take this
-        # header along to another site, so no call follows one.
-        self._headers = {"x-goog-api-key": api_key}
+        # header along to another site, so no call follows one. Google also asks an app to say
+        # which one it is ("Partner integrations", read 2026-12-24).
+        self._headers = {
+            "x-goog-api-key": api_key,
+            "x-goog-api-client": f"enzo-agent/{__version__}",
+        }
         self._thinking_level = thinking_level
         self._provider = provider
 
@@ -161,6 +181,10 @@ class GeminiBrain:
         if reply.finish is None:
             msg = "stream ended without a finish reason"
             raise ProviderServerError(msg, provider=self._provider, model=self._model)
+        if not reply.parts and reply.finish not in _STOPS:
+            # Such as a tool call it wrote wrongly: there is nothing to show or to run.
+            msg = f"Gemini stopped with no reply ({reply.finish})"
+            raise ProviderServerError(msg, provider=self._provider, model=self._model)
         latency_ms = (time.perf_counter() - started) * 1000
         yield StreamDone(response=reply.response(self._provider, latency_ms))
 
@@ -217,7 +241,10 @@ class GeminiBrain:
 
     def _prompt(self, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> dict[str, Any]:
         system, contents = to_wire_contents(messages, self._provider)
-        prompt: dict[str, Any] = {"contents": contents}
+        # Google keeps every request of a new paid project for 55 days unless told not to (its
+        # release notes of 2026-10-26; "Logs and datasets", read 2026-12-24). A count holds the
+        # whole chat too.
+        prompt: dict[str, Any] = {"contents": contents, "store": False}
         if system:
             prompt["systemInstruction"] = {"parts": [{"text": system}]}
         offered = [to_wire_tool(t) for t in tools if t.loaded is not False]
@@ -231,17 +258,23 @@ class GeminiBrain:
             error = json.loads(body)["error"]
             words = str(error.get("message") or "no details")
             reasons = {d.get("reason") for d in error.get("details") or [] if isinstance(d, dict)}
+            state = error.get("status")
         except (ValueError, KeyError, TypeError, AttributeError):
-            words, reasons = "no details", set()
+            words, reasons, state = "no details", set(), None
         ctx = {"provider": self._provider, "model": self._model}
-        said = f"HTTP {status}: {words[:500]}"
-        if status in (401, 402, 403) or "API_KEY_INVALID" in reasons:
+        # Google names the key itself in some refusals ("Consumer 'api_key:…' has been suspended"),
+        # and these words are shown in the chat. Taken out before the cut, which could leave a part.
+        said = f"HTTP {status}: {redact(words, [self._headers['x-goog-api-key']])[:500]}"
+        if status == 402:
+            return KeyAdviceError(NO_CREDIT, **ctx)
+        if status == 400 and state == "FAILED_PRECONDITION":
+            return KeyAdviceError(NO_FREE_KEYS_HERE, **ctx)
+        if status == 429 and b"free_tier" in body:
+            return RateLimitError(FREE_KEY, **ctx)
+        if status in (401, 403) or "API_KEY_INVALID" in reasons:
             return AuthError(said, **ctx)
-        if status == 429:
-            return RateLimitError(said, **ctx)
-        if status in (408, 504):
-            return ProviderTimeoutError(said, **ctx)
-        return (ProviderServerError if status >= 500 else BadRequestError)(said, **ctx)
+        other = ProviderServerError if status >= 500 else BadRequestError
+        return _KINDS.get(status, other)(said, **ctx)
 
 
 class _Reply:

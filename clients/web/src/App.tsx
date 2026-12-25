@@ -1091,7 +1091,7 @@ export function App({
               <button type="button" className="link" onClick={() => openSettings("Accounts")}>
                 Open Settings
               </button>{" "}
-              to connect your ChatGPT plan, Anthropic, OpenAI, xAI or Moonshot.
+              to connect your ChatGPT plan, Anthropic, OpenAI, xAI, Moonshot or Gemini.
             </>
           ) : (
             item.text

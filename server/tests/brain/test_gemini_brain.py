@@ -29,6 +29,7 @@ from enzo.brain import (
 )
 from enzo.brain.adapters.gemini_brain import NOT_SIGNED, GeminiBrain, schema_of
 from enzo.brain.config import BrainConfig
+from enzo.brain.errors import KeyAdviceError
 from enzo.brain.factory import build_brain
 from enzo.brain.models import ImagePart, TextPart
 from tests.brain.schemas import SearchWeb
@@ -107,8 +108,10 @@ async def test_streams_text_then_the_whole_reply() -> None:
     request = seen[0]
     assert request.url.path == f"/v1beta/models/{MODEL}:streamGenerateContent"
     assert request.headers["x-goog-api-key"] == KEY
+    assert request.headers["x-goog-api-client"].startswith("enzo-agent/")
     assert KEY not in str(request.url)
     body = json.loads(request.content)
+    assert body["store"] is False  # else Google keeps what was said for 55 days
     assert body["systemInstruction"] == {"parts": [{"text": "Be brief."}]}
     assert body["contents"] == [{"role": "user", "parts": [{"text": "Hi"}]}]
     assert body["generationConfig"] == {
@@ -215,7 +218,12 @@ def test_a_schema_keeps_what_gemini_reads() -> None:
 
 @pytest.mark.parametrize(
     ("finish", "stop"),
-    [("MAX_TOKENS", "max_tokens"), ("SAFETY", "refusal"), ("MALFORMED_FUNCTION_CALL", "other")],
+    [
+        ("MAX_TOKENS", "max_tokens"),
+        ("CONTINUATION", "max_tokens"),
+        ("SAFETY", "refusal"),
+        ("MALFORMED_FUNCTION_CALL", "other"),
+    ],
 )
 async def test_why_it_stopped(finish: str, stop: str) -> None:
     reply = await brain(answers(chunk({"text": "Hm"}, finish=finish))).chat(
@@ -232,6 +240,38 @@ async def test_a_refused_message_is_a_refusal_and_leaves_nothing_behind() -> Non
     assert sent([Message.user("Hi"), reply.message, Message.user("Ok")]) == [
         {"role": "user", "parts": [{"text": "Hi"}, {"text": "Ok"}]}
     ]
+
+
+async def test_a_reply_that_never_came_is_a_failure_not_silence() -> None:
+    """A tool call that Gemini wrote wrongly comes back as this reason, with nothing in it."""
+    empty = {"candidates": [{"content": {}, "finishReason": "MALFORMED_FUNCTION_CALL"}]}
+    with pytest.raises(ProviderServerError, match="MALFORMED_FUNCTION_CALL"):
+        await brain(answers(empty)).chat([Message.user("Hi")], max_output_tokens=5)
+
+
+def billing(status: int, state: str, metric: str = "") -> Handler:
+    details = [{"@type": "google.rpc.QuotaFailure", "violations": [{"quotaMetric": metric}]}]
+    error = {"code": status, "status": state, "message": "Long words.", "details": details}
+    return lambda _r: httpx2.Response(status, json={"error": error})
+
+
+FREE = "generativelanguage.googleapis.com/generate_content_free_tier_requests"
+
+
+@pytest.mark.parametrize(
+    ("handler", "kind", "words"),
+    [
+        (billing(402, "RESOURCE_EXHAUSTED"), KeyAdviceError, "credit .* used up.* Billing"),
+        (billing(400, "FAILED_PRECONDITION"), KeyAdviceError, "no free keys in this country"),
+        (billing(429, "RESOURCE_EXHAUSTED", FREE), RateLimitError, "free Gemini key .*/model"),
+        (billing(429, "RESOURCE_EXHAUSTED", "paid_requests"), RateLimitError, "HTTP 429: Long"),
+    ],
+)
+async def test_what_money_stops_is_said_with_what_to_do(
+    handler: Handler, kind: type[BrainError], words: str
+) -> None:
+    with pytest.raises(kind, match=words):
+        await brain(handler).chat([Message.user("Hi")], max_output_tokens=5)
 
 
 def refusal(status: int, reason: str | None = None) -> Handler:
@@ -259,6 +299,26 @@ async def test_every_failure_is_one_of_enzos(handler: Handler, kind: type[BrainE
     with pytest.raises(kind) as failed:
         await brain(handler).chat([Message.user("Hi")], max_output_tokens=5)
     assert KEY not in str(failed.value)
+
+
+@pytest.mark.parametrize("before", ["", "x" * 480], ids=["whole", "cut in the key"])
+async def test_a_refusal_that_names_the_key_is_told_without_it(before: str) -> None:
+    """Google's words for a suspended key name it, and a refusal is shown in the chat."""
+    words = f"{before}Consumer 'api_key:{KEY}' has been suspended."
+    error = {"error": {"code": 403, "message": words}}
+
+    def refused(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(403, json=error)
+
+    hi = [Message.user("Hi")]
+    for call in (
+        brain(refused).chat(hi, max_output_tokens=5),
+        brain(answers(error)).chat(hi, max_output_tokens=5),  # after the reply began
+        brain(refused).count_tokens(hi),
+    ):
+        with pytest.raises(AuthError, match="Consumer 'api_key:") as failed:
+            await call
+        assert "api_key:t" not in str(failed.value)
 
 
 @pytest.mark.parametrize(
@@ -307,6 +367,7 @@ async def test_counts_the_whole_prompt_and_embeds_nothing() -> None:
     whole = seen[0]["generateContentRequest"]
     assert whole["model"] == f"models/{MODEL}"
     assert {"contents", "systemInstruction", "tools"} <= whole.keys()
+    assert whole["store"] is False
     with pytest.raises(UnsupportedCapabilityError):
         await gemini.embed(["x"])
     with pytest.raises(ValueError, match="at least one tool"):
