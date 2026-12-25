@@ -497,6 +497,26 @@ class Subagents:
         await self._stop(helper, by)
         return await self.store.get(helper_id) or helper
 
+    async def stop_for_delete(self, helper_ids: Sequence[int]) -> None:
+        """The chat that asked for these helpers is being deleted forever: they close, nothing new
+        starts in their chats, and a step already running there (an approved action) finishes
+        first (``ConversationService.finished`` waits for it)."""
+        for helper_id in helper_ids:
+            helper = await self.store.get(helper_id)
+            if helper is None or not helper.open:
+                continue
+            closed = await self.store.close(
+                helper.id,
+                "stopped",
+                report="Stopped before it finished: the chat that asked for it was deleted.",
+                stopped_by="user",
+            )
+            if closed is None or helper.chat_id is None:
+                continue
+            log.info("child.stopped", extra={"helper": helper.id, "by": "delete"})
+            await self.service.store.drop_pending(helper.chat_id)  # its cards go: it is closed
+            self.service.stop_between_steps(helper.chat_id)
+
     async def _stop(
         self, helper: Helper, by: str, *, why: str | None = None, found: str | None = None
     ) -> None:

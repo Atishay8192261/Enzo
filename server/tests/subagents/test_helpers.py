@@ -652,6 +652,7 @@ async def test_a_new_chat_with_nothing_saved_starts_again_from_its_brief(store: 
     await again.settled(helper.id, "done")
     assert "from its brief" in (await again.helpers.store.notices(chat))[0].text
     assert first_user_text(again.brain.answered(LAPTOPS)[0]).startswith(LAPTOPS)
+    await again.idle()  # its last line is still being written: the next test empties the tables
 
 
 async def test_logs_carry_numbers_only(store: Store, caplog: pytest.LogCaptureFixture) -> None:

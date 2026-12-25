@@ -91,14 +91,13 @@ export function DeletedChats({
         <summary>What stays?</summary>
         <p className="muted">
           <strong>Gone:</strong> the chat's messages, its long texts, what Enzo kept from it to
-          search, and pictures no other chat shows.
+          search, pictures no other chat shows, and the helpers and workflow runs it started.
         </p>
         <p className="muted">
           <strong>Stays:</strong> memories, people, goals, scheduled tasks, watches, ideas, tracked
-          items, Home panels, Library files, helpers' work and workflow runs started from it,
-          privacy rules you set in it for every chat, what Enzo spent, and pictures any of these
-          name. Earlier backups keep the whole chat, and the database may hold deleted text on disk
-          for a while.
+          items, Home panels, Library files, privacy rules you set in it for every chat, what Enzo
+          spent, and pictures any of these name. Earlier backups keep the whole chat, and the
+          database may hold deleted text on disk for a while.
         </p>
       </details>
       {said && <p role="status">{said}</p>}
