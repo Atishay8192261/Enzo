@@ -301,6 +301,26 @@ async def test_every_failure_is_one_of_enzos(handler: Handler, kind: type[BrainE
     assert KEY not in str(failed.value)
 
 
+@pytest.mark.parametrize("before", ["", "x" * 480], ids=["whole", "cut in the key"])
+async def test_a_refusal_that_names_the_key_is_told_without_it(before: str) -> None:
+    """Google's words for a suspended key name it, and a refusal is shown in the chat."""
+    words = f"{before}Consumer 'api_key:{KEY}' has been suspended."
+    error = {"error": {"code": 403, "message": words}}
+
+    def refused(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(403, json=error)
+
+    hi = [Message.user("Hi")]
+    for call in (
+        brain(refused).chat(hi, max_output_tokens=5),
+        brain(answers(error)).chat(hi, max_output_tokens=5),  # after the reply began
+        brain(refused).count_tokens(hi),
+    ):
+        with pytest.raises(AuthError, match="Consumer 'api_key:") as failed:
+            await call
+        assert "api_key:t" not in str(failed.value)
+
+
 @pytest.mark.parametrize(
     ("raised", "kind"),
     [
@@ -347,6 +367,7 @@ async def test_counts_the_whole_prompt_and_embeds_nothing() -> None:
     whole = seen[0]["generateContentRequest"]
     assert whole["model"] == f"models/{MODEL}"
     assert {"contents", "systemInstruction", "tools"} <= whole.keys()
+    assert whole["store"] is False
     with pytest.raises(UnsupportedCapabilityError):
         await gemini.embed(["x"])
     with pytest.raises(ValueError, match="at least one tool"):
