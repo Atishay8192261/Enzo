@@ -1,10 +1,13 @@
 """Live credential checks: is this key accepted by the provider? (spec §8.2 status check)."""
 
+import contextlib
+
 import anthropic
 import httpx2
 import openai
 
 from enzo.brain.adapters import anthropic_brain, openai_brain
+from enzo.brain.adapters.gemini_brain import GeminiBrain
 from enzo.brain.config import BrainConfig
 from enzo.brain.errors import (
     AuthError,
@@ -13,6 +16,7 @@ from enzo.brain.errors import (
     ProviderTimeoutError,
     RateLimitError,
 )
+from enzo.brain.transport import brain_http_client
 
 
 async def check_api_key(
@@ -32,6 +36,12 @@ async def check_api_key(
         )
         with anthropic_brain.mapped_errors(cfg.model):
             await a_client.models.list(limit=1)
+        return
+    if cfg.api == "gemini":
+        async with contextlib.nullcontext(http_client) if http_client else brain_http_client() as h:
+            await GeminiBrain(
+                model=cfg.model, api_key=api_key, client=h, base_url=cfg.base_url
+            ).check()
         return
     o_client = openai.AsyncOpenAI(
         api_key=api_key,
