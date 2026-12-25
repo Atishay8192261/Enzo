@@ -290,3 +290,46 @@ async def test_a_watched_page_is_parsed_off_the_event_loop(monkeypatch: pytest.M
     price, ticks = await _ticks_while(read(PageTarget(url=URL, selector=".price"), "UTC"))
     assert price.text == "$59.99"  # type: ignore[attr-defined]
     assert ticks >= 10
+
+
+async def test_what_says_nothing_about_the_watch_is_temporary() -> None:
+    """No internet, a site in trouble, a connector not back yet: the watch stays patient."""
+
+    def dead(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no route to host", request=request)
+
+    async def failure(sources: Sources, target: PageTarget | EmailTarget) -> PollError:
+        with pytest.raises(PollError) as failed:
+            await sources.read(target, "UTC")
+        return failed.value
+
+    offline = Sources(
+        http=httpx2.AsyncClient(transport=httpx2.MockTransport(dead)), tools=ToolRegistry().get
+    )
+    assert (await failure(offline, PageTarget(url=URL))).temporary
+    site = Site({URL: (503, "down")})
+    assert (await failure(site.sources(), PageTarget(url=URL))).temporary
+    assert not (
+        await failure(site.sources(), PageTarget(url="https://shop.example/gone"))
+    ).temporary
+
+
+async def test_gmail_out_of_reach_at_the_start_does_not_end_its_watches() -> None:
+    """A laptop opened before its network is up lists no Gmail tools yet (ADR 0119): that is not
+    "signed out", which stops every Gmail watch at once and asks for a new sign-in."""
+    asked: list[str] = []
+
+    def sources(*trying: str) -> Sources:
+        return Sources(
+            http=httpx2.AsyncClient(),
+            tools=ToolRegistry().get,
+            on_missing=asked.append,
+            trying=lambda group: group in trying,
+        )
+
+    with pytest.raises(PollError, match="keeps trying by itself") as waiting:
+        await sources("google").read(EmailTarget(query="x"), "UTC")
+    assert (waiting.value.stop, waiting.value.temporary, asked) == (None, True, [])
+    with pytest.raises(PollError, match="Gmail is not connected") as missing:
+        await sources("github").read(EmailTarget(query="x"), "UTC")
+    assert (missing.value.stop, asked) == ("auth", ["Gmail"])

@@ -10,6 +10,9 @@
 - **Stops:** at its end date or after its last wake; after ``MAX_FAILURES`` failed checks in a
   row (backing off in between); at once on a rate limit (every watch of that site or service,
   §8.3) or a refused sign-in. A stop is reported in the chat it was set in.
+- **An outage never stops one** (ADR 0122): a check nobody answered (no internet, a site that is
+  down) is not one of those failures. It is tried again at least every hour, and the user is told
+  once when it goes on for a day.
 """
 
 import hashlib
@@ -39,6 +42,11 @@ MIN_INTERVAL_S = 60
 MAX_FAILURES = 5
 #: A failing check waits longer each time (interval x 2, x 4, …), at most this long.
 MAX_BACKOFF_S = 6 * 3600
+#: When nobody answered it waits at most this long, also when it checks less often than that: the
+#: internet may be back soon.
+UNREACHED_BACKOFF_S = 3600
+#: Nobody answered for this long: the user is told, once per outage.
+TELL_UNREACHED_AFTER = timedelta(days=1)
 #: Turning a watch on needs a dry run at most this old: the user saw what it reads now.
 DRY_RUN_FRESH = timedelta(minutes=30)
 #: A wake that runs this long after its change says it is late (Enzo was not running).
@@ -148,6 +156,17 @@ class Checked:
     hook: Hook | None
     wake: Wake | None = None
     stopped: tuple[Stopped, ...] = ()
+    #: Nobody has answered for a day: what to tell the user, once per outage.
+    unreached: str | None = None
+
+
+@dataclass(slots=True)
+class _Outage:
+    """Checks of one watch in a row that nobody answered."""
+
+    since: datetime
+    checks: int = 0
+    told: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,9 +228,19 @@ def stop_words(hook: Hook, reason: StopReason, error: str | None = None) -> str:
     return f"The watch on {what} ended after its last wake."
 
 
+def unreached_words(hook: Hook) -> str:
+    since = f" The last check that worked was {hook.local(hook.value_at)}." if hook.value_at else ""
+    return (
+        f"{plain_words(hook.what, 60)}: Enzo has not been able to check it for a day "
+        f"({plain_words(hook.last_error or '', 160)}).{since} The watch stays on and keeps trying."
+    )
+
+
 class Hooks:
     def __init__(self, engine: AsyncEngine) -> None:
         self._sessions = async_sessionmaker(engine, expire_on_commit=False)
+        #: By watch. Only in memory: after a restart it is tried soon again, as it should be.
+        self._outages: dict[int, _Outage] = {}
 
     async def create(  # noqa: PLR0913 - one watch's settings, all keyword-only
         self,
@@ -425,6 +454,9 @@ class Hooks:
             if row.status != "on":  # cancelled or stopped while it was checking
                 return Checked(_hook(row))
             row.polls += 1
+            if isinstance(outcome, PollError) and outcome.temporary and outcome.stop is None:
+                return self._unreached(row, outcome, now)
+            self._outages.pop(hook_id, None)
             if isinstance(outcome, PollError):
                 return await _failed(session, row, outcome, now)
             row.failures, row.last_error = 0, None
@@ -460,6 +492,20 @@ class Hooks:
             "hook.changed", extra={"hook": hook_id, "wake": wake.event_id, "wakes": hook.wakes}
         )
         return Checked(hook, wake=wake)
+
+    def _unreached(self, row: HookRow, error: PollError, now: datetime) -> Checked:
+        """Nobody answered: that says nothing about the watch, so it goes on. ``failures`` stays
+        as it was: a real failure before the outage still counts after it."""
+        outage = self._outages.setdefault(row.id, _Outage(now))
+        outage.checks += 1
+        row.last_error = plain_words(str(error), 300)
+        wait = min(row.interval_s * 2**outage.checks, UNREACHED_BACKOFF_S)
+        row.next_poll_at = now + timedelta(seconds=wait)
+        hook = _hook(row)
+        if outage.told or now - outage.since < TELL_UNREACHED_AFTER:
+            return Checked(hook)
+        outage.told = True
+        return Checked(hook, unreached=unreached_words(hook))
 
     async def claim_wakes(self, now: datetime | None = None) -> list[Wake]:
         """Changes waiting to run, one at a time per watch, each marked as running."""

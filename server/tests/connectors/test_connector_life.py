@@ -206,7 +206,7 @@ async def test_coming_back_without_a_code_says_which_it_was(
         assert says in ended["message"]
 
 
-@pytest.mark.parametrize("answer", [DOWN, BROKEN, BUSY, PORTAL])
+@pytest.mark.parametrize("answer", [DOWN, BROKEN, BUSY, PORTAL, FORBIDDEN])
 async def test_a_renewal_that_fails_for_now_never_ends_the_sign_in(
     store: Store, tmp_path: Path, answer: Answer
 ) -> None:
@@ -333,6 +333,27 @@ async def test_a_very_short_key_does_not_garble_what_a_service_says() -> None:
         with pytest.raises(ConnectorError) as shown:
             await connector.call("search_notes", {"query": "x"})
     assert "no meeting at noon for [redacted]" in str(shown.value)
+
+
+async def test_a_call_nobody_answered_is_temporary_and_a_refusal_is_not() -> None:
+    """A watch goes on after the first kind, and counts the second (ADR 0122)."""
+    there = Service()
+    connector = McpConnector(
+        McpServer(name="notes", label="Notes"), lambda: Client(http_transport(there.url, {}))
+    )
+
+    async def temporary() -> bool:
+        with pytest.raises(ConnectorError) as failed:
+            await connector.call("search_notes", {"query": "x"})
+        assert failed.value.stop is None
+        return failed.value.temporary
+
+    async with there.up():
+        there.answers["/mcp"] = DOWN
+        assert await temporary()
+        there.answers["/mcp"] = FORBIDDEN
+        assert not await temporary()
+    assert await temporary()  # the server is off now
 
 
 async def test_googles_and_githubs_tokens_are_hidden_the_same_way() -> None:

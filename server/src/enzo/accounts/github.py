@@ -1,8 +1,15 @@
-"""Sign in with GitHub in the browser: device flow, no client secret (ADR 0073, ADR 0113).
+"""Sign in with GitHub: one click in the browser (ADR 0127), or a typed code (ADR 0073, 0113).
 
 Two kinds of app at GitHub work here. Enzo's own is a **GitHub App** (:class:`GitHubApp`): it has
 no scopes; the user chooses which repositories it reaches, on its install page. A client ID set in
-``ENZO_GITHUB_CLIENT_ID`` is an **OAuth App**, asked for the ``repo`` scope:
+``ENZO_GITHUB_CLIENT_ID`` is an **OAuth App**, asked for the ``repo`` scope.
+
+**One click** (Enzo's own app, when this copy ships its client secret and runs on a port GitHub
+knows): GitHub's sign-in page with a fresh ``state`` (used once) and PKCE verifier, then the
+gateway's own callback, ``http://127.0.0.1:<port>/auth/github/callback``. With no repository
+chosen yet, the tab goes on to GitHub's page for that, and Enzo asks GitHub until it has one.
+
+**A typed code**, everywhere else:
 
 GitHub OAuth Apps (default since Dec 2026, required for new apps from Jan 5, 2027) issue
 expiring access tokens and rotating refresh tokens. Enzo uses the device flow with a public
@@ -14,9 +21,10 @@ expiring access tokens and rotating refresh tokens. Enzo uses the device flow wi
 3. Validate the authenticated user via ``GET https://api.github.com/user`` before saving tokens
    in the encrypted vault (``method="github"``, ``label=<login>``).
 4. Refresh before expiry via ``POST https://github.com/login/oauth/access_token`` with
-   ``grant_type=refresh_token`` (no client secret), serialized across callers and processes.
-5. Local sign-out removes tokens here and invalidates in-flight sign-ins; remote token revocation
-   at GitHub requires a client secret, so users are pointed to GitHub's application settings.
+   ``grant_type=refresh_token``, serialized across callers and processes. A sign-in made in one
+   click needs the client secret here; one made with a code must not send it.
+5. Local sign-out removes tokens here and invalidates in-flight sign-ins; ending the access at
+   GitHub is the user's step, in GitHub's application settings (ADR 0113, ADR 0127).
 """
 
 import asyncio
@@ -24,14 +32,17 @@ import logging
 import re
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, TypeGuard
+from urllib.parse import urlencode
 
 import httpx2
 from pydantic import SecretStr
 
+from enzo.accounts.answers import renewal_trouble, trouble
+from enzo.accounts.google import challenge
 from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import CredentialStore, GitHubCredential, held
 from enzo.brain.errors import (
@@ -50,7 +61,15 @@ PROVIDER = "github"
 DEVICE_CODE_URL = "https://github.com/login/device/code"
 VERIFICATION_URL = "https://github.com/login/device"
 TOKEN_URL = "https://github.com/login/oauth/access_token"  # noqa: S105 - endpoint URL, not a secret
+AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 PERMISSIONS_URL = "https://github.com/settings/applications"
+CALLBACK_PATH = "/auth/github/callback"
+#: The app's setup URL: where GitHub sends the browser once repositories are chosen.
+INSTALLED_PATH = "/auth/github/installed"
+#: The ports GitHub's page for the app lists: it sends a browser back to no other (ADR 0127).
+CALLBACK_PORTS = (8787, 8788)
+#: An app has one setup URL, so only an Enzo on this port gets the browser back at the end.
+HOME_PORT = CALLBACK_PORTS[0]
 SCOPE = "repo"
 GRANT_TYPE_DEVICE = "urn:ietf:params:oauth:grant-type:device_code"
 
@@ -59,6 +78,14 @@ MAX_ATTEMPTS = 64
 TERMINAL_TTL_S = 10 * 60
 DEFAULT_INTERVAL_S = 5
 MAX_CONSECUTIVE_ERRORS = 3
+#: How long the user has to approve in the browser, and then to choose repositories.
+BROWSER_TTL_S = 10 * 60
+CHOOSE_TTL_S = 10 * 60
+#: How often GitHub is asked whether repositories were chosen.
+CHOOSE_INTERVAL_S = 3
+#: Asked again when the browser comes back: GitHub may need a moment to know.
+CAME_BACK_LOOKS = 3
+LOOK_AGAIN_S = 1.0
 
 #: Refresh errors that mean the sign-in ended for good: forget tokens and tell the user.
 UNUSABLE_REFRESH = frozenset(
@@ -78,18 +105,33 @@ USE_A_TOKEN = "connect a GitHub token instead: /login github token"  # noqa: S10
 APP_REFUSED = (
     f"GitHub did not accept Enzo's sign-in. Run enzo update and try again, or {USE_A_TOKEN}"
 )
+USE_A_CODE = "use a code instead: /login github code"
+#: GitHub refuses the client secret this Enzo ships: it was replaced (ADR 0127).
+SECRET_REFUSED = f"This version's GitHub sign-in no longer works. Run enzo update, or {USE_A_CODE}"
+#: Signed in here with one click by a copy of Enzo that has the secret; this one has none.
+CANNOT_RENEW = (
+    f"This copy of Enzo can't renew your GitHub sign-in. Run enzo update, or {USE_A_CODE}"
+)
+_CANCELLED = "The GitHub sign-in was cancelled, so nothing was connected."
+_CANCEL_SAID = "GitHub sign-in cancelled."
+_EXPIRED = "That GitHub sign-in expired. Start again: /login github"
+#: Answers that mean GitHub refused the app or its secret, never the user.
+_APP_ERRORS = frozenset({"incorrect_client_credentials", "invalid_client", "unauthorized_client"})
 SIGN_IN_AGAIN = "GitHub ended Enzo's access to your account. Sign in again: /login github"
 
 
 @dataclass(frozen=True)
 class GitHubApp:
-    """Enzo's own GitHub App. Both values are public: they are on its page at GitHub."""
+    """Enzo's own GitHub App. Its ID and name are public: they are on its page at GitHub."""
 
     client_id: str
     #: Its name in GitHub's addresses: github.com/apps/<slug>.
     slug: str
     #: The name GitHub's pages show.
     name: str
+    #: Put in by the release build. Not a secret to anyone who opens the package (ADR 0127), but
+    #: never shown or logged. None: this copy signs in with a code.
+    client_secret: SecretStr | None = None
 
     @property
     def install_url(self) -> str:
@@ -117,19 +159,25 @@ class ThrottledError(Exception):
 
 @dataclass
 class Attempt:
-    """One GitHub device-flow sign-in in progress."""
+    """One GitHub sign-in in progress."""
 
     id: str
     client_id: str
-    device_code: str
-    user_code: str
-    verification_url: str
     interval: int
     expires_in: int
     started: float
     expires_at: float
     next_poll_at: float
     epoch: int
+    flow: Literal["browser", "device"] = "device"
+    #: The typed code's: what the user types, and where.
+    device_code: str = ""
+    user_code: str = ""
+    verification_url: str = ""
+    #: One click's: single-use values only this gateway and the browser round trip see.
+    state: str = field(default="", repr=False)
+    verifier: str = field(default="", repr=False)
+    redirect_uri: str = ""
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     status: Literal["pending", "connected", "failed"] = "pending"
     message: str | None = None
@@ -137,18 +185,23 @@ class Attempt:
     consecutive_errors: int = 0
     #: Signed in, but no repository chosen yet: the page where the user does it.
     install_url: str | None = None
+    login: str = ""
+    #: The browser is on that page now: Enzo looks until this time for a repository.
+    choosing_until: float | None = None
+    looked_at: float = float("-inf")
 
 
 class GitHubSignIn:
-    """Device-flow sign-in, rotating token renewal, and clean sign-out lifecycle for GitHub."""
+    """Sign-in in one click or with a code, rotating token renewal, and clean sign-out."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - what it works with, keyword-only after the client
         self,
         store: CredentialStore,
         client_id: str,
         http: httpx2.AsyncClient,
         *,
         app: GitHubApp | None = None,
+        port: int = HOME_PORT,
         on_change: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -157,6 +210,7 @@ class GitHubSignIn:
         self._client_id = client_id.strip()
         self._http = http
         self._app = app
+        self._port = port
         self._on_change = on_change
         self._clock = clock
         self._now = now
@@ -165,7 +219,186 @@ class GitHubSignIn:
         self._epoch = 0
         self._renewing = asyncio.Lock()
 
-    # ---------- signing in ----------
+    # ---------- signing in with one click ----------
+
+    @property
+    def one_click(self) -> bool:
+        """Whether GitHub can send a browser back to this Enzo. If not, the user types a code."""
+        return (
+            self._app is not None
+            and self._app.client_secret is not None
+            and self._port in CALLBACK_PORTS
+        )
+
+    @property
+    def comes_back_from_choosing(self) -> bool:
+        """Whether GitHub's page for choosing repositories ends in this Enzo (one setup URL)."""
+        return self._port == HOME_PORT
+
+    def start_browser(self) -> Attempt:
+        """Start a sign-in on GitHub's own page. Only when :attr:`one_click`."""
+        self._forget_stale()
+        self._make_room()
+        started = self._clock()
+        attempt = Attempt(
+            id=secrets.token_urlsafe(16),
+            client_id=self._client_id,
+            interval=1,
+            # Both steps, and a little more: the gateway says how it ended, never the app's clock.
+            expires_in=BROWSER_TTL_S + CHOOSE_TTL_S + 30,
+            started=started,
+            expires_at=started + BROWSER_TTL_S,
+            next_poll_at=started,
+            epoch=self._epoch,
+            flow="browser",
+            state=secrets.token_urlsafe(32),
+            verifier=secrets.token_urlsafe(64),
+            redirect_uri=f"http://127.0.0.1:{self._port}{CALLBACK_PATH}",
+        )
+        self._attempts[attempt.id] = attempt
+        return attempt
+
+    def authorize_url(self, login_id: str) -> str | None:
+        """GitHub's sign-in page for this attempt; None once it is over. Carries one-time values,
+        never a token or the client secret."""
+        self._forget_stale()
+        attempt = self._attempts.get(login_id)
+        if attempt is None or not attempt.state or self._clock() >= attempt.expires_at:
+            return None
+        params = {
+            "client_id": attempt.client_id,
+            "redirect_uri": attempt.redirect_uri,
+            "state": attempt.state,
+            "code_challenge": challenge(attempt.verifier),
+            "code_challenge_method": "S256",
+        }
+        return f"{AUTHORIZE_URL}?{urlencode(params)}"
+
+    async def finish(self, params: Mapping[str, str]) -> Attempt | None:
+        """The browser came back from GitHub. None for a ``state`` Enzo is not waiting for:
+        nothing is touched then. Each one is accepted once."""
+        attempt = self._pending_for(params.get("state", ""))
+        if attempt is None:
+            return None
+        async with attempt.lock:
+            try:
+                await self._complete(attempt, await self._exchange(attempt, params))
+            except SignInError as exc:
+                self._fail(attempt, str(exc))
+        return attempt
+
+    def _pending_for(self, state: str) -> Attempt | None:
+        self._forget_stale()
+        for attempt in self._attempts.values():
+            if attempt.state and secrets.compare_digest(attempt.state.encode(), state.encode()):
+                attempt.state = ""  # single use, from the first moment: a replay finds nothing
+                return attempt
+        return None
+
+    async def _exchange(self, attempt: Attempt, params: Mapping[str, str]) -> dict[str, Any]:
+        """The tokens for the code GitHub sent, which only this attempt's verifier unlocks."""
+        if self._clock() >= attempt.expires_at:
+            raise SignInError(_EXPIRED)
+        if (refused := params.get("error")) is not None:
+            code = _code(refused)
+            log.warning("github sign-in page refused", extra={"error": code})
+            if code == "access_denied":
+                raise SignInError(_CANCELLED)
+            msg = (
+                f"GitHub sign-in failed ({code}). Nothing was connected. Try again, or {USE_A_CODE}"
+            )
+            raise SignInError(msg)
+        code = params.get("code", "")
+        secret = self._app.client_secret if self._app else None
+        if not code or secret is None:
+            msg = "GitHub's sign-in came back without a code. Start again: /login github"
+            raise SignInError(msg)
+        try:
+            response = await self._http.post(
+                TOKEN_URL,
+                data={
+                    "client_id": attempt.client_id,
+                    "client_secret": secret.get_secret_value(),
+                    "code": code,
+                    "redirect_uri": attempt.redirect_uri,
+                    "code_verifier": attempt.verifier,
+                },
+                headers={"Accept": "application/json"},
+            )
+        except httpx2.HTTPError as exc:
+            log.warning("github code exchange unreachable", extra={"error": type(exc).__name__})
+            msg = "Could not reach GitHub to finish signing in. Check the connection."
+            raise SignInError(msg) from exc
+        if _rate_limited(response):
+            msg = "GitHub is busy right now, so nothing was connected. Try again in a few minutes."
+            raise SignInError(msg)
+        body = _json(response)
+        error = _oauth_error(body)
+        if response.status_code == httpx2.codes.OK and error is None:
+            return body
+        log.warning(
+            "github code exchange refused",
+            extra={"status": response.status_code, "error": error},
+        )
+        if error in _APP_ERRORS:
+            raise SignInError(SECRET_REFUSED)
+        if error == "bad_verification_code":
+            raise SignInError(_EXPIRED)
+        msg = f"GitHub could not finish the sign-in ({error or response.status_code}). Try again."
+        raise SignInError(msg)
+
+    async def came_back(self) -> Attempt | None:
+        """The browser came back from the page where repositories are chosen; None when no sign-in
+        waits for that. The address it came with can be made up (GitHub's own warning), so none of
+        it is read: Enzo asks GitHub with the user's own token. Any website can open it too, so it
+        never ends the wait, and many visits at once ask GitHub no more often than one."""
+        waiting = [a for a in self._attempts.values() if a.choosing_until is not None]
+        if not waiting:
+            return None
+        attempt = max(waiting, key=lambda a: a.started)
+        for look in range(CAME_BACK_LOOKS):
+            if look:
+                await asyncio.sleep(LOOK_AGAIN_S)
+            async with attempt.lock:  # let go between looks: the app's own question goes through
+                if attempt.choosing_until is None:
+                    break
+                if self._clock() - attempt.looked_at >= LOOK_AGAIN_S:
+                    await self._look_for_repositories(attempt)
+        return attempt
+
+    async def _look_for_repositories(self, attempt: Attempt) -> None:
+        """Ask GitHub whether a repository was chosen since; if so, the sign-in is complete."""
+        if self._app is None:
+            return
+        attempt.looked_at = self._clock()
+        try:
+            installed = await app_installed(await self.access_token(), self._http)
+        except BrainError:  # signed out meanwhile, or GitHub is out of reach
+            return
+        if installed and attempt.choosing_until is not None:
+            self._stop_looking(attempt)
+            attempt.install_url = None
+            attempt.message = _signed_in(attempt.login)
+
+    def _stop_looking(self, attempt: Attempt) -> None:
+        attempt.choosing_until = None
+        attempt.finished_at = self._clock()
+
+    async def _poll_browser(self, attempt: Attempt) -> None:
+        now = self._clock()
+        if attempt.status == "pending":
+            if attempt.epoch != self._epoch:
+                self._fail(attempt, _CANCELLED)
+            elif attempt.state and now >= attempt.expires_at:  # a closed tab says nothing
+                self._fail(attempt, _EXPIRED)
+        elif attempt.choosing_until is not None and now >= attempt.next_poll_at:
+            attempt.next_poll_at = now + CHOOSE_INTERVAL_S
+            if now >= attempt.choosing_until:
+                self._stop_looking(attempt)
+            else:
+                await self._look_for_repositories(attempt)
+
+    # ---------- signing in with a code ----------
 
     async def start(self, *, background: bool = False) -> Attempt:
         """Start a GitHub device-flow sign-in. Never returns or logs ``device_code``."""
@@ -187,10 +420,7 @@ class GitHubSignIn:
             msg = "Could not reach GitHub to start signing in. Check the connection."
             raise SignInError(msg) from exc
 
-        if _rate_limited(response):
-            msg = "GitHub is rate limiting sign-in requests. Try again shortly."
-            raise ThrottledError(msg)
-
+        self._no_answer_to_start(response)
         body = _json(response)
         error = _oauth_error(body)
         if response.status_code != httpx2.codes.OK or error is not None:
@@ -252,6 +482,18 @@ class GitHubSignIn:
             task.add_done_callback(lambda _: self._poll_tasks.pop(attempt.id, None))
         return attempt
 
+    @staticmethod
+    def _no_answer_to_start(response: httpx2.Response) -> None:
+        """Raises when GitHub is busy or down, or something else answered in its place."""
+        if _rate_limited(response):
+            msg = "GitHub is busy right now. Try again in a few minutes."
+            raise ThrottledError(msg)
+        if response.status_code == httpx2.codes.NOT_FOUND:
+            return  # GitHub's answer to a client ID it does not know, whatever its form
+        if away := trouble("GitHub", response, "so the sign-in could not start"):
+            log.warning("github device start got no answer", extra={"status": response.status_code})
+            raise SignInError(away)
+
     async def _follow(self, attempt: Attempt) -> None:
         while attempt.status == "pending":
             next_check = min(attempt.next_poll_at, attempt.expires_at)
@@ -271,6 +513,9 @@ class GitHubSignIn:
         if attempt is None:
             return None
         async with attempt.lock:
+            if attempt.flow == "browser":
+                await self._poll_browser(attempt)
+                return attempt
             if attempt.status != "pending":
                 return attempt
             try:
@@ -285,8 +530,7 @@ class GitHubSignIn:
             raise SignInError(msg)
         now = self._clock()
         if now >= attempt.expires_at:
-            msg = "That GitHub sign-in expired. Start again: /login github"
-            raise SignInError(msg)
+            raise SignInError(_EXPIRED)
         if now < attempt.next_poll_at:
             return
 
@@ -310,15 +554,14 @@ class GitHubSignIn:
             return
 
         if _rate_limited(response):
-            msg = "GitHub is rate limiting this sign-in. Start again later."
+            msg = "GitHub is busy right now, so nothing was connected. Try again in a few minutes."
             raise SignInError(msg)
 
-        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
+        if away := trouble("GitHub", response, "so nothing was connected"):
             attempt.consecutive_errors += 1
             attempt.next_poll_at = self._clock() + attempt.interval
             if attempt.consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                msg = f"GitHub could not finish the sign-in (HTTP {response.status_code})."
-                raise SignInError(msg)
+                raise SignInError(away)
             return
 
         attempt.consecutive_errors = 0
@@ -353,8 +596,8 @@ class GitHubSignIn:
         if error in app_refused:
             raise SignInError(APP_REFUSED if self._app else app_refused[error])
         messages = {
-            "expired_token": "That GitHub sign-in expired. Start again: /login github",
-            "access_denied": "The GitHub sign-in was cancelled, so nothing was connected.",
+            "expired_token": _EXPIRED,
+            "access_denied": _CANCELLED,
         }
         if error in messages:
             raise SignInError(messages[error])
@@ -405,6 +648,7 @@ class GitHubSignIn:
                 scopes=scopes,
                 expires_at=expires_at,
                 refresh_expires_at=refresh_expires_at,
+                flow=attempt.flow,
             )
             self._store.connect(
                 PROVIDER,
@@ -413,19 +657,22 @@ class GitHubSignIn:
                 scopes=list(scopes) if scopes else None,
             )
             attempt.status = "connected"
-            attempt.message = f"Signed in to GitHub as {login}."
+            attempt.login = login
+            attempt.message = _signed_in(login)
+            attempt.finished_at = self._clock()
             if self._app and install_url is not None:
                 attempt.message += f" {self._app.choose_repositories}"
                 attempt.install_url = install_url
-            attempt.finished_at = self._clock()
-            attempt.device_code = ""
+                if attempt.flow == "browser":
+                    attempt.choosing_until = attempt.finished_at + CHOOSE_TTL_S
+            attempt.device_code = attempt.verifier = ""
             self._on_change()
 
     def _fail(self, attempt: Attempt, message: str) -> Attempt:
         attempt.status = "failed"
         attempt.message = message
         attempt.finished_at = self._clock()
-        attempt.device_code = ""
+        attempt.device_code = attempt.state = attempt.verifier = ""
         return attempt
 
     def cancel_pending(self) -> None:
@@ -434,12 +681,19 @@ class GitHubSignIn:
         for attempt in self._attempts.values():
             if attempt.status == "pending":
                 self.cancel(attempt.id)
+            elif attempt.choosing_until is not None:  # signed out before choosing repositories
+                attempt.choosing_until = attempt.install_url = None
+                self._fail(attempt, _CANCEL_SAID)
 
     def cancel(self, login_id: str) -> Attempt | None:
         attempt = self._attempts.get(login_id)
-        if attempt is None or attempt.status != "pending":
+        if attempt is None:
+            return None
+        if attempt.choosing_until is not None:
+            self._stop_looking(attempt)  # signed in already: repositories can wait
+        if attempt.status != "pending":
             return attempt
-        self._fail(attempt, "GitHub sign-in cancelled.")
+        self._fail(attempt, _CANCEL_SAID)
         task = self._poll_tasks.get(login_id)
         if task is not None:
             task.cancel()
@@ -449,7 +703,10 @@ class GitHubSignIn:
         now = self._clock()
         drop = []
         for login_id, attempt in self._attempts.items():
-            if attempt.finished_at is not None:
+            if attempt.choosing_until is not None:
+                if now - attempt.choosing_until >= TERMINAL_TTL_S:
+                    drop.append(login_id)
+            elif attempt.finished_at is not None:
                 if now - attempt.finished_at >= TERMINAL_TTL_S:
                     drop.append(login_id)
             elif now - attempt.expires_at >= TERMINAL_TTL_S:
@@ -512,7 +769,18 @@ class GitHubSignIn:
                         self._end()
                         raise AuthError(SIGN_IN_AGAIN, provider=PROVIDER, model="")
                     return credential
+                if credential.flow == "browser" and self._secret_for(credential) is None:
+                    # Kept: a copy of Enzo with the secret can still renew it (ADR 0127).
+                    if self._expired(credential) or renew:
+                        raise AuthError(CANNOT_RENEW, provider=PROVIDER, model="")
+                    return credential
                 return await self._renew(credential, credential.refresh_token)
+
+    def _secret_for(self, credential: GitHubCredential) -> SecretStr | None:
+        """The client secret of the app that signed the user in, when this copy has it."""
+        if self._app is None or credential.client_id != self._app.client_id:
+            return None
+        return self._app.client_secret
 
     def _signed_in(self, expected: GitHubCredential | None = None) -> GitHubCredential:
         credential = self.credential()
@@ -537,6 +805,7 @@ class GitHubSignIn:
         self, credential: GitHubCredential, refresh_token: SecretStr
     ) -> GitHubCredential:
         ctx = {"provider": PROVIDER, "model": ""}
+        secret = self._secret_for(credential) if credential.flow == "browser" else None
         try:
             response = await self._http.post(
                 TOKEN_URL,
@@ -544,6 +813,7 @@ class GitHubSignIn:
                     "client_id": credential.client_id,
                     "grant_type": "refresh_token",
                     "refresh_token": refresh_token.get_secret_value(),
+                    **({"client_secret": secret.get_secret_value()} if secret else {}),
                 },
                 headers={"Accept": "application/json"},
             )
@@ -555,11 +825,14 @@ class GitHubSignIn:
             raise ProviderConnectionError(msg, **ctx) from exc
 
         if _rate_limited(response):
-            msg = "GitHub is rate limiting sign-in renewal. Try again later."
+            msg = (
+                "GitHub is busy right now, so Enzo could not renew the sign-in. Try again in a few "
+                "minutes."
+            )
             raise RateLimitError(msg, **ctx)
-        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
-            msg = f"GitHub could not renew the sign-in right now ({response.status_code})"
-            raise ProviderServerError(msg, **ctx)
+        if away := renewal_trouble("GitHub", response, PROVIDER):
+            log.warning("github renewal got no answer", extra={"status": response.status_code})
+            raise away
 
         body = _json(response)
         error = _oauth_error(body)
@@ -588,6 +861,9 @@ class GitHubSignIn:
             "github renewal refused",
             extra={"status": response.status_code, "error": error},
         )
+        if secret is not None and error in _APP_ERRORS:
+            # GitHub refused Enzo's secret, not the user: after an update the sign-in works again.
+            raise AuthError(SECRET_REFUSED, **ctx)
         if error in UNUSABLE_REFRESH or response.status_code in (
             httpx2.codes.UNAUTHORIZED,
             httpx2.codes.FORBIDDEN,
@@ -638,8 +914,8 @@ class GitHubSignIn:
     async def sign_out(self) -> Revocation:
         """Cancel pending attempts, hold renewal locks, and remove local tokens.
 
-        GitHub OAuth Apps require a client secret to revoke tokens via REST, which device-flow
-        clients intentionally do not carry. Returns ``not_confirmed`` with ``failure=None``.
+        Ending the access at GitHub is the user's step (ADR 0127, Consequences). Returns
+        ``not_confirmed`` with ``failure=None``.
         """
         self.cancel_pending()
         async with (
@@ -650,6 +926,10 @@ class GitHubSignIn:
             self._store.disconnect(PROVIDER)
         log.info("github sign-out", extra={"remote_sign_out": "not_confirmed", "failure": None})
         return Revocation("not_confirmed")
+
+
+def _signed_in(login: str) -> str:
+    return f"Signed in to GitHub as {login}."
 
 
 def _positive_int(value: object) -> TypeGuard[int]:

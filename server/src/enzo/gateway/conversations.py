@@ -29,13 +29,18 @@ from enzo.agent.loop import (
     TurnDone,
 )
 from enzo.agent.service import (
+    AlreadyAnswered,
+    Began,
     ConversationNotFoundError,
     ConversationService,
     ImageNotFoundError,
+    Joined,
     ServiceEvent,
+    TakenBack,
     TurnFailed,
     TurnInProgressError,
     TurnMeta,
+    Waiting,
 )
 from enzo.agent.temporary import remove_pending
 from enzo.agent.used import Used
@@ -46,9 +51,12 @@ from enzo.browser.held import login_card
 from enzo.browser.session import Browsers
 from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
-from enzo.context import BrowserInUse, ComputerInUse
+from enzo.context import BrowserInUse, ComputerInUse, StepSays
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
+from enzo.steer import joined
 from enzo.store.repository import ConversationInfo, ConversationKind
+from enzo.store.turns import MAX_WAITING, LineFullError, NotTheSameMessageError
+from enzo.subagents import Subagents
 from enzo.tools.focus import focused
 from enzo.tools.registry import GENERIC_ACTIVITY, ToolRegistry
 from enzo.tools.unstored import sources_of, sources_of_turn
@@ -151,6 +159,42 @@ class ApprovalOut(BaseModel):
     login: LoginCardOut | None = None
 
 
+class WaitingOut(BaseModel):
+    """A message of the user's that Enzo has not started on (ADR 0117)."""
+
+    id: uuid.UUID
+    text: str
+    images: list[str]
+    since: datetime
+    #: "Send later": it waits for the end of what Enzo does now, instead of joining it.
+    later: bool
+
+    @classmethod
+    def of(cls, w: Waiting) -> Self:
+        return cls(id=w.id, text=w.text, images=list(w.images), since=w.since, later=w.later)
+
+
+#: The longest message: a very long pasted document is kept as a file and read from there
+#: (ADR 0024), so it is not refused.
+MAX_MESSAGE_CHARS = 1_000_000
+
+
+class WaitingIn(_In):
+    message: str | None = Field(default=None, min_length=1, max_length=MAX_MESSAGE_CHARS)
+    later: bool | None = None
+
+
+class OrderIn(_In):
+    order: list[uuid.UUID] = Field(max_length=MAX_WAITING)
+
+
+class StopIn(_In):
+    #: The turn the user saw running: a press that comes late never stops the next one.
+    turn: uuid.UUID | None = None
+    #: "Stop and send": only the reply ends; helpers keep working.
+    reply_only: bool = False
+
+
 class ConversationOut(BaseModel):
     id: uuid.UUID
     kind: str
@@ -160,6 +204,10 @@ class ConversationOut(BaseModel):
     pending_approvals: list[ApprovalOut] = Field(default_factory=list)
     #: A reply is being written right now (another window, or one that lost its stream).
     running: bool = False
+    #: The turn that runs: what Stop names, and what ``/live`` follows.
+    turn: uuid.UUID | None = None
+    #: What the user sent and Enzo has not started on, in the order it goes.
+    waiting: list[WaitingOut] = Field(default_factory=list)
     #: The user's main chat (ADR 0059).
     pinned: bool = False
     #: Enzo learns nothing from it and deletes it later (ADR 0065).
@@ -192,11 +240,8 @@ class BrainChoice(_In):
     brain: str | None
 
 
-#: The longest message: a very long pasted document is kept as a file and read from there
-#: (ADR 0024), so it is not refused.
-MAX_MESSAGE_CHARS = 1_000_000
-
-
+#: A change to a waiting message that came too late.
+HAS_IT = "Enzo has this message already."
 #: The most images one message can carry.
 MAX_IMAGES = 10
 #: The most chats one list call returns: the apps ask for more as the user scrolls back.
@@ -208,6 +253,12 @@ class TurnIn(_In):
     message: str = Field(default="", max_length=MAX_MESSAGE_CHARS)
     timezone: str | None = Field(default=None, max_length=64)
     device: str | None = Field(default=None, max_length=64)
+    #: The app's own id for this message. Sent again with it (the answer never arrived), the
+    #: message is not run twice: the reply streams from its start again (ADR 0117).
+    id: uuid.UUID | None = None
+    #: "Send later": it waits until Enzo has finished what it does now. Without it, a message
+    #: sent while Enzo works joins that work after the step that runs.
+    later: bool = False
     #: Images kept with ``POST /images`` first, in the order the user attached them.
     images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES)
 
@@ -308,16 +359,12 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 for r in pending
             ],
             running=s.running(conversation_id),
+            turn=s.turn(conversation_id),
+            waiting=[WaitingOut.of(w) for w in await s.waiting(conversation_id)],
             pinned=info.pinned,
             temporary=info.temporary,
             browser=_browser_site(request, conversation_id),
         )
-
-    @router.post("/{conversation_id}/stop")
-    async def stop(conversation_id: uuid.UUID, s: ServiceDep) -> StopOut:
-        """Stop the reply being written (#46). What already streamed is kept."""
-        await _require(s, conversation_id)
-        return StopOut(stopping=await s.stop(conversation_id))
 
     @router.put("/{conversation_id}/brain", status_code=204)
     async def choose_brain(conversation_id: uuid.UUID, body: BrainChoice, s: ServiceDep) -> None:
@@ -351,7 +398,16 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         conversation_id: uuid.UUID, body: TurnIn, s: ServiceDep
     ) -> AsyncIterator[ServiceEvent]:
         meta = TurnMeta(timezone=body.timezone, device=body.device)
-        return await _guard(s.send(conversation_id, body.message, meta, images=body.images))
+        return await _guard(
+            s.send(
+                conversation_id,
+                body.message,
+                meta,
+                images=body.images,
+                turn=body.id,
+                later=body.later,
+            )
+        )
 
     async def start_resume(
         conversation_id: uuid.UUID, s: ServiceDep
@@ -367,15 +423,8 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         events: Annotated[AsyncIterator[ServiceEvent], Depends(start_turn)],
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
-        async for event in events:
-            yield _sse(
-                event,
-                s.delivery,
-                await _context_after(s, conversation_id, event),
-                outside_of(s.registry),
-                s.unstored(),
-                await _used_after(s, conversation_id, event),
-            )
+        async for event in _shown_events(s, conversation_id, events):
+            yield event
 
     @router.post(
         "/{conversation_id}/resume",
@@ -386,17 +435,83 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         events: Annotated[AsyncIterator[ServiceEvent], Depends(start_resume)],
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
-        async for event in events:
-            yield _sse(
-                event,
-                s.delivery,
-                await _context_after(s, conversation_id, event),
-                outside_of(s.registry),
-                s.unstored(),
-                await _used_after(s, conversation_id, event),
-            )
+        async for event in _shown_events(s, conversation_id, events):
+            yield event
 
+    _line(router)
     return router
+
+
+async def _shown_events(
+    s: ConversationService, conversation_id: uuid.UUID, events: AsyncIterator[ServiceEvent]
+) -> AsyncIterator[ServerSentEvent]:
+    async for event in events:
+        yield _sse(
+            event,
+            s.delivery,
+            await _context_after(s, conversation_id, event),
+            outside_of(s.registry),
+            s.unstored(),
+            await _used_after(s, conversation_id, event),
+        )
+
+
+def _line(router: APIRouter) -> None:
+    """What waits in a chat, for every window, and the reply that runs (ADR 0117)."""
+
+    @router.post("/{conversation_id}/stop")
+    async def stop(
+        conversation_id: uuid.UUID, s: ServiceDep, body: StopIn | None = None
+    ) -> StopOut:
+        """Stop the reply being written (#46), and the helpers it handed work to. What already
+        streamed is kept, and what waits goes next."""
+        await _require(s, conversation_id)
+        said = body or StopIn()
+        return StopOut(
+            stopping=await s.stop(conversation_id, turn=said.turn, reply_only=said.reply_only)
+        )
+
+    @router.patch("/{conversation_id}/waiting/{message_id}", status_code=204)
+    async def change(
+        conversation_id: uuid.UUID, message_id: uuid.UUID, body: WaitingIn, s: ServiceDep
+    ) -> None:
+        await _require(s, conversation_id)
+        if not await s.change_waiting(
+            conversation_id, message_id, text=body.message, later=body.later
+        ):
+            raise HTTPException(409, HAS_IT)
+
+    @router.delete("/{conversation_id}/waiting/{message_id}")
+    async def take_back(
+        conversation_id: uuid.UUID, message_id: uuid.UUID, s: ServiceDep
+    ) -> WaitingOut:
+        """Out of the line, and back to the app that asked, to edit or drop."""
+        await _require(s, conversation_id)
+        taken = await s.take_back(conversation_id, message_id)
+        if taken is None:
+            raise HTTPException(409, HAS_IT)
+        return WaitingOut.of(taken)
+
+    @router.put("/{conversation_id}/waiting", status_code=204)
+    async def reorder(conversation_id: uuid.UUID, body: OrderIn, s: ServiceDep) -> None:
+        await _require(s, conversation_id)
+        await s.reorder_waiting(conversation_id, body.order)
+
+    def following(
+        conversation_id: uuid.UUID, s: ServiceDep, messages: Annotated[int, Query(ge=0)] = 0
+    ) -> AsyncIterator[ServiceEvent]:
+        return s.follow(conversation_id, messages)
+
+    @router.get("/{conversation_id}/live", response_class=EventSourceResponse)
+    async def live(
+        conversation_id: uuid.UUID,
+        events: Annotated[AsyncIterator[ServiceEvent], Depends(following)],
+        s: ServiceDep,
+    ) -> AsyncIterator[ServerSentEvent]:
+        """The reply that runs, for a window that has read ``messages`` of the chat: from there
+        on, then as it happens. Nothing runs (it just ended): only ``answered``."""
+        async for event in _shown_events(s, conversation_id, events):
+            yield event
 
 
 def _context(router: APIRouter) -> None:
@@ -449,14 +564,16 @@ def _trash(router: APIRouter) -> None:
         ]
 
     @router.delete("/trash", response_model=ErasedOut)
-    async def empty_trash(s: ServiceDep) -> ErasedOut:
+    async def empty_trash(request: Request, s: ServiceDep) -> ErasedOut:
         """Delete every chat in the trash for good. It can't be undone: the apps ask first."""
-        return ErasedOut(chats=len(await _erase(s, None)))
+        return ErasedOut(chats=len(await _erase(s, request, None)))
 
     @router.delete("/trash/{conversation_id}", response_model=ErasedOut)
-    async def delete_forever(conversation_id: uuid.UUID, s: ServiceDep) -> ErasedOut:
+    async def delete_forever(
+        conversation_id: uuid.UUID, request: Request, s: ServiceDep
+    ) -> ErasedOut:
         """Delete one chat in the trash for good. It can't be undone: the apps ask first."""
-        if not await _erase(s, conversation_id):
+        if not await _erase(s, request, conversation_id):
             raise HTTPException(404, "this chat is not in the trash")
         return ErasedOut(chats=1)
 
@@ -468,15 +585,58 @@ def _trash(router: APIRouter) -> None:
             raise HTTPException(409, "this chat is not in the trash")
 
 
-async def _erase(s: ConversationService, conversation_id: uuid.UUID | None) -> list[uuid.UUID]:
-    """Chats in the trash, deleted for good with what they kept on disk (see Store.erase_trashed).
-    Memories, people, goals and the files in the user's Enzo folder stay."""
-    gone, _loose = await s.store.erase_trashed(conversation_id)
+#: How long a delete waits for a helper to finish a step it already began (an approved action).
+FINISHING_S = 20.0
+
+
+async def _erase(
+    s: ConversationService, request: Request, conversation_id: uuid.UUID | None
+) -> list[uuid.UUID]:
+    """Chats in the trash, deleted for good with what they kept on disk and the work only they
+    started (see Store.erase_trashed). Memories, people, goals and the files in the user's Enzo
+    folder stay. Helpers and workflow runs still at work stop first, each after the step it is
+    in: nothing is cut off in the middle of an approved action. That can take a while, so only
+    the chats in the trash now go, and only if they are still there."""
+    chats = await s.store.trashed_ids(conversation_id)
+    work = await _stop_owned(s, request, chats)
+    gone, _loose = await s.store.erase_trashed(chats)
+    # A chat taken back out of the trash meanwhile keeps its helpers' chats.
+    theirs = [c for c in work if await s.store.conversation(c) is None] if gone else []
+    await s.deleted([*gone, *theirs])
     stored = s.outputs.root if s.outputs is not None else None
     await remove_pending(s.store, stored=stored, images=s.images, now=datetime.now(UTC))
     if gone:
         log.info("trash.erased", extra={"chats": len(gone)})
     return gone
+
+
+async def _stop_owned(
+    s: ConversationService, request: Request, chats: list[uuid.UUID]
+) -> tuple[uuid.UUID, ...]:
+    """Stop what only ``chats`` started, and wait for any step it is in to finish. A helper may
+    have asked another meanwhile, so it looks again until nothing new is at work. Returns the
+    chats of those helpers, which go too."""
+    flows = getattr(request.app.state, "workflows", None)
+    helpers = s.planner if isinstance(s.planner, Subagents) else None
+    for _ in range(3):
+        owned = await s.store.owned_work(chats)
+        # Also a helper an earlier try stopped: it is closed, but its last step may still run.
+        busy = [chat for chat in owned.chats if s.running(chat)]
+        if not owned.open_helpers and not owned.open_runs and not busy:
+            return owned.chats
+        if flows is not None and owned.open_runs:
+            await flows.stop_for_delete(owned.open_runs)
+        if helpers is not None:
+            await helpers.stop_for_delete(owned.open_helpers)
+        for chat in owned.chats:
+            if not await s.finished(chat, FINISHING_S):
+                log.info("trash.waiting", extra={"chats": len(busy)})
+                raise HTTPException(
+                    409,
+                    "A helper this chat started is still finishing a step it was allowed to "
+                    "take. It has stopped and starts nothing new. Try again in a minute.",
+                )
+    raise HTTPException(409, "Work this chat started keeps starting more. Try again in a minute.")
 
 
 def _main_chat(router: APIRouter) -> None:
@@ -557,6 +717,10 @@ async def _guard(
         raise HTTPException(
             409, "Enzo is still finishing the last reply in this chat. Stop it, or wait."
         ) from exc
+    except NotTheSameMessageError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LineFullError as exc:
+        raise HTTPException(429, str(exc)) from exc
     except (CantSeeImagesError, ImageNotFoundError) as exc:
         # Said before sending, and nothing was saved: the message stays with the user (#53).
         raise HTTPException(422, str(exc)) from exc
@@ -661,6 +825,8 @@ def _shown(
     """A stored message for the chat: each tool call carries its step in plain words (#40)
     and how long it took (#49)."""
     out = message.model_dump(mode="json")
+    if joined(message):  # sent while Enzo worked: it did not start a turn (ADR 0117)
+        out["joined"] = True
     for part, raw in zip(message.parts, out["parts"], strict=True):
         if isinstance(part, ToolCall):
             raw["label"] = label(part)
@@ -695,6 +861,32 @@ async def _used_after(
         return None
 
 
+def _line_event(event: Began | Joined | TakenBack | AlreadyAnswered) -> ServerSentEvent:
+    """What became of a message that waited in the line (ADR 0117)."""
+    match event:
+        case Began(turn=turn, messages=messages, origin=origin, text=text, images=images):
+            data = {
+                "turn": str(turn),
+                "messages": [str(m) for m in messages],
+                "origin": origin,
+                "text": text,
+                "images": list(images),
+            }
+            return ServerSentEvent(event="began", data=data)
+        case Joined(message=message, turn=turn, text=text, images=images):
+            data = {
+                "message": str(message),
+                "turn": str(turn),
+                "text": text,
+                "images": list(images),
+            }
+            return ServerSentEvent(event="joined", data=data)
+        case TakenBack():
+            return ServerSentEvent(event="taken_back", data={})
+        case AlreadyAnswered():  # the app reads the chat again
+            return ServerSentEvent(event="answered", data={})
+
+
 def _sse(  # noqa: PLR0911 - one return per event kind
     event: ServiceEvent,
     delivery: Delivery | None = None,
@@ -705,6 +897,8 @@ def _sse(  # noqa: PLR0911 - one return per event kind
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
+        case Began() | Joined() | TakenBack() | AlreadyAnswered():
+            return _line_event(event)
         case TextDelta(text=text):
             return ServerSentEvent(event="text", data={"text": text})
         case ToolStarted(call=call, label=label):
@@ -801,6 +995,9 @@ def _sse(  # noqa: PLR0911 - one return per event kind
         case BrowserInUse(site=site):
             # "Enzo is using your browser: <site>"; null when the browser closed (ADR 0027).
             return ServerSentEvent(event="browser", data={"site": site})
+        case StepSays(call_id=call_id, label=label):
+            # A running step's words changed: it waits in line, or its turn came (ADR 0118).
+            return ServerSentEvent(event="tool_label", data={"id": call_id, "label": label})
         case ComputerInUse(app=app):
             # "Enzo is using your computer: <app>"; null when it stopped (ADR 0035).
             return ServerSentEvent(event="computer", data={"app": app})

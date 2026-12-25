@@ -121,6 +121,8 @@ class PersonFact:
     other_name: str | None = None
     holder_name: str | None = None
     birthday: Birthday | None = None
+    #: What they cannot eat or take, or a medical or access need (ADR 0121).
+    safety: bool = False
 
     def line(self) -> str:
         """The fact as its line says it: "Likes: dark chocolate", "Sister of: Sam"."""
@@ -195,3 +197,19 @@ class Person:
     def tie_words(self, fact: PersonFact) -> str:
         """A tie either way, as a sentence: "Priya is Sam's sister"."""
         return f"{fact.holder_name} is {fact.other_name}'s {fact.text}"
+
+
+#: How the people part of a message starts (``enzo.people.recall``). Forgetting a person or a
+#: fact finds its lines under this heading in saved chats and takes them out.
+PEOPLE_HEADING = "People this message is about, from Enzo's records:"
+
+
+def person_line_start(person_id: int) -> str:
+    """How a person's record starts in that part (``- #3 Priya``)."""
+    return f"- #{person_id} "
+
+
+def fact_marks(fact_id: int) -> tuple[str, str]:
+    """How a fact's number shows on its line: ``(#12; …)`` on its holder, ``(#12, on …)`` on
+    the other side of a tie."""
+    return (f"(#{fact_id};", f"(#{fact_id},")

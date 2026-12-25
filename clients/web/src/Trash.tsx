@@ -1,6 +1,7 @@
 import { reasonOf, type TrashClient } from "@enzo/chat";
 import type { TrashedChat } from "@enzo/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { forgetChat } from "./draftStore.ts";
 import { ago } from "./Feed.tsx";
 
 /** The safe answer, focused as the question opens: a stray Enter or Space keeps the chat. */
@@ -72,11 +73,14 @@ export function DeletedChats({
   const erase = (c: TrashedChat) =>
     act(async () => {
       await client.deleteForever(c.id);
+      forgetChat(c.id); // its unsent draft goes with it (case A7)
       return `Deleted “${title(c)}” forever.`;
     }, "Couldn't delete it");
   const empty = () =>
     act(async () => {
+      const gone = chats ?? [];
       const n = await client.emptyTrash();
+      for (const c of gone) forgetChat(c.id);
       return `Deleted ${n} ${n === 1 ? "chat" : "chats"} forever.`;
     }, "Couldn't empty the trash");
 
@@ -91,14 +95,13 @@ export function DeletedChats({
         <summary>What stays?</summary>
         <p className="muted">
           <strong>Gone:</strong> the chat's messages, its long texts, what Enzo kept from it to
-          search, and pictures no other chat shows.
+          search, pictures no other chat shows, and the helpers and workflow runs it started.
         </p>
         <p className="muted">
           <strong>Stays:</strong> memories, people, goals, scheduled tasks, watches, ideas, tracked
-          items, Home panels, Library files, helpers' work and workflow runs started from it,
-          privacy rules you set in it for every chat, what Enzo spent, and pictures any of these
-          name. Earlier backups keep the whole chat, and the database may hold deleted text on disk
-          for a while.
+          items, Home panels, Library files, privacy rules you set in it for every chat, what Enzo
+          spent, and pictures any of these name. Earlier backups keep the whole chat, and the
+          database may hold deleted text on disk for a while.
         </p>
       </details>
       {said && <p role="status">{said}</p>}

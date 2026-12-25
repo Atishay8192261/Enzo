@@ -28,6 +28,8 @@ from pptx.shapes.group import GroupShape
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from enzo.tools.files import decoded
+
 #: Larger files are not read (a 30 MB PDF is already hundreds of pages).
 MAX_DOCUMENT_BYTES = 30_000_000
 #: A .docx whose parts add up to more than this once unpacked is refused (a zip bomb).
@@ -94,7 +96,11 @@ def document_text(path: Path) -> DocumentText:
         return pptx_text(data, path.name)
     if kind == "html":
         return _html_text(data, path.name)
-    return DocumentText(title=None, text=data.decode("utf-8", errors="replace"), pages=None)
+    try:
+        text = decoded(data)
+    except UnicodeDecodeError:
+        text = data.decode("utf-8", errors="replace")
+    return DocumentText(title=None, text=text, pages=None)
 
 
 def pdf_text(data: bytes, name: str = "the PDF") -> DocumentText:

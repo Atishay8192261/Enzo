@@ -216,7 +216,7 @@ async def test_a_result_is_left_out_even_when_its_connector_went_away_mid_turn(
     router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
     svc = ConversationService(store, router, registry)
     chat = await store.create_conversation("main")
-    async for _ in await svc.send(chat, "coffee near me?", origin="schedule", background=True):
+    async for _ in await svc.send(chat, "coffee near me?", origin="schedule"):
         pass
     assert registry.all() == []
     assert HOURS in _seen(brain, 2)

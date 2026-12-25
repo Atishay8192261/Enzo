@@ -49,6 +49,9 @@ class Fact:
     imported_from: str | None = None
     #: Kept and found by search, never recalled unasked (ADR 0094).
     quiet: bool = False
+    #: Why it comes with every message (ADR 0121, ``always.why_sent``); None: only when a message
+    #: is about it.
+    always: Literal["safety", "diet", "self", "manner"] | None = None
 
 
 def same_key(text: str) -> str:
@@ -70,3 +73,13 @@ def provenance(fact: Fact) -> str:
     if fact.chat:
         parts.append(f"in “{fact.chat}”")
     return ", ".join(parts)
+
+
+#: How the memories recalled for a message start, in the part that rides with it (ADR 0007).
+#: Forgetting a memory finds its line under this heading in saved chats and takes it out.
+MEMORY_HEADING = "Relevant memory from Enzo's records:"
+
+
+def memory_line_start(memory_id: int) -> str:
+    """How a recalled memory's line starts (``- #12 Prefers aisle seats …``)."""
+    return f"- #{memory_id} "

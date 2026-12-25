@@ -84,6 +84,18 @@ KEY_FILE = "backup.key"
 ACCOUNTS_NOTE = (
     "Accounts and saved website logins are not in the backup: add them again after a restore."
 )
+#: Where Enzo backs itself up before a new version changes the database (ADR 0068): inside the
+#: usual folder, so `enzo backup --keep` never removes these and these never remove the user's.
+BEFORE_UPDATES = "before-updates"
+#: How many of those stay: the one just made and the one before it.
+KEEP_BEFORE_UPDATES = 2
+#: Where the daily ones go, and how many stay (ADR 0124).
+AUTOMATIC = "automatic"
+KEEP_AUTOMATIC = 3
+#: Those together may take at most this share of the free room: nobody asked for them.
+AUTOMATIC_SHARE = 0.1
+#: Room left free beyond what the backup needs, so it never fills the drive.
+SPARE = 50 * 1024 * 1024
 
 
 class BackupError(Exception):
@@ -170,6 +182,135 @@ def _notes_note(count: int, *, after_restore: bool) -> str:
 
 def default_folder() -> Path:
     return Path.home() / "Enzo-backups"
+
+
+def before_updates_folder() -> Path:
+    return default_folder() / BEFORE_UPDATES
+
+
+def automatic_folder() -> Path:
+    return default_folder() / AUTOMATIC
+
+
+def newest_before_update() -> Path | None:
+    """The newest backup Enzo made by itself before an update, or None."""
+    return newest_in(before_updates_folder())
+
+
+def newest_in(folder: Path) -> Path | None:
+    if not folder.is_dir():
+        return None
+    found = sorted(
+        (p.stat().st_mtime, p.name, p)
+        for p in folder.iterdir()
+        if p.is_file() and NAME.fullmatch(p.name)
+    )
+    return found[-1][2] if found else None
+
+
+def before_update(url: str, folders: Folders, *, to: Path | None = None) -> Made | None:
+    """When this Enzo is about to change a database an older Enzo made (it has migrations the
+    database lacks), back it up first, as `enzo backup` does, into ``~/Enzo-backups/
+    before-updates``, keeping the last two there. None when the migrations will change nothing.
+    Raises :class:`BackupError`, having changed nothing, when there is too little room or the
+    backup fails: the database must not change without a copy to go back to."""
+    if not _behind(url):
+        return None
+    target = _own_folder(to or before_updates_folder())
+    need = _needs(url, folders, target)
+    free = shutil.disk_usage(target).free
+    if free < need + SPARE:
+        msg = (
+            f"Enzo {__version__} changes its database on this start and backs it up first, but"
+            f" {shown(target)} has {_size(free)} free and the backup needs about"
+            f" {_size(need + SPARE)}. Nothing was changed. Free some space, then start Enzo again."
+        )
+        raise BackupError(msg)
+    try:
+        return make(url, folders, to=target, keep=KEEP_BEFORE_UPDATES)
+    except (BackupError, OSError) as e:
+        msg = (
+            f"Enzo {__version__} changes its database on this start and backs it up first, but"
+            f" the backup failed: {e} Nothing was changed."
+        )
+        raise BackupError(msg) from e
+
+
+def automatic(url: str, folders: Folders, *, to: Path | None = None) -> Made:
+    """The backup Enzo makes by itself each day (``enzo.auto_backup``), keeping the last few.
+    Raises :class:`BackupError` when they would take too much of the drive's free room."""
+    target = _own_folder(to or automatic_folder())
+    for path in target.iterdir():  # only one runs at a time here: these are of one that was killed
+        if PARTIAL.fullmatch(path.name):
+            path.unlink(missing_ok=True)
+    need = KEEP_AUTOMATIC * _needs(url, folders, target)
+    free = shutil.disk_usage(target).free
+    if need > free * AUTOMATIC_SHARE:
+        msg = (
+            f"The last {KEEP_AUTOMATIC} daily backups could take {_size(need)}, and this drive has"
+            f" {_size(free)} free. Run `enzo backup --to` with a folder on a bigger drive."
+        )
+        raise BackupError(msg)
+    return make(url, folders, to=target, keep=KEEP_AUTOMATIC)
+
+
+def _own_folder(folder: Path) -> Path:
+    """A folder inside ``~/Enzo-backups``, both private: made only as a parent, everyone on the
+    computer could open the outer one."""
+    if folder.parent == default_folder() and not default_folder().exists():
+        _folder(default_folder())
+    return _folder(folder.expanduser().resolve())
+
+
+def _needs(url: str, folders: Folders, target: Path) -> int:
+    """The most a backup can take: the database and the files, before they are packed."""
+    return _database_bytes(url) + sum(p.stat().st_size for p, _ in _listing(folders, target)[0])
+
+
+def _behind(url: str) -> bool:
+    """Whether the database has a migration this Enzo knows that is not its newest. A new
+    database (no migration yet) and one a newer Enzo made are not: the first holds nothing yet,
+    the second is refused before anything runs (``enzo.store.migrate``)."""
+    current = _migration_if_any(url)
+    if current is None:
+        return False
+    config = Config()
+    config.set_main_option("script_location", str(resources.files("enzo") / "migrations"))
+    scripts = ScriptDirectory.from_config(config)
+    try:
+        known = scripts.get_revision(current) is not None
+    except CommandError:
+        return False
+    return known and current not in scripts.get_heads()
+
+
+def _migration_if_any(url: str) -> str | None:
+    async def read() -> str | None:
+        engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
+        try:
+            async with engine.connect() as conn:
+                if await conn.scalar(text("SELECT to_regclass('public.alembic_version')")) is None:
+                    return None
+                row = (await conn.execute(text("SELECT version_num FROM alembic_version"))).first()
+                return None if row is None else str(row[0])
+        finally:
+            await engine.dispose()
+
+    with plainly(url):
+        return asyncio.run(read())
+
+
+def _database_bytes(url: str) -> int:
+    async def read() -> int:
+        engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
+        try:
+            async with engine.connect() as conn:
+                size = await conn.scalar(text("SELECT pg_database_size(current_database())"))
+                return int(size or 0)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
 
 
 def make(
@@ -997,6 +1138,11 @@ def _token(url: str) -> str | None:
             await engine.dispose()
 
     return asyncio.run(read())
+
+
+def size_words(size: int) -> str:
+    """A file's size as people read it (12.3 MB)."""
+    return _size(size)
 
 
 def _size(size: int) -> str:

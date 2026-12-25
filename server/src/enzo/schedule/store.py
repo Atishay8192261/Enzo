@@ -11,7 +11,7 @@ run is recorded when it ends; the next run never starts on top of one still goin
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -509,7 +509,7 @@ class Schedule:
                 out.append(TaskStart(_job(row), due, now - due > LATE_AFTER, row.runs))
         return out
 
-    async def finish_run(
+    async def finish_run(  # noqa: PLR0913 - one run's end, keyword-only
         self,
         job_id: int,
         *,
@@ -517,9 +517,15 @@ class Schedule:
         late: bool,
         outcome: Outcome,
         summary: str,
+        outage: bool = False,
+        cut: bool = False,
         now: datetime | None = None,
     ) -> TaskEnd:
-        """Record how a task run went; stop the task when its stop was met or it keeps failing."""
+        """Record how a task run went; stop the task when its stop was met or it keeps failing.
+        ``outage``: no model could answer (no internet, a limit, signed out; ADR 0122). That is
+        not the task's failure: it counts neither toward stopping it nor as one of its runs.
+        ``cut``: Enzo closed during the run. No failure of the task's either, but the run is
+        used: what it did stays done."""
         now = now or datetime.now(UTC)
         async with self._sessions.begin() as session:
             row = await session.get(JobRow, job_id, with_for_update=True)
@@ -527,7 +533,11 @@ class Schedule:
                 msg = f"no task {job_id}"
                 raise KeyError(msg)
             row.running_since = None
-            row.failures = row.failures + 1 if outcome == "failed" else 0
+            if outage:
+                _give_back(row, now)
+            else:
+                failed = row.failures + 1 if outcome == "failed" else 0
+                row.failures = row.failures if cut else failed
             active = row.status == "active"
             if active and (outcome == "finished" or row.failures >= MAX_FAILURES):
                 row.status, row.next_run_at = "done", None
@@ -555,26 +565,37 @@ class Schedule:
         )
         return end
 
-    async def recover(self, now: datetime | None = None) -> list[TaskEnd]:
-        """After a restart: a run that was going when Enzo stopped is recorded as failed."""
+    async def recover(
+        self,
+        now: datetime | None = None,
+        unsure: Mapping[uuid.UUID, str] | None = None,
+    ) -> list[TaskEnd]:
+        """After a restart: a run that was going when Enzo stopped is recorded as failed.
+        ``unsure``: by chat, that it was in the middle of an action (ADR 0116)."""
         async with self._sessions() as session:
-            ids = list(
-                await session.scalars(select(JobRow.id).where(JobRow.running_since.is_not(None)))
+            rows = await session.execute(
+                select(JobRow.id, JobRow.running_since, JobRow.next_run_at, JobRow.chat_id).where(
+                    JobRow.running_since.is_not(None)
+                )
             )
-            starts = {
-                i: await session.scalar(select(JobRow.running_since).where(JobRow.id == i))
-                for i in ids
-            }
+            cut = rows.all()
         ended = []
-        for job_id, since in starts.items():
+        for job_id, since, again, chat in cut:
+            if chat is not None and unsure and chat in unsure:
+                summary = unsure[chat]
+            elif again is not None:
+                summary = "Enzo stopped while this run was going; the next run will try again."
+            else:
+                summary = "Enzo stopped while this run was going, and it was the last one."
             ended.append(
                 await self.finish_run(
                     job_id,
                     due_at=since or now or datetime.now(UTC),
                     late=False,
                     outcome="failed",
-                    summary="Enzo stopped while this run was going; the next run will try again.",
+                    summary=summary,
                     now=now,
+                    cut=True,
                 )
             )
         return ended
@@ -647,6 +668,18 @@ def _advance(row: JobRow, now: datetime) -> None:
         row.status, row.next_run_at = "done", None
     else:
         row.next_run_at = nxt
+
+
+def _give_back(row: JobRow, now: datetime) -> None:
+    """A repeating task's run that no model answered is not one of its ``max_runs``; when it was
+    the last one, the task goes on (unless its last day has passed)."""
+    if row.repeat == "once":
+        return
+    row.runs -= 1
+    if row.status == "done":  # its end came as this run started; a cancelled one stays cancelled
+        row.runs -= 1  # _advance adds one again
+        row.status = "active"
+        _advance(row, now)
 
 
 def _words(text: str | None, empty: str) -> str:

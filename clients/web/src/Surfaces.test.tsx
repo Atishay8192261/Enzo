@@ -30,6 +30,7 @@ import type {
   AgentEvent,
   Card,
   ChatSummary,
+  Connector,
   Conversation,
   FeedItem,
   FoundFile,
@@ -374,6 +375,7 @@ function client(overrides: Partial<Client> = {}): Client {
     memories: vi.fn(async () => ({ memories: [], file: null })),
     forgetMemory: vi.fn(),
     setMemoryQuiet: vi.fn(),
+    setMemoryAlways: vi.fn(),
     readImport: vi.fn(),
     saveImport: vi.fn(),
     playbook: vi.fn(),
@@ -1678,6 +1680,33 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     expect(setMemoryQuiet).toHaveBeenLastCalledWith(5, false);
   });
 
+  it("says which facts are always in mind, and takes one off and puts it back", async () => {
+    const nuts = { ...KNEE, id: 6, text: "Is allergic to nuts.", always: "safety" as const };
+    const setMemoryAlways = vi.fn(async (_id: number, always: boolean) => ({
+      ...nuts,
+      always: always ? ("safety" as const) : null,
+    }));
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, nuts], file: null })),
+        setMemoryAlways,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    const row = (await within(list).findByText("Is allergic to nuts.")).closest("li");
+    const knee = within(list).getByText("Saw Dr. Lee about my knee.").closest("li");
+    if (!row || !knee) throw new Error("rows missing");
+    expect(within(row).getByText("always in mind")).toBeTruthy();
+    expect(within(knee).queryByRole("button", { name: /lways/ })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Not always" }));
+    await waitFor(() => expect(within(row).queryByText("always in mind")).toBeNull());
+    expect(setMemoryAlways).toHaveBeenLastCalledWith(6, false);
+    fireEvent.click(within(row).getByRole("button", { name: "Always" }));
+    await within(row).findByText("always in mind");
+    expect(setMemoryAlways).toHaveBeenLastCalledWith(6, true);
+  });
+
   it("deletes a memory only after asking, the way /forget does", async () => {
     const forgetMemory = vi.fn(async (_id: number) => {});
     const sister = { ...KNEE, id: 5, text: "Priya is my sister." };
@@ -1697,7 +1726,9 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     expect(forgetMemory).not.toHaveBeenCalled();
     const ask = within(list).getByRole("group", { name: "Delete Saw Dr. Lee about my knee.?" });
     // Typed in, not from a chat: no word about a chat.
-    expect(within(ask).getByText("Delete it for good?")).toBeTruthy();
+    expect(ask.querySelector("span")?.textContent).toBe(
+      "Delete it for good? Enzo's past replies keep their own words.",
+    );
     const yes = within(ask).getByRole("button", { name: "Delete" });
     expect(yes.classList.contains("danger")).toBe(true);
     // Keep keeps it.
@@ -1735,7 +1766,7 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     );
     const ask = within(list).getByRole("group", { name: "Delete Saw Dr. Lee about my knee.?" });
     expect(ask.querySelector("span")?.textContent).toBe(
-      "Delete it for good? The chat it came from stays.",
+      "Delete it for good? The chat it came from stays. Enzo's past replies keep their own words.",
     );
   });
 
@@ -2481,21 +2512,26 @@ describe("Connectors", () => {
       detail: null,
       tools: [],
     };
-    const preview = {
+    const notion = {
+      ...linear,
       name: "notion",
       label: "Notion",
-      tools: [{ name: "search", title: "Search pages.", changes: false }],
+      where: "https://mcp.notion.com/mcp",
+      tools: [
+        { name: "search", title: "Search pages.", changes: false },
+        { name: "create", title: "Create a page.", changes: true },
+      ],
     };
+    let saved: Connector[] = [linear];
     const startConnectorSignIn = vi.fn(async () => ({ login_id: "l1", url: "http://x/auth" }));
-    const connectorSignIn = vi.fn(async () => ({
-      status: "connected" as const,
-      message: null,
-      preview,
-    }));
-    const addConnector = vi.fn(async () => ({ ...linear, name: "notion", label: "Notion" }));
+    const connectorSignIn = vi.fn(async () => {
+      saved = [linear, notion];
+      return { status: "connected" as const, message: null, preview: null, added: notion };
+    });
+    const addConnector = vi.fn();
     const panel = await openSettings(
       client({
-        connectors: vi.fn(async () => [linear]),
+        connectors: vi.fn(async () => saved),
         startConnectorSignIn,
         connectorSignIn,
         addConnector,
@@ -2519,20 +2555,16 @@ describe("Connectors", () => {
     expect(tab.opener).toBeNull();
     await waitFor(() => expect(tab.location.href).toBe("http://x/auth")); // no link to copy
     open.mockRestore();
-    expect(startConnectorSignIn).toHaveBeenCalledWith({
-      name: "notion",
-      url: "https://mcp.notion.com/mcp",
-      sign_in: true,
-    });
-    // The same preview as typing it in: nothing is saved until Add.
-    fireEvent.click(await within(panel).findByRole("button", { name: "Add Notion" }));
-    await waitFor(() =>
-      expect(addConnector).toHaveBeenCalledWith(
-        { name: "notion", url: "https://mcp.notion.com/mcp", sign_in: true, login_id: "l1" },
-        null,
-        ["search"],
-      ),
+    expect(startConnectorSignIn).toHaveBeenCalledWith(
+      { name: "notion", url: "https://mcp.notion.com/mcp", sign_in: true },
+      { add: true },
     );
+    // Nothing more to press: it is there, and says what it may do (ADR 0120).
+    await within(panel).findByText(
+      "Connected Notion: 2 tools. Anything that changes something asks you first.",
+    );
+    expect(await within(panel).findByRole("button", { name: "Remove Notion" })).toBeTruthy();
+    expect(addConnector).not.toHaveBeenCalled();
   });
 
   it("offers one click to sign in again when a sign-in ended", async () => {
@@ -2675,12 +2707,18 @@ describe("Ideas and the main chat (ADR 0059)", () => {
   });
 
   it("lists ideas with Enzo's reasons, keeps a typed one, and starting one fills a new chat's box", async () => {
-    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => ({
-      ...suggested,
-      id,
-      status,
-    }));
-    const addIdea = vi.fn(async (text: string) => ({ ...IDEA, id: 9, text }));
+    // As the gateway does: each change shows in the next read, which the page makes after it.
+    let open = [suggested, IDEA];
+    const ideas = vi.fn(async () => open);
+    const closeIdea = vi.fn(async (id: number, status: "started" | "dismissed") => {
+      open = open.filter((i) => i.id !== id);
+      return { ...suggested, id, status };
+    });
+    const addIdea = vi.fn(async (text: string) => {
+      const kept = { ...IDEA, id: 9, text };
+      open = [kept, ...open];
+      return kept;
+    });
     let made = 0;
     const createConversation = vi.fn(async () => ({
       id: `c-${++made}`,
@@ -2692,7 +2730,7 @@ describe("Ideas and the main chat (ADR 0059)", () => {
       <App
         client={client({
           home: async () => walk.ideasHome([suggested]),
-          ideas: async () => [suggested, IDEA],
+          ideas,
           closeIdea,
           addIdea,
           createConversation,
@@ -2714,8 +2752,10 @@ describe("Ideas and the main chat (ADR 0059)", () => {
     expect(await within(panel).findByText("Visit the glass museum")).toBeTruthy();
     expect(addIdea).toHaveBeenCalledWith("Visit the glass museum");
 
+    const reads = ideas.mock.calls.length;
     fireEvent.click(within(panel).getByRole("button", { name: "Dismiss: Learn the cello" }));
     await waitFor(() => expect(closeIdea).toHaveBeenCalledWith(1, "dismissed"));
+    await waitFor(() => expect(ideas.mock.calls.length).toBeGreaterThan(reads)); // read again
     await waitFor(() => expect(within(panel).queryByText("Learn the cello")).toBeNull());
 
     fireEvent.click(

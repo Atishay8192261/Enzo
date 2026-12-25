@@ -253,6 +253,11 @@ jobs:
           ENZO_GOOGLE_CLIENT_ID: ${{ secrets.ENZO_GOOGLE_CLIENT_ID }}
           ENZO_GOOGLE_CLIENT_SECRET: ${{ secrets.ENZO_GOOGLE_CLIENT_SECRET }}
         run: python3 .github/release/pin_sign_in.py
+      - name: Check the GitHub App's client secret with GitHub, and put it in the package (or stop)
+        if: github.ref_type == 'tag'
+        env:
+          ENZO_GITHUB_CLIENT_SECRET: ${{ secrets.ENZO_GITHUB_CLIENT_SECRET }}
+        run: python3 .github/release/pin_github_secret.py
       - name: Build
         working-directory: server
         run: uv build --out-dir ../dist/python
@@ -396,6 +401,68 @@ jobs:
         run: |
           "$(uv tool dir --bin)/enzo" doctor | tee doctor.txt
           grep -q "Enzo's portable build" doctor.txt
+
+  update:
+    name: update from 0.4.1 with data in it (${{ matrix.os }})
+    needs: [version, package, model]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python
+          path: dist/python
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: install
+          path: dist/install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tui-all
+          path: mirror/v${{ needs.version.outputs.version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pgvector-*
+          path: mirror/v${{ needs.version.outputs.version }}
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: model
+          path: mirror/v${{ needs.version.outputs.version }}
+      - name: Enzo 0.4.1, as people have it now
+        run: curl -fsSL https://github.com/Atishay8192261/Enzo/releases/download/v0.4.1/install.sh | sh
+      - name: A throwaway vault key (the same for every start below)
+        run: |
+          key=$("$(uv tool dir --bin)/enzo-server" --new-vault-key)
+          echo "::add-mask::$key"
+          echo "ENZO_VAULT_KEY=$key" >> "$GITHUB_ENV"
+      - name: A chat, memories, a person and a repeating task go in
+        run: |
+          "$(uv tool dir --bin)/enzo" --version | grep "enzo 0.4.1"
+          "$(uv tool dir)/enzo-agent/bin/python" .github/release/rehearse_update.py seed
+      - name: The update, with this build's install.sh
+        run: |
+          sed "s/^RELEASE=\"\"\$/RELEASE=\"$VERSION\"/" install.sh > "$RUNNER_TEMP/install.sh"
+          UV_FIND_LINKS="$PWD/dist/python" \
+            ENZO_CONSTRAINTS="$PWD/dist/install/enzo-constraints.txt" \
+            ENZO_REQUIREMENTS="$PWD/dist/install/enzo-requirements.txt" sh "$RUNNER_TEMP/install.sh"
+          "$(uv tool dir --bin)/enzo" --version | grep "enzo $VERSION"
+      - name: Everything is still there, and a backup was made first
+        run: |
+          (cd mirror && python3 -m http.server 8899 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 1
+          ENZO_RELEASE_BASE=http://127.0.0.1:8899 \
+          "$(uv tool dir)/enzo-agent/bin/python" .github/release/rehearse_update.py check
 
   github-release:
     name: GitHub release

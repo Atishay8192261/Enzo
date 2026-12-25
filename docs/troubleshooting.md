@@ -24,6 +24,10 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 | --- | --- |
 | On 0.4.0: `enzo update` prints `Nothing to upgrade`, a hint that `enzo-agent is pinned to 0.4.0`, then `Enzo 0.4.0 is already the latest.` | The 0.4.0 installer pinned that version for uv, so `enzo update` and the apps' Update button can't move past it. Run the curl install command again, once. Your chats and settings stay. From 0.4.1 on, `enzo update` installs the new version itself (in the code and its tests; not tried live yet, as there is no newer release). |
 | `Enzo 0.4.0 is already the latest.` on a newer install | You have the newest release. |
+| `Enzo 0.4.2 changes its database on this start: backed it up first to ~/Enzo-backups/before-updates/…` | Nothing to do. From 0.4.2 on, a new version copies the database before it changes it, and keeps the last two of these copies. Your own backups in `~/Enzo-backups` are never removed by this. |
+| `… changes its database on this start and backs it up first, but … Nothing was changed.` | The copy could not be made (too little room, or the backup failed for the reason it names), so Enzo did not change the database or start. Free some space, then start Enzo again. |
+| On 0.4.1: `Can't locate revision identified by '0043'` (or another number) | You went back to 0.4.1 after a newer Enzo changed the database, and 0.4.1 can't read it. Nothing was changed. Run the curl install command again to get the newest Enzo, and it opens your data as before. **Not tested on a Mac.** |
+| `A newer Enzo changed this database, so Enzo … can't open it.` | The same, said plainly by 0.4.2 and later. Run the curl install command again. It names the copy made before the update, if there is one. |
 
 ## Starting
 
@@ -47,7 +51,20 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 | `✗ Search by meaning: off, because Enzo runs on the Intel (x86_64) build of Python under Rosetta…` | On an Apple Silicon Mac, run `enzo update`. It moves Enzo to a native Python and keeps your data. **Not tested.** |
 | `✗ Port 8787 is used by another program: close it or set ENZO_PORT.` | See Starting, above. |
 | `✗ Connector <name>: … Fix it, then: /connectors check <name>` | One of your own connectors stopped working. Fix what the line says, then run the check it names in the app. **Not tested.** |
+| `· Commands: no sandbox on this computer…` | Commands Enzo runs are normally kept to your Enzo folder and what they name (ADR 0118). An older Linux, or a container that blocks Landlock, can't do that: read each command on its card with that in mind. **Not tested.** |
 | `· Desktop apps: no screen here (a server)…` | Normal on a server. Enzo uses desktop apps only where there is a screen. |
+
+## Commands
+
+| You see | What to do |
+| --- | --- |
+| `The sandbox kept the command from: <path>` | The command tried to use something its card did not list. Ask Enzo to run it again with that path in the command, if you want it to. |
+| `The sandbox kept the command off the network.` | Ask Enzo to run it with internet access, or with access to programs on this computer (a local database). The card then says so. |
+| A card that says `That is hidden` | The command wants to read a file that programs hide, because it holds settings and sometimes keys. Look at the path, and say yes only if you know what is in it. |
+| `waits for a free place: number 2 in line` | As many commands run at once as this computer has processors (2 to 8), and two while it is low on memory. It starts by itself; Stop takes it out of the line. |
+| `stopped: it used more than 4 GB of memory` | One command may use a quarter of this computer's memory. Ask for the work in smaller parts. |
+| `stopped: it had nearly filled the disk` | Less than 1 GB was free and the command had taken it. Free some space and ask again. |
+| A card that says `outside the sandbox` | The command failed in the sandbox and can now reach everything on your computer. Docker, Homebrew and `git push` with your SSH key need that. Approve it only if you would type it yourself. |
 
 ## Model accounts
 

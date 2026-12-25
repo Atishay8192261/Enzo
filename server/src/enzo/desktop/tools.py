@@ -297,6 +297,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         timeout_s=30,
         untrusted_output=True,
         activity=lambda _a: "Reading the window",
+        reads=True,
     )
     async def computer_read(args: ReadParams) -> ScreenView:
         t = task()
@@ -678,6 +679,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         timeout_s=30,
         untrusted_output=True,
         activity=lambda _a: "Looking at the screen",
+        reads=True,
     )
     async def computer_look(_args: NoParams) -> Look:
         t = task()

@@ -26,15 +26,16 @@ import {
   type ImagesClient,
   type ImportClient,
   isDocument,
+  JOINED,
   type LibraryClient,
   type LoginsClient,
   type MediaClient,
   type MemoryClient,
+  type Outbox,
   type PersonaClient,
   type PlaybooksClient,
   type ProjectsClient,
   type QuietClient,
-  queuedText,
   type RunningClient,
   reasonOf,
   type SpendingClient,
@@ -44,14 +45,15 @@ import {
   useChat,
   userText,
 } from "@enzo/chat";
-import type {
-  DeliveredFile,
-  FoundFile,
-  GatewayClient,
-  HomeOpens,
-  ImageSource,
-  Playbook,
-  UploadedImage,
+import {
+  type DeliveredFile,
+  type FoundFile,
+  type GatewayClient,
+  GatewayError,
+  type HomeOpens,
+  type ImageSource,
+  type Playbook,
+  type UploadedImage,
 } from "@enzo/sdk";
 import {
   type ClipboardEvent,
@@ -74,6 +76,17 @@ import { ChatMenu } from "./ChatMenu.tsx";
 import { Connectors } from "./Connectors.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { type ControlClient, TakeControl } from "./Control.tsx";
+import {
+  clearUnsent,
+  forgetAll,
+  keepUnsent,
+  loadDraft,
+  peekUnsent,
+  prune,
+  received,
+  type SavedDraft,
+  saveDraft,
+} from "./draftStore.ts";
 import { Feedback } from "./Feedback.tsx";
 import { Files, saveFile } from "./Files.tsx";
 import { FirstRun, SignedOut } from "./FirstRun.tsx";
@@ -116,6 +129,7 @@ import { DeletedChats } from "./Trash.tsx";
 import { takeHandoff, UpdateCard, type UpdateClient, useUpdate } from "./Update.tsx";
 import { Used } from "./Used.tsx";
 import { VoiceButton, type VoiceClient } from "./Voice.tsx";
+import { Waiting } from "./Waiting.tsx";
 import {
   CHATS_MOST,
   CHATS_PAGE,
@@ -202,6 +216,63 @@ interface Draft {
 }
 type DraftText = Pick<Draft, "text" | "chosen">;
 const BLANK: Draft = { text: "", attached: [], docs: [], chosen: [] };
+
+/** What of a draft is kept in the browser (case A7): only what the gateway already holds. */
+function toSaved(d: Draft): SavedDraft {
+  return {
+    text: d.text,
+    chosen: d.chosen,
+    images: d.attached.flatMap((a) => (a.image ? [a.image] : [])),
+    docs: d.docs.flatMap((x) => (x.file ? [{ name: x.name, file: x.file }] : [])),
+  };
+}
+
+/** Drafts as one, in order, each one's words after the last's (as editing waiting messages). */
+function joined(parts: Draft[]): Draft | null {
+  if (parts.length === 0) return null;
+  let text = "";
+  const chosen: FileReference[] = [];
+  for (const part of parts) {
+    if (!part.text) continue;
+    if (text) text += "\n\n";
+    chosen.push(...part.chosen.map((picked) => ({ ...picked, at: picked.at + text.length })));
+    text += part.text;
+  }
+  return {
+    text,
+    chosen,
+    attached: parts.flatMap((p) => p.attached),
+    docs: parts.flatMap((p) => p.docs),
+  };
+}
+
+/** A message Send handed on stays in this browser until Enzo has it (case A7). */
+const OUTBOX: Outbox = {
+  keep: (chat, { id, text, draft }) =>
+    keepUnsent(chat, {
+      id,
+      sent: text,
+      text: draft.text,
+      chosen: [...draft.chosen],
+      images: draft.images.map(({ image }) => image),
+      docs: (draft.documents ?? []).map((file) => ({ name: file.name, file })),
+    }),
+  received,
+};
+
+function fromSaved(d: SavedDraft, key: () => number): Draft {
+  return {
+    text: d.text,
+    chosen: d.chosen,
+    attached: d.images.map((image) => ({
+      key: key(),
+      name: image.name ?? "",
+      preview: null,
+      image,
+    })),
+    docs: d.docs.map(({ name, file }) => ({ key: key(), name, file })),
+  };
+}
 type Change<T> = T | ((before: T) => T);
 
 /** What can open over the app: Settings, a page of its own, and the small Fork dialog. */
@@ -300,7 +371,7 @@ export function App({
     ScheduledTasksClient &
     SignedInClient &
     Pick<GatewayClient, "finishSetup"> &
-    Partial<Pick<GatewayClient, "setup" | "callMe" | "name">>;
+    Partial<Pick<GatewayClient, "setup" | "callMe" | "name" | "image">>;
 }) {
   // Back from a reload onto a new Enzo (ADR 0054): this tab's chat, and its unsent words.
   const [handoff] = useState(() => {
@@ -308,7 +379,7 @@ export function App({
     if (h?.chat) browserMemory.set(h.chat);
     return h;
   });
-  const chat = useChat(client, browserMemory, "web");
+  const chat = useChat(client, browserMemory, "web", { outbox: OUTBOX });
   const {
     state,
     decide,
@@ -321,11 +392,14 @@ export function App({
     keep,
     pinned,
   } = chat;
-  const { queued, sendOrQueue, unqueue } = chat;
+  const { sendOrQueue, takeBack, reorder, sendAgain, reminded, catchUp } = chat;
+  const waiting = state.waiting;
+  const working = state.status === "streaming";
   // Each chat keeps its own unsent draft: opening another chat (from the feed) never carries
   // the words or files into it, and coming back finds them. An upload finishes into the draft
   // of the chat it started in (it holds the setters of the moment it started).
   // Words handed over before the first chat opened belong to it (see `opened` below).
+  const nextKey = useRef(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
     handoff?.text ? { "": { ...BLANK, text: handoff.text } } : {},
   );
@@ -390,6 +464,91 @@ export function App({
     if (opened === "")
       setDrafts(({ "": first, ...rest }) => (first ? { ...rest, [here]: first } : rest));
   }
+  // A chat's unsent draft comes back after a reload or a closed tab (case A7): read once, the
+  // first time the chat opens in this tab, unless the tab already holds one for it.
+  const [restored, setRestored] = useState<ReadonlySet<string>>(() => new Set());
+  if (here && !restored.has(here)) {
+    setRestored((done) => new Set(done).add(here));
+    const key = () => nextKey.current++;
+    // What Send handed on and Enzo never got comes first, as it was written first. One he did
+    // get, but could not say so before the reload, is in the chat or waits there: not again.
+    const has = new Set([
+      ...waiting.map((w) => w.id),
+      ...state.items.flatMap((x) => (x.role === "user" ? [x.text] : [])),
+    ]);
+    const unsent = peekUnsent(here).filter((m) => !has.has(m.id) && !has.has(m.sent));
+    const kept = drafts[here] ? null : loadDraft(here);
+    if (unsent.length > 0 || kept)
+      setDrafts((all) => {
+        const now = all[here] ?? (kept && fromSaved(kept, key));
+        const back = joined([...unsent.map((m) => fromSaved(m, key)), ...(now ? [now] : [])]);
+        return back ? { ...all, [here]: back } : all;
+      });
+  }
+  // Kept as it changes, every chat's (an upload can finish into a chat left meanwhile). A
+  // temporary chat's never is: it must not outlive the chat. Sending empties the draft, which
+  // forgets it; from then on the message is the send path's to keep.
+  const temporaryChats = useRef(new Set<string>());
+  if (here && state.temporary) temporaryChats.current.add(here);
+  else if (here) temporaryChats.current.delete(here);
+  const kept = useRef<Record<string, Draft>>({});
+  useEffect(() => {
+    for (const [chat, draft] of Object.entries(drafts)) {
+      if (!chat || kept.current[chat] === draft) continue;
+      kept.current[chat] = draft;
+      saveDraft(chat, temporaryChats.current.has(chat) ? null : toSaved(draft));
+    }
+  }, [drafts]);
+  // Read back into the box, they are part of the draft kept above: no longer unsent.
+  const putBack = useRef(new Set<string>());
+  useEffect(() => {
+    for (const chat of restored) {
+      if (putBack.current.has(chat)) continue;
+      putBack.current.add(chat);
+      clearUnsent(chat);
+    }
+  }, [restored]);
+  // A restored picture has no preview yet: read the kept copy back from the gateway.
+  const previewing = useRef(new Set<number>());
+  useEffect(() => {
+    const read = client.image?.bind(client);
+    if (!read) return;
+    for (const a of drafts[here]?.attached ?? []) {
+      if (!a.image || a.preview || previewing.current.has(a.key)) continue;
+      previewing.current.add(a.key);
+      const { key } = a;
+      const chat = here;
+      read(a.image.id)
+        .then((blob) => {
+          const preview = URL.createObjectURL(blob);
+          setDrafts((all) => {
+            const draft = all[chat];
+            if (!draft?.attached.some((x) => x.key === key)) {
+              URL.revokeObjectURL(preview);
+              return all;
+            }
+            const attached = draft.attached.map((x) => (x.key === key ? { ...x, preview } : x));
+            return { ...all, [chat]: { ...draft, attached } };
+          });
+        })
+        .catch(() => {}); // shown by its name; sending still works
+    }
+  }, [client, drafts, here]);
+  // Drafts of chats gone for good (deleted forever, an expired temporary chat) are forgotten
+  // once a start. A chat in the trash keeps its draft, in case it comes back.
+  useEffect(() => {
+    let trash: Promise<Set<string>> | null = null;
+    void prune(async (chat) => {
+      try {
+        await client.conversation(chat);
+        return true;
+      } catch (e: unknown) {
+        if (!(e instanceof GatewayError && e.status === 404)) throw e;
+        trash ??= client.trashedConversations(500).then((all) => new Set(all.map((c) => c.id)));
+        return (await trash).has(chat);
+      }
+    });
+  }, [client]);
   // The chats the user left, newest last, so Back reaches each one and the draft left there.
   const [trail, setTrail] = useState<string[]>([]);
   // Never the chat on screen: the user may have reopened it from the list instead of with Back.
@@ -459,7 +618,6 @@ export function App({
     docs.length === 0 &&
     !speaking;
   const picker = useRef<HTMLInputElement>(null);
-  const nextKey = useRef(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [mode, sky, setMode] = useAppearance();
   const update = useUpdate(client, { leaving: () => ({ chat: here || null, text }) });
@@ -494,7 +652,15 @@ export function App({
     void (async () => {
       while (!stop.signal.aborted) {
         try {
-          for await (const _event of client.events(stop.signal, countFeed)) countFeed();
+          const opened = () => {
+            countFeed();
+            void catchUp(); // what happened in the chat on screen while the stream was away
+          };
+          for await (const event of client.events(stop.signal, opened)) {
+            // A chat's own news: this window follows the one it shows (ADR 0117).
+            if (event.kind === "chat") reminded(event);
+            else countFeed();
+          }
         } catch {
           // the gateway is down or restarting: try again below
         }
@@ -502,7 +668,7 @@ export function App({
       }
     })();
     return () => stop.abort();
-  }, [client, countFeed]);
+  }, [client, countFeed, reminded, catchUp]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const measure = useRef<HTMLTextAreaElement>(null);
   // The bubble menu (Copy, Reply), the open report, and the quote a reply will carry.
@@ -733,13 +899,13 @@ export function App({
   const uploading =
     speaking || attached.some((a) => a.image === null) || docs.some((d) => d.file === null);
   const filled = text.trim() !== "" || attached.length > 0 || docs.length > 0;
-  const submit = (e?: FormEvent) => {
+  const submit = (e?: FormEvent, later = false) => {
     e?.preventDefault();
     const images = attached.flatMap((a) => (a.image ? [{ image: a.image }] : []));
     const files = docs.flatMap((d) => (d.file ? [d.file] : []));
     const value = text.trim();
-    // While Enzo replies, the message waits and goes when the reply ends (ADR 0060).
-    const waits = state.status === "streaming";
+    // While Enzo works, the message joins the job, or waits for its end (ADR 0117).
+    const waits = working || waiting.length > 0;
     if ((!value && images.length === 0 && files.length === 0) || (busy && !waits) || uploading)
       return;
     if (onHomePage) go(placeOf(here)); // sent from Home: the chat it goes to shows
@@ -751,7 +917,7 @@ export function App({
     const quote = replyTo?.chat === here ? replyTo.text : null;
     const lead = quote ? withQuote(quote, "") : "";
     setReplyTo(null);
-    sendOrQueue({
+    const draft = {
       text: lead + value,
       chosen: chosen.map((reference) => ({
         ...reference,
@@ -759,12 +925,15 @@ export function App({
       })),
       documents: files,
       images,
-    });
+    };
+    sendOrQueue(draft, { later });
+    if (waits) composer.current?.focus(); // the button pressed goes with the words
   };
 
-  const editWaiting = () => {
-    const back = unqueue();
-    if (!back) return;
+  const editWaiting = async (id: string) => {
+    const taken = await takeBack(id);
+    if (!taken) return; // Enzo has it already: the chat shows it
+    const back = [taken];
     const images = back.flatMap((part) =>
       part.images.map(({ image }) => ({
         key: nextKey.current++,
@@ -977,7 +1146,7 @@ export function App({
   };
 
   // An empty, quiet chat shows three example hints in turn; the round button shows the next now.
-  const hinting = empty && !text && state.status === "ready" && !queued;
+  const hinting = empty && !text && state.status === "ready" && waiting.length === 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a tap on the round button restarts the wait
   useEffect(() => {
     if (!hinting) return;
@@ -1007,7 +1176,7 @@ export function App({
 
   // The gateway wants a token (ADR 0097): this browser has no sign-in cookie yet. `enzo web` gives it.
   if (state.status === "offline" && state.error?.includes("HTTP 401")) {
-    return <SignedOut />;
+    return <SignedOut onShown={forgetAll} />;
   }
 
   const lastUser = state.items.findLastIndex((x) => x.role === "user");
@@ -1022,14 +1191,6 @@ export function App({
       {item.used && <Used used={item.used} />}
       {fallbackWords(item.stats?.usage) && (
         <small className="by">{fallbackWords(item.stats?.usage)}</small>
-      )}
-      {item.offer === "stop" && (
-        <>
-          {" "}
-          <button type="button" className="link" onClick={() => void stop()}>
-            Stop it
-          </button>
-        </>
       )}
       {item.cards && item.cards.length > 0 && <Cards cards={item.cards} onChoose={suggest} />}
       {item.unchecked && item.unchecked.length > 0 && (
@@ -1071,7 +1232,11 @@ export function App({
             {rest}
             {item.unsent && <small className="unsent"> Not sent</small>}
           </Bubble>
-          {read && i === lastUser && <small className="read">Read</small>}
+          {item.joined ? (
+            <small className="read">{JOINED}</small>
+          ) : (
+            read && i === lastUser && <small className="read">Read</small>
+          )}
         </li>
       );
     }
@@ -1137,7 +1302,14 @@ export function App({
     ({
       Accounts: [
         <Accounts key="a" client={client} onChange={() => void refreshBrains()} />,
-        <SignedIn key="b" client={client} onSignedOut={() => window.location.reload()} />,
+        <SignedIn
+          key="b"
+          client={client}
+          onSignedOut={() => {
+            forgetAll(); // a signed-out browser keeps no one's words
+            window.location.reload();
+          }}
+        />,
       ],
       Connections: [
         <Connectors key="c" client={client} onOpenAccounts={() => setSection("Accounts")} />,
@@ -1622,20 +1794,16 @@ export function App({
                 ))}
               </ul>
             )}
-            {queued && (
-              <div className="waiting" role="status">
-                <span>
-                  Waiting to send: <em>{queuedText(queued)}</em>
-                </span>
-                <span className="actions">
-                  <button type="button" className="ghost" onClick={editWaiting}>
-                    Edit
-                  </button>
-                  <button type="button" className="ghost" onClick={() => void stop()}>
-                    Send now
-                  </button>
-                </span>
-              </div>
+            {waiting.length > 0 && (
+              <Waiting
+                items={waiting}
+                streaming={working}
+                onSendNow={() => void stop({ replyOnly: true })}
+                onSendAgain={sendAgain}
+                onEdit={(id) => void editWaiting(id)}
+                onRemove={(id) => void takeBack(id)}
+                onReorder={(order) => void reorder(order)}
+              />
             )}
             {reply && (
               <div className="reply-chip">
@@ -1686,8 +1854,8 @@ export function App({
                           ? "Connecting…"
                           : state.status === "streaming"
                             ? roomy
-                              ? "Enzo is working… a message now waits until it's done"
-                              : "Waits until Enzo is done"
+                              ? "Enzo is working… a message now joins this job"
+                              : "Add to this job"
                             : busy
                               ? "Enzo is working…"
                               : hinting
@@ -1747,8 +1915,30 @@ export function App({
                     onError={setImageError}
                     onBusy={setSpeaking}
                   />
-                  {state.status === "streaming" ? (
-                    // While Enzo writes, the send button becomes Stop (#46); what arrived stays.
+                  {working && filled && (
+                    <button
+                      type="button"
+                      className="ghost later"
+                      disabled={uploading}
+                      title="Send it when Enzo is done"
+                      onClick={() => submit(undefined, true)}
+                    >
+                      Send later
+                    </button>
+                  )}
+                  {(!working || filled) && (
+                    <button
+                      type="submit"
+                      className="send"
+                      aria-label={working ? "Add to this job" : "Send"}
+                      title={working ? "Add to this job" : undefined}
+                      disabled={(busy && !working) || uploading || !filled}
+                    >
+                      <Icon name="up" />
+                    </button>
+                  )}
+                  {working && (
+                    // Ends the reply and the helpers it handed work to; what arrived stays (#46).
                     <button
                       type="button"
                       className="send"
@@ -1756,15 +1946,6 @@ export function App({
                       onClick={() => void stop()}
                     >
                       <span className="stop-square" aria-hidden="true" />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      className="send"
-                      aria-label="Send"
-                      disabled={busy || uploading || !filled}
-                    >
-                      <Icon name="up" />
                     </button>
                   )}
                 </div>

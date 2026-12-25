@@ -26,6 +26,7 @@ import type {
   TrashClient,
 } from "@enzo/chat";
 import { NO_USAGE } from "@enzo/chat";
+import { FakeLine } from "@enzo/chat/testing";
 import {
   type AgentEvent,
   type Brain,
@@ -34,6 +35,7 @@ import {
   type GatewayClient,
   GatewayError,
   type GatewayEvent,
+  GatewayUnreachableError,
   type Idea,
   type ImportRow,
   type PersonaEdit,
@@ -154,7 +156,7 @@ type Client = ChatClient &
     | "endWebSession"
     | "endOtherWebSessions"
   > &
-  Partial<Pick<GatewayClient, "setup" | "name">>;
+  Partial<Pick<GatewayClient, "setup" | "name" | "image">>;
 
 /** An idea as the gateway sends it (ADR 0059). */
 const IDEA: Idea = {
@@ -283,6 +285,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     memories: vi.fn(async () => ({ memories: [], file: null })),
     forgetMemory: vi.fn(),
     setMemoryQuiet: vi.fn(),
+    setMemoryAlways: vi.fn(),
     readImport: vi.fn(async () => []),
     saveImport: vi.fn(async () => ({ memories: 0, people: 0, skipped: [] })),
     playbook: vi.fn(),
@@ -356,6 +359,10 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     sessionApprovals: vi.fn(async () => []),
     revokeSessionApproval: vi.fn(async () => {}),
     stop: vi.fn(async () => false),
+    queue: vi.fn(async () => {}),
+    takeBack: vi.fn(async () => null),
+    reorderWaiting: vi.fn(async () => {}),
+    live: () => events(),
     usage: async () => ({ total: NO_USAGE, turns: [] }),
     conversationScheduled: async () => [],
     file: vi.fn(async () => new Blob(["# Plan"])),
@@ -1010,34 +1017,63 @@ describe("App", () => {
   });
 
   it("follows a card answered elsewhere until that window's turn ends, never resuming it (#139)", async () => {
-    let reads = 0;
+    const line = new FakeLine();
     const decide = vi.fn(async () => {
       throw new GatewayError("approval appr_1 was already decided", 409);
     });
     const resume = vi.fn(() => events());
     const next = { ...CARD, id: "appr_2", summary: "Create more.md" };
-    // The other window's step has not started at first, then runs, then ends on a new card.
-    const settled = () => reads > 3;
+    let cards = [CARD];
+    const theirs = line.client();
     const client = waitingOn({
+      ...theirs,
+      events: (signal?: AbortSignal, opened?: () => void) => line.events(signal, opened),
       decide,
       resume,
-      conversation: async () => {
-        reads += decide.mock.calls.length ? 1 : 0;
-        if (!decide.mock.calls.length) return { ...CONVERSATION, pending_approvals: [CARD] };
-        if (settled()) return { ...CONVERSATION, pending_approvals: [next] };
-        return { ...CONVERSATION, pending_approvals: [], running: reads === 3 };
-      },
-      messages: async (): Promise<StoredMessage[]> =>
-        settled() ? [{ role: "assistant", parts: [{ type: "text", text: "Made notes.md." }] }] : [],
+      conversation: async (id: string) => ({
+        ...(await theirs.conversation(id)),
+        pending_approvals: decide.mock.calls.length ? cards : [CARD],
+      }),
     });
     render(<App client={client} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
-    expect(await screen.findByText("Made notes.md.", {}, { timeout: 8000 })).toBeDefined();
+    await screen.findByRole("button", { name: "Allow" });
+    cards = [];
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Allow" })).toBeNull());
+    // The other window's step starts a moment later, and this one follows it.
+    act(() => line.other("m1", "go on"));
+    act(() => line.say("Making"));
+    expect(await screen.findByText("Making")).toBeDefined();
+    cards = [next];
+    act(() => line.turn?.put({ type: "approval_needed", privacy: [], ...next }));
+    act(() => line.finish("Made notes.md."));
+    expect(await screen.findByText("Made notes.md.")).toBeDefined();
     const card = await screen.findByRole("region", { name: "Approval needed" });
     expect(card.textContent).toContain("Create more.md"); // the card that turn paused on
     expect(screen.queryByRole("alert")).toBeNull();
     expect(resume).not.toHaveBeenCalled();
-  }, 15000);
+  });
+
+  it("a card answered in another window goes here too, with nothing pressed (ADR 0117)", async () => {
+    const line = new FakeLine();
+    const theirs = line.client();
+    let cards = [CARD];
+    const client = waitingOn({
+      ...theirs,
+      events: (signal?: AbortSignal, opened?: () => void) => line.events(signal, opened),
+      conversation: async (id: string) => ({
+        ...(await theirs.conversation(id)),
+        pending_approvals: cards,
+      }),
+    });
+    render(<App client={client} />);
+    await screen.findByRole("button", { name: "Allow" });
+    cards = [];
+    act(() => line.other("m1", "yes"));
+    act(() => line.finish("Made it."));
+    expect(await screen.findByText("Made it.")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
+  });
 
   it("a refusal for a card still waiting is shown (#139)", async () => {
     const decide = vi.fn(async () => {
@@ -1107,7 +1143,7 @@ describe("App", () => {
     expect(sign.closest(".dock")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(screen.queryByText(/Enzo is using your browser/)).toBeNull());
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(stop).toHaveBeenCalledWith("c1", {});
   });
 
   it("says when Enzo is using the computer, with a way to stop it (ADR 0035)", async () => {
@@ -1136,7 +1172,7 @@ describe("App", () => {
     expect(sign.closest(".dock")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(screen.queryByText(/Enzo is using your computer/)).toBeNull());
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(stop).toHaveBeenCalledWith("c1", {});
   });
 
   it("restores the conversation history", async () => {
@@ -1594,26 +1630,24 @@ describe("App", () => {
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "a story" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(stop).toHaveBeenCalledWith("c1", {});
     expect(await screen.findByText("Stopped.")).toBeDefined();
     expect(screen.getByText("Once upon a time")).toBeDefined();
     expect(screen.getByRole("button", { name: "Send" })).toBeDefined();
   });
 
-  it("marks a refused message not sent and offers to stop the running reply (#46)", async () => {
-    const stop = vi.fn(async () => true);
+  it("marks a refused message not sent, and says why (#46)", async () => {
     const send = () =>
       (async function* (): AsyncGenerator<AgentEvent> {
         yield* [];
-        throw new GatewayError("/turns failed: HTTP 409: busy", 409);
+        throw new GatewayError("/turns failed: HTTP 422: No model can see images.", 422);
       })();
-    render(<App client={fakeClient({ send, stop })} />);
+    render(<App client={fakeClient({ send })} />);
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Not sent")).toBeDefined();
-    expect(screen.queryByText(/409/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(screen.queryByText(/422/)).toBeNull();
+    expect(screen.getByText(/No model can see images/)).toBeDefined();
   });
 
   it("tells a browser that is not signed in to open Enzo with `enzo web` (ADR 0097)", async () => {
@@ -1704,7 +1738,7 @@ describe("images in the web app (#53, ADR 0033)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(send).toHaveBeenCalled());
-    expect(send.mock.calls[0]).toEqual([
+    expect(send.mock.calls[0]?.slice(0, 3)).toEqual([
       "c1",
       "what is it?",
       expect.objectContaining({ images: ["img_0123456789abcdef"] }),
@@ -1835,117 +1869,158 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     plan: false,
     usage: NO_USAGE,
   });
-  /** The first reply streams a word and waits for `release`; later ones answer at once. */
-  function held() {
-    let release: (text: string) => void = () => {};
-    const send = vi.fn((_id: string, text: string, _context?: unknown) =>
-      (async function* (): AsyncGenerator<AgentEvent> {
-        if (send.mock.calls.length > 1) return yield finished(`Done: ${text}`);
-        yield { type: "text", text: "Working on it" };
-        yield finished(await new Promise<string>((r) => (release = r)));
-      })(),
-    );
-    return { send, release: (text: string) => release(text) };
+  /** The app on a chat whose waiting line is the fake gateway's, busy with a first message. */
+  async function busy(overrides: Partial<Client> = {}) {
+    const line = new FakeLine();
+    const client = fakeClient({
+      ...line.client(),
+      events: (signal?: AbortSignal, opened?: () => void) => line.events(signal, opened),
+      ...overrides,
+    });
+    render(<App client={client} />);
+    await typeAndEnter("first");
+    await screen.findByRole("button", { name: "Stop" });
+    act(() => line.say("Working on it"));
+    await screen.findByText("Working on it");
+    return { line, client };
   }
+  const rows = () =>
+    within(screen.getByRole("region", { name: "Waiting messages" }))
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector(".what")?.textContent);
   const typeAndEnter = async (text: string) => {
     const box = await screen.findByLabelText("Message");
     fireEvent.change(box, { target: { value: text } });
     fireEvent.keyDown(box, { key: "Enter" });
   };
 
-  it("waits while Enzo writes, then goes as one message", async () => {
-    const { send, release } = held();
-    render(<App client={fakeClient({ send })} />);
-    await typeAndEnter("first");
-    await screen.findByText("Working on it");
-    await typeAndEnter("second");
-    await typeAndEnter("and third");
-    const waiting = await screen.findByRole("status");
-    expect(waiting.textContent).toContain("Waiting to send: second\n\nand third");
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
-    expect(send).toHaveBeenCalledTimes(1);
-    release("Working on it, done.");
-    expect(await screen.findByText(/Done: second/)).toBeDefined();
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]?.[1]).toBe("second\n\nand third"); // one message, in order
-    expect(screen.queryByText(/Waiting to send/)).toBeNull();
-  });
-
-  it("Edit takes it back into the box; Send now stops Enzo and sends it", async () => {
-    const { send, release } = held();
-    const stop = vi.fn(async () => {
-      release("Stopped.");
-      return true;
-    });
-    render(<App client={fakeClient({ send, stop })} />);
-    await typeAndEnter("first");
-    await screen.findByText("Working on it");
-    await typeAndEnter("shorter please");
-    // A draft started meanwhile is kept, after the waiting words.
-    fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "and fun" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
-      "shorter please\n\nand fun",
-    );
-    expect(screen.queryByText(/Waiting to send/)).toBeNull();
-    await typeAndEnter("shorter please!");
-    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    expect(stop).toHaveBeenCalledWith("c1");
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(send.mock.calls[1]?.[1]).toBe("shorter please!");
-  });
-
-  it("restores editable @ references without an attachment line", async () => {
-    const { send, release } = held();
-    const path = "notes/plan.md";
-    const findFiles = vi.fn(async () => [{ path, where: "Enzo folder" }]);
-    render(<App client={fakeClient({ send, findFiles })} />);
-    await typeAndEnter("first");
-    await screen.findByText("Working on it");
+  it("Enter or the arrow adds it to the job; Send later waits for the end", async () => {
+    const { line } = await busy();
+    await typeAndEnter("no museums");
     const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
-    fireEvent.change(box, { target: { value: "read @pl" } });
-    fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
-    fireEvent.keyDown(box, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    expect(box.value).toBe(`read @${path}`);
-    await typeAndEnter("read instead");
-    release("First done.");
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(send.mock.calls[1]?.[1]).toBe("read instead");
+    fireEvent.change(box, { target: { value: "under 200 euros" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add to this job" }));
+    fireEvent.change(box, { target: { value: "then the same in French" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send later" }));
+    expect(box.value).toBe("");
+    expect(screen.getByText("Waiting (3)")).toBeDefined();
+    expect(rows()).toEqual([
+      "no museumsJoins this job after its current step",
+      "under 200 eurosJoins this job after its current step",
+      "then the same in FrenchGoes when Enzo is done",
+    ]);
+    await waitFor(() => expect(line.waiting).toHaveLength(3)); // saved by the gateway
+    act(() => line.step("Reading"));
+    act(() => line.stepDone("Reading"));
+    expect(await screen.findAllByText("Enzo got this while working")).toHaveLength(2);
+    expect(rows()).toEqual(["then the same in FrenchGoes when Enzo is done"]);
+    act(() => line.finish("A weekend."));
+    await waitFor(() => expect(screen.queryByText(/^Waiting/)).toBeNull());
+    act(() => line.finish("Un week-end."));
+    expect(await screen.findByText("Un week-end.")).toBeDefined();
+    expect(line.got).toEqual(["first", "no museums", "under 200 euros", "then the same in French"]);
   });
 
-  it("does not attach an identical hand-typed mention when the picked occurrence is removed", async () => {
-    const { send, release } = held();
+  it("only Stop shows until something is typed, and Stop stops the helpers too", async () => {
+    const { line } = await busy();
+    expect(screen.queryByRole("button", { name: "Add to this job" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send later" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Stopped.")).toBeDefined();
+    expect(line.stops).toEqual([{ turn: line.sent[0]?.context.id }]);
+  });
+
+  it("Edit takes it back into the box; Remove drops it; Send now ends only the reply", async () => {
+    const { line } = await busy();
+    await typeAndEnter("shorter please");
+    await typeAndEnter("never mind this");
+    await waitFor(() => expect(line.waiting).toHaveLength(2));
+    // A draft started meanwhile is kept, after the waiting words.
+    const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(box, { target: { value: "and fun" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0] as HTMLElement);
+    await waitFor(() => expect(box.value).toBe("shorter please\n\nand fun"));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByText(/^Waiting/)).toBeNull());
+    expect(line.waiting).toEqual([]);
+    await typeAndEnter("shorter please!");
+    await waitFor(() => expect(line.waiting).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(line.got).toEqual(["first", "shorter please!"]));
+    expect(line.stops[0]).toMatchObject({ replyOnly: true }); // helpers go on
+  });
+
+  it("moves with the arrow keys on its handle, or by dragging it", async () => {
+    const { line } = await busy();
+    for (const text of ["one", "two", "three"]) await typeAndEnter(text);
+    await waitFor(() => expect(line.waiting).toHaveLength(3));
+    const texts = () => line.waiting.map((w) => w.text);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Move “two”" }), { key: "ArrowUp" });
+    await waitFor(() => expect(texts()).toEqual(["two", "one", "three"]));
+    // jsdom has no layout: each row is 40 high, in the order shown.
+    const list = screen.getByRole("region", { name: "Waiting messages" });
+    for (const li of within(list).getAllByRole("listitem"))
+      li.getBoundingClientRect = () => {
+        const at = [...(li.parentElement?.children ?? [])].indexOf(li);
+        return new DOMRect(0, at * 40, 300, 40);
+      };
+    const grip = screen.getByRole("button", { name: "Move “two”" });
+    fireEvent.pointerDown(grip, { button: 0, clientY: 20 });
+    fireEvent.pointerMove(grip, { clientY: 115 });
+    expect(rows()?.map((r) => r?.replace(/Joins.*/, ""))).toEqual(["one", "three", "two"]);
+    fireEvent.pointerUp(grip, { clientY: 115 });
+    await waitFor(() => expect(texts()).toEqual(["one", "three", "two"]));
+  });
+
+  it("another window's message shows as it waits, joins and is answered (ADR 0117)", async () => {
+    const { line } = await busy();
+    act(() => line.other("theirs", "from my phone"));
+    expect(await screen.findByText("from my phone")).toBeDefined();
+    act(() => line.step("Reading"));
+    act(() => line.stepDone("Reading"));
+    expect(await screen.findByText("Enzo got this while working")).toBeDefined();
+    act(() => line.finish("For your phone."));
+    expect(await screen.findByText("For your phone.")).toBeDefined();
+    act(() => line.other("again", "one more"));
+    act(() => line.finish("Once more."));
+    expect(await screen.findByText("Once more.")).toBeDefined();
+  });
+
+  it("keeps a message Enzo could not get, with the reason, and sends it again", async () => {
+    const { line } = await busy();
+    line.refuse = "No model can see images.";
+    await typeAndEnter("look at this");
+    expect(await screen.findByText("Not sent: No model can see images.")).toBeDefined();
+    line.refuse = null;
+    fireEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(line.waiting.map((w) => w.text)).toEqual(["look at this"]));
+    expect(await screen.findByText("Joins this job after its current step")).toBeDefined();
+  });
+
+  it("restores editable @ references: one removed from the words is not attached", async () => {
     const path = "notes/plan.md";
     const findFiles = vi.fn(async (query: string) =>
       query === "pl" ? [{ path, where: "Enzo folder" }] : [],
     );
-    render(<App client={fakeClient({ send, findFiles })} />);
-    await typeAndEnter("first");
-    await screen.findByText("Working on it");
+    const { line } = await busy({ findFiles });
     const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
-    fireEvent.change(box, { target: { value: "picked @pl" } });
+    fireEvent.change(box, { target: { value: "read @pl" } });
     fireEvent.click(await screen.findByRole("button", { name: `@${path} Enzo folder` }));
     fireEvent.keyDown(box, { key: "Enter" });
-    const manual = `manual @${path}`;
-    await typeAndEnter(manual);
+    await waitFor(() => expect(line.waiting[0]?.text).toContain("Attached: notes/plan.md"));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    expect(box.value).toBe(`picked @${path}\n\n${manual}`);
+    await waitFor(() => expect(box.value).toBe(`read @${path}`));
+    // The same words typed by hand name no file.
+    const manual = `manual @${path}`;
     fireEvent.change(box, { target: { value: manual, selectionStart: 0, selectionEnd: 0 } });
     fireEvent.keyDown(box, { key: "Enter" });
-    release("First done.");
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(send.mock.calls[1]?.[1]).toBe(manual);
+    await waitFor(() => expect(line.waiting.map((w) => w.text)).toEqual([manual]));
   });
 
   it("keeps uploaded images and dropped documents when editing the waiting message", async () => {
-    const { send, release } = held();
-    const client = fakeClient({ send });
     URL.createObjectURL = vi.fn(() => "blob:waiting");
     URL.revokeObjectURL = vi.fn();
-    render(<App client={client} />);
-    await typeAndEnter("first");
-    await screen.findByText("Working on it");
+    const { line, client } = await busy();
     fireEvent.change(screen.getByLabelText("Image or document file"), {
       target: {
         files: [
@@ -1963,14 +2038,15 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     await typeAndEnter("compare");
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
-    expect(box.value).toBe("compare");
+    await waitFor(() => expect(box.value).toBe("compare"));
     expect(screen.getByRole("button", { name: "Remove shot.png" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove record.pdf" })).toBeTruthy();
     await typeAndEnter("compare closely");
-    release("First done.");
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(send.mock.calls[1]?.[1]).toBe("compare closely\n\nAttached: Documents/record.pdf");
-    expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_0123456789abcdef"] });
+    await waitFor(() => expect(line.waiting).toHaveLength(1));
+    expect(line.waiting[0]).toMatchObject({
+      text: "compare closely\n\nAttached: Documents/record.pdf",
+      images: ["img_0123456789abcdef"],
+    });
     expect(client.uploadImage).toHaveBeenCalledTimes(1);
     expect(client.uploadDocument).toHaveBeenCalledTimes(1);
   });
@@ -3150,5 +3226,219 @@ describe("the top of the screen as the page scrolls under it", () => {
     expect(px(band, /transparent (\d+)px/)).toBeLessThanOrEqual(px(page, /padding: (\d+)px/));
     // Solid behind Search, the capsule and Settings (16px down, 44px tall).
     expect(px(band, /#000 (\d+)px/)).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe("an unsent draft survives a reload (case A7)", () => {
+  const attach = (files: File[]) =>
+    fireEvent.change(screen.getByLabelText("Image or document file"), { target: { files } });
+  const typeAndAttach = async () => {
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(input, { target: { value: "half a thought about Friday's dinner" } });
+    attach([
+      new File(["png"], "menu.png", { type: "image/png" }),
+      new File(["%PDF"], "plan.pdf", { type: "application/pdf" }),
+    ]);
+    const images = await screen.findByRole("list", { name: "Images to send" });
+    const docs = await screen.findByRole("list", { name: "Documents to send" });
+    await waitFor(() => {
+      expect(images.querySelector(".uploading")).toBeNull();
+      expect(docs.querySelector(".uploading")).toBeNull();
+    });
+  };
+  const uploadDocument = vi.fn(async (_data: unknown, o: { name: string }) => ({
+    path: `Documents/${o.name}`,
+    name: o.name,
+    location: `~/Enzo/Documents/${o.name}`,
+    bytes: 4,
+    media_type: "application/pdf",
+  }));
+
+  it("comes back with its words, picture and document", async () => {
+    URL.createObjectURL ??= () => "blob:x";
+    URL.revokeObjectURL ??= () => {};
+    localStorage.setItem("enzo.conversation", "c1");
+    render(<App client={fakeClient({ uploadDocument })} />);
+    await typeAndAttach();
+    cleanup(); // the tab closes (or reloads)
+    const image = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+    render(<App client={fakeClient({ uploadDocument, image })} />);
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe("half a thought about Friday's dinner"));
+    const images = screen.getByRole("list", { name: "Images to send" });
+    expect(within(images).getByRole("button", { name: "Remove menu.png" })).toBeTruthy();
+    // Its preview is read back from the gateway, which kept the picture when it was attached.
+    await waitFor(() => expect(image).toHaveBeenCalledWith("img_0123456789abcdef"));
+    await waitFor(() => expect(within(images).getByRole("img", { name: "menu.png" })).toBeTruthy());
+    const docs = screen.getByRole("list", { name: "Documents to send" });
+    expect(within(docs).getByText(/plan\.pdf/)).toBeTruthy();
+  });
+
+  const answered: GatewayClient["send"] = (_chat, _text, _context, _signal, opened) => {
+    opened?.(); // Enzo has it
+    return events(
+      { type: "text", text: "Noted" },
+      {
+        type: "done",
+        stop: "final_answer",
+        text: "Noted",
+        steps: 1,
+        cost_usd: null,
+        brain: null,
+        model: null,
+        failure: null,
+        plan: false,
+        usage: NO_USAGE,
+      },
+    );
+  };
+
+  it("is forgotten once Enzo has the message, and a removed picture stays removed", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    render(<App client={fakeClient({ uploadDocument })} />);
+    await typeAndAttach();
+    fireEvent.click(screen.getByRole("button", { name: "Remove menu.png" }));
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe("half a thought about Friday's dinner"));
+    expect(screen.queryByRole("list", { name: "Images to send" })).toBeNull();
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument, send: answered })} />);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).not.toBe(""),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Noted");
+    await waitFor(() => expect(localStorage.getItem("enzo.draft.c1")).toBeNull());
+    expect(localStorage.getItem("enzo.unsent.c1")).toBeNull();
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const again = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    expect(again.value).toBe("");
+    expect(screen.queryByRole("list", { name: "Documents to send" })).toBeNull();
+  });
+
+  it("comes back if Enzo was down when it was sent", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const down = () => {
+      throw new GatewayUnreachableError("http://127.0.0.1:8787");
+    };
+    render(<App client={fakeClient({ uploadDocument, send: down })} />);
+    await typeAndAttach();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const input = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe(""));
+    cleanup(); // reloaded while Enzo is still down
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const back = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(back.value).toBe("half a thought about Friday's dinner"));
+    expect(screen.getByRole("button", { name: "Remove menu.png" })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Documents to send" })).getByText(/plan\.pdf/));
+    // Kept once, as the draft: another reload doesn't double it.
+    await waitFor(() => expect(localStorage.getItem("enzo.unsent.c1")).toBeNull());
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const again = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(again.value).toBe("half a thought about Friday's dinner"));
+  });
+
+  it("is not put back when Enzo had it after all", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const m = (id: string, text: string) => ({
+      id,
+      sent: text,
+      text,
+      chosen: [],
+      images: [],
+      docs: [],
+    });
+    localStorage.setItem(
+      "enzo.unsent.c1",
+      JSON.stringify([m("m1", "in the chat"), m("m2", "in the line"), m("m3", "never got there")]),
+    );
+    const found = await fakeClient().conversation("c1");
+    const line = {
+      id: "m2",
+      text: "in the line",
+      images: [],
+      since: "2026-12-24T00:00:00Z",
+      later: false,
+    };
+    render(
+      <App
+        client={fakeClient({
+          conversation: async () => ({ ...found, waiting: [line] }),
+          messages: async (): Promise<StoredMessage[]> => [
+            { role: "user", parts: [{ type: "text", text: "in the chat" }] },
+            { role: "assistant", parts: [{ type: "text", text: "Yes." }] },
+          ],
+        })}
+      />,
+    );
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe("never got there"));
+    await waitFor(() => expect(localStorage.getItem("enzo.unsent.c1")).toBeNull());
+  });
+
+  it("goes when this browser is signed out", async () => {
+    const kept = JSON.stringify({ text: "words", chosen: [], images: [], docs: [] });
+    localStorage.setItem("enzo.draft.c1", kept);
+    localStorage.setItem(
+      "enzo.unsent.c1",
+      JSON.stringify([{ ...JSON.parse(kept), id: "m1", sent: "words" }]),
+    );
+    const refused = new GatewayError("/brains failed: HTTP 401: missing or wrong token", 401);
+    render(<App client={fakeClient({ brains: () => Promise.reject(refused) })} />);
+    await screen.findByText(/Open Enzo from your terminal/);
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("enzo."))).not.toContain(
+      "enzo.draft.c1",
+    );
+    expect(localStorage.getItem("enzo.unsent.c1")).toBeNull();
+  });
+
+  it("is never kept for a temporary chat", async () => {
+    const createConversation = vi.fn(
+      async (_kind?: string, _b?: unknown, _c?: unknown, t?: boolean) => ({
+        ...CONVERSATION,
+        id: t ? "t1" : "c1",
+        temporary: t ?? false,
+      }),
+    );
+    render(<App client={fakeClient({ createConversation })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    await walk.startTemporary();
+    await screen.findByText(/Temporary chat: Enzo won't remember it/);
+    const input = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(input, { target: { value: "a secret plan" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("enzo.draft."))).toEqual([]);
+  });
+
+  it("goes when its chat is gone for good, and stays while the chat is in the trash", async () => {
+    const kept = JSON.stringify({ text: "words", chosen: [], images: [], docs: [] });
+    localStorage.setItem("enzo.draft.gone", kept);
+    localStorage.setItem("enzo.draft.binned", kept);
+    localStorage.setItem("enzo.draft.c1", kept);
+    const conversation = vi.fn(async (id: string) => {
+      if (id === "c1") return CONVERSATION;
+      throw new GatewayError(`HTTP 404: no chat ${id}`, 404);
+    });
+    const trashedConversations = vi.fn(async () => [
+      {
+        id: "binned",
+        title: null,
+        brain: null,
+        created_at: "2026-12-20T10:00:00Z",
+        last_active: "2026-12-20T10:00:00Z",
+        messages: 1,
+        pinned: false,
+        trashed_at: "2026-12-21T10:00:00Z",
+      },
+    ]);
+    render(<App client={fakeClient({ conversation, trashedConversations })} />);
+    await waitFor(() => expect(localStorage.getItem("enzo.draft.gone")).toBeNull());
+    expect(localStorage.getItem("enzo.draft.binned")).toBe(kept);
+    expect(localStorage.getItem("enzo.draft.c1")).not.toBeNull();
   });
 });

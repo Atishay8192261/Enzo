@@ -70,6 +70,8 @@ class ConnectionOut(BaseModel):
     sign_in_app: Literal["enzo", "yours", "configured"] | None = None
     #: Signed in with Enzo's GitHub App: the page where the user chooses its repositories.
     repositories_url: str | None = None
+    #: GitHub: signing in opens GitHub's page and comes back to Enzo, with no code to type.
+    one_click: bool = False
 
 
 class DisconnectOut(BaseModel):
@@ -200,6 +202,7 @@ def connection_routes(auth: params.Depends) -> APIRouter:
                 problem=s.problem,
                 sign_in_app=s.sign_in_app,
                 repositories_url=s.repositories_url,
+                one_click=s.one_click,
             )
             for s in a.status()
         ]

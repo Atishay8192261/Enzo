@@ -49,6 +49,18 @@ export interface UploadedImage {
   stripped: string[];
 }
 
+/** A message of the user's that Enzo has not started on, in the order it goes (ADR 0117). */
+export interface WaitingMessage {
+  id: string;
+  text: string;
+  /** Ids of the images that go with it. */
+  images: string[];
+  /** When it was sent (ISO time). */
+  since: string;
+  /** It waits for the end of what Enzo does now, instead of joining it after the current step. */
+  later: boolean;
+}
+
 export interface Conversation {
   id: string;
   kind: "main" | "side" | "external";
@@ -58,6 +70,10 @@ export interface Conversation {
   pending_approvals?: ApprovalCard[];
   /** A reply is being written right now (another window, or one whose stream was lost). */
   running?: boolean;
+  /** The turn that runs: what `live` follows, and what a Stop can name. */
+  turn?: string | null;
+  /** What the user sent and Enzo has not started on (ADR 0117). */
+  waiting?: WaitingMessage[];
   /** The user's main chat (ADR 0059). */
   pinned?: boolean;
   /** Enzo learns nothing from it, never lists or finds it, and deletes it some days after its
@@ -145,6 +161,9 @@ export interface Remembered {
   source: string;
   /** The user asked Enzo not to bring it up unasked (ADR 0094). */
   quiet: boolean;
+  /** Why it comes with every message, whatever it is about (ADR 0121): an allergy, what they eat,
+   * their language, how to answer. Null: only when a message is about it; absent: older gateways. */
+  always?: "safety" | "diet" | "self" | "manner" | null;
 }
 
 export interface MemoryList {
@@ -347,6 +366,14 @@ export interface GoalList {
   goals: Goal[];
   /** Where the read-only copy is, as the user types it: ~/Enzo/Goals.md. */
   file: string | null;
+}
+
+/** The daily spending limit for models; null: no limit. */
+export interface DailyLimit {
+  daily_usd: number | null;
+  /** Today's, with what the user allowed on a card. */
+  today_usd: number | null;
+  spent_usd: number;
 }
 
 /** A way to make images or videos with one of the user's accounts (ADR 0045). */
@@ -658,6 +685,11 @@ export interface WorkflowNotice {
 /** Something that happened while no turn of this app was running. */
 export type GatewayEvent =
   | {
+      /** What waits or runs in this chat changed, here or in another window (ADR 0117). */
+      kind: "chat";
+      conversation_id: string;
+    }
+  | {
       /** A panel was filled or could not be (ADR 0101): redraw Home. */
       kind: "panel";
       panel: number;
@@ -851,6 +883,8 @@ export interface ConnectorSignInStatus {
   message: string | null;
   /** Once connected (a new server): its tools, for the user to confirm the reads. */
   preview: ConnectorPreview | null;
+  /** The connector, when it was added at once: a service Enzo offers (ADR 0120). */
+  added?: Connector | null;
 }
 
 /** One of a server's tools, as the user is shown it. */
@@ -938,6 +972,8 @@ export interface StoredMessage {
    * the sign-in it waited for).
    */
   origin?: "schedule" | "watch" | "brief" | "handoff" | "signin";
+  /** Sent while Enzo worked: it joined that job, and started none (ADR 0117). */
+  joined?: boolean;
   /** Older messages were summarized just before this one (how many turns the summary covers). */
   summarized?: number;
   /** Files the turn made, on its reply (ADR 0038). */
@@ -1409,6 +1445,8 @@ export interface ProviderConnection {
   sign_in_app?: "enzo" | "yours" | "configured" | null;
   /** GitHub, through Enzo's own app: where the user chooses the repositories Enzo may use. */
   repositories_url?: string | null;
+  /** GitHub: signing in opens GitHub's page and comes back to Enzo, with no code to type. */
+  one_click?: boolean;
 }
 
 /** A Sign in with ChatGPT attempt: open `url` in the browser, then poll by `login_id`. */
@@ -1456,9 +1494,14 @@ export interface TavilySignInStatus {
   message: string | null;
 }
 
-/** A GitHub browser sign-in attempt (device flow): show `user_code` and `verification_url`, then poll by `login_id`. */
+/**
+ * A GitHub sign-in attempt: open `url` in the browser. Without one, GitHub can't come back to this
+ * Enzo: show `user_code` and `verification_url` instead. Then poll by `login_id`.
+ */
 export interface GitHubSignInStart {
   login_id: string;
+  /** One click: a local address on the gateway that forwards to GitHub's page. */
+  url?: string | null;
   verification_url: string;
   user_code: string;
   interval: number;
@@ -1466,9 +1509,10 @@ export interface GitHubSignInStart {
 }
 
 export interface GitHubSignInStatus {
+  /** Still "pending" with an `install_url`: signed in, and choosing repositories in the browser. */
   status: "pending" | "connected" | "failed";
   message: string | null;
-  /** Connected, but no repository chosen yet: GitHub's page where the user picks them. */
+  /** Signed in, but no repository chosen yet: GitHub's page where the user picks them. */
   install_url?: string | null;
 }
 
@@ -1503,6 +1547,10 @@ export interface TurnContext {
   device?: string;
   /** Images kept with `uploadImage` first, in the order the user attached them. */
   images?: string[];
+  /** The message's own id (a UUID the app makes): sent twice with it, it still runs once. */
+  id?: string;
+  /** Wait for the end of what Enzo does now, instead of joining it (ADR 0117). */
+  later?: boolean;
 }
 
 export class GatewayError extends Error {
@@ -1752,7 +1800,7 @@ export class GatewayClient {
     opened?.();
     for await (const message of this.#read(res.body, signal)) {
       if (
-        !["reminder", "task", "helper", "watch", "workflow", "brief", "panel"].includes(
+        !["reminder", "task", "helper", "watch", "workflow", "brief", "panel", "chat"].includes(
           message.event,
         )
       )
@@ -1876,6 +1924,11 @@ export class GatewayClient {
   /** Makes a memory quiet (kept, never brought up unasked) or loud again: the user's own action. */
   setMemoryQuiet(id: number, quiet: boolean): Promise<Remembered> {
     return this.#json("PUT", `/memory/${id}/quiet`, { quiet }) as Promise<Remembered>;
+  }
+
+  /** A memory that comes with every message, or only when one is about it: the user's own action. */
+  setMemoryAlways(id: number, always: boolean): Promise<Remembered> {
+    return this.#json("PUT", `/memory/${id}/always`, { always }) as Promise<Remembered>;
   }
 
   /** The memory that says what the user is called, or null when they haven't said. */
@@ -2021,8 +2074,13 @@ export class GatewayClient {
   }
 
   /** Stop the reply being written in this conversation (#46). False: none was running. */
-  async stop(id: string): Promise<boolean> {
-    const out = (await this.#json("POST", `/conversations/${enc(id)}/stop`)) as {
+  async stop(
+    id: string,
+    { replyOnly = false, turn }: { replyOnly?: boolean; turn?: string } = {},
+  ): Promise<boolean> {
+    const said = { ...(replyOnly ? { reply_only: true } : {}), ...(turn ? { turn } : {}) };
+    const body = Object.keys(said).length ? said : undefined;
+    const out = (await this.#json("POST", `/conversations/${enc(id)}/stop`, body)) as {
       stopping: boolean;
     };
     return out.stopping;
@@ -2113,9 +2171,19 @@ export class GatewayClient {
     return this.#json("POST", `/connectors/${enc(name)}/check`) as Promise<Connector>;
   }
 
-  /** Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. */
-  startConnectorSignIn(spec: ConnectorSpec): Promise<ConnectorSignInStart> {
-    return this.#json("POST", "/connectors/sign-in", spec) as Promise<ConnectorSignInStart>;
+  /**
+   * Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. `add`:
+   * Connect was pressed for a service Enzo offers, so it is added once signed in (ADR 0120).
+   */
+  startConnectorSignIn(
+    spec: ConnectorSpec,
+    { add = false }: { add?: boolean } = {},
+  ): Promise<ConnectorSignInStart> {
+    return this.#json(
+      "POST",
+      "/connectors/sign-in",
+      add ? { ...spec, add } : spec,
+    ) as Promise<ConnectorSignInStart>;
   }
 
   /** Sign in again to a saved server whose sign-in ran out (what `/connectors check` does). */
@@ -2282,9 +2350,14 @@ export class GatewayClient {
     ) as Promise<TavilySignInStatus>;
   }
 
-  /** Start GitHub browser sign-in (device flow): returns a code and link, then poll by `login_id`. */
-  startGitHubSignIn(): Promise<GitHubSignInStart> {
-    return this.#json("POST", "/connections/github/sign-in") as Promise<GitHubSignInStart>;
+  /**
+   * Start Sign in with GitHub, then poll by `login_id`. `browser`: the user's browser runs on the
+   * computer running Enzo, so GitHub can send it back there; otherwise the answer is a code to type.
+   */
+  startGitHubSignIn(browser = false): Promise<GitHubSignInStart> {
+    return this.#json("POST", "/connections/github/sign-in", {
+      browser,
+    }) as Promise<GitHubSignInStart>;
   }
 
   gitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
@@ -2327,12 +2400,48 @@ export class GatewayClient {
     message: string,
     context: TurnContext = {},
     signal?: AbortSignal,
+    /** Called once Enzo has the message: it is saved, and the next one can be sent. */
+    accepted?: () => void,
   ): AsyncGenerator<AgentEvent> {
-    return this.#stream(`/conversations/${enc(id)}/turns`, { message, ...context }, signal);
+    const said = { message, ...context };
+    return this.#stream("POST", `/conversations/${enc(id)}/turns`, said, signal, accepted);
+  }
+
+  /** Put a message in the chat's line while Enzo works (ADR 0117). Resolves once it is saved;
+   * whoever follows the chat sees what becomes of it. */
+  async queue(id: string, message: string, context: TurnContext & { id: string }): Promise<void> {
+    const res = await this.#request("POST", `/conversations/${enc(id)}/turns`, {
+      message,
+      ...context,
+    });
+    await res.body?.cancel().catch(() => {}); // only this window's look at it ends
+  }
+
+  /** Take a waiting message out of the line. Null: Enzo has it already. */
+  async takeBack(id: string, message: string): Promise<WaitingMessage | null> {
+    const path = `/conversations/${enc(id)}/waiting/${enc(message)}`;
+    try {
+      return (await this.#json("DELETE", path)) as WaitingMessage;
+    } catch (e: unknown) {
+      if (e instanceof GatewayError && e.status === 409) return null;
+      throw e;
+    }
+  }
+
+  /** The order the waiting messages go in; one that is not named goes after those that are. */
+  async reorderWaiting(id: string, order: string[]): Promise<void> {
+    await this.#json("PUT", `/conversations/${enc(id)}/waiting`, { order });
+  }
+
+  /** The reply that runs in this chat, for a window that has read `messages` of it: from there
+   * on, then as it happens. Nothing runs (it just ended): only `answered`. */
+  live(id: string, messages: number, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    const path = `/conversations/${enc(id)}/live?messages=${messages}`;
+    return this.#stream("GET", path, undefined, signal);
   }
 
   resume(id: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
-    return this.#stream(`/conversations/${enc(id)}/resume`, undefined, signal);
+    return this.#stream("POST", `/conversations/${enc(id)}/resume`, undefined, signal);
   }
 
   /** What Enzo did on its own in every chat, newest first, with what is new (spec §10.1). */
@@ -2498,6 +2607,16 @@ export class GatewayClient {
     return this.#json("GET", `/usage?${q}`) as Promise<Spending>;
   }
 
+  /** The most Enzo spends on models in a day before it asks (ADR 0125). */
+  dailyLimit(): Promise<DailyLimit> {
+    return this.#json("GET", "/usage/limit") as Promise<DailyLimit>;
+  }
+
+  /** Sets it in US dollars; null turns it off. */
+  setDailyLimit(dailyUsd: number | null): Promise<DailyLimit> {
+    return this.#json("PUT", "/usage/limit", { daily_usd: dailyUsd }) as Promise<DailyLimit>;
+  }
+
   /** The user saw the feed up to `until` (the newest item shown): what came later stays new. */
   feedSeen(until: string): Promise<Feed> {
     return this.#json("POST", "/feed/seen", { until }) as Promise<Feed>;
@@ -2640,8 +2759,15 @@ export class GatewayClient {
     }
   }
 
-  async *#stream(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
-    const res = await this.#request("POST", path, body, signal);
+  async *#stream(
+    method: string,
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+    opened?: () => void,
+  ): AsyncGenerator<AgentEvent> {
+    const res = await this.#request(method, path, body, signal);
+    opened?.();
     if (!res.body) throw new GatewayError("stream response has no body", res.status);
     for await (const message of this.#read(res.body, signal)) {
       const event = toAgentEvent(message.event, message.data);

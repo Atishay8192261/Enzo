@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx2
-from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, params, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, params, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from enzo import __version__
+from enzo import __version__, auto_backup, disk
 from enzo.about import About
 from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
@@ -32,6 +32,8 @@ from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
+from enzo.awake import Awake
+from enzo.boxes.manager import Boxes
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
@@ -102,7 +104,7 @@ from enzo.gateway.tavily import tavily_routes
 from enzo.gateway.updates import update_routes, working_route
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
-from enzo.gateway.web_sign_in import WebSessions, set_session_cookie, web_sign_in_routes
+from enzo.gateway.web_sign_in import WebSessions, session_opens, web_sign_in_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
 from enzo.home import connect
@@ -136,13 +138,14 @@ from enzo.phone import Phone, kind_of
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.quiet import QuietHours
 from enzo.recordings import recording_tools
-from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
+from enzo.schedule import Background, Bus, Event, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
+from enzo.spending_limit import SpendingLimit
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.cards import card_tools
@@ -251,13 +254,14 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
     )
 
     def authorized(
+        request: Request,
         response: Response,
         authorization: Annotated[str | None, Header()] = None,
-        enzo_session: Annotated[str | None, Cookie()] = None,
     ) -> None:
         """The bearer token (programs) or the session cookie ``/auth/web`` sets (the web app).
 
-        The cookie holds a session secret, never the token (ADR 0097 decision 7).
+        The cookie holds a session secret, never the token (ADR 0097 decision 7). Its name
+        carries the port (#434); one under the bare name, set before, is moved to it.
         """
         if cfg.api_token is None or sessions is None:
             return
@@ -266,10 +270,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
             authorization.encode(), expected.encode()
         ):
             return
-        seen = sessions.check(enzo_session)
-        if enzo_session is not None and seen != "no":
-            if seen == "renewed":  # the browser keeps the cookie as long as the session lasts
-                set_session_cookie(response, enzo_session)
+        if session_opens(request, response, sessions, cfg.port):
             return
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong token")
 
@@ -299,7 +300,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
 
     _include_routes(app, auth, cfg)
     if sessions is not None:
-        app.include_router(web_sign_in_routes(auth, sessions))
+        app.include_router(web_sign_in_routes(auth, sessions, cfg.port))
     _finish(app, cfg)
     return app
 
@@ -348,7 +349,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(mcp_sign_in_routes())
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
-    app.include_router(github_routes(auth))
+    app.include_router(github_routes(auth, cfg.port))
     app.include_router(tavily_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
@@ -484,11 +485,15 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         discretion=discretion,
         images=images,
         workspace=cfg.workspace_dir,
+        limit=SpendingLimit(store.engine, cfg.config_dir / "spending.json"),
     )
     service.add_notes(memory.name_note)  # what the user is called, with every message
     _surfaces(app, service, store, cfg, images)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
+    service.on_change = lambda chat: runner.bus.publish(  # every window shows the same line
+        Event("chat", {"conversation_id": str(chat)})
+    )
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, reports)
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
     app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, reports)
@@ -505,26 +510,61 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    # A command an Enzo that died left running ends before any chat goes on.
+    gone = await Boxes(private=(cfg.config_dir,)).recover()
+    if not gone.sure:
+        log.warning("boxes.unsure", extra={"left": list(gone.unsure)})
+    # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
+    unsure = await service.recover(await helpers.chats())
+    runner.unsure = unsure
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
+    awake = Awake(lambda: bool(service.working()))  # a Mac does not sleep in the middle of a job
+    awake.start()
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
-    await helpers.recover()  # helpers that were working pick up where they stopped
+    await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
+    service.go_on()  # and the user's messages that waited, or were being answered (ADR 0117)
     try:
         yield
     finally:
-        await flows.close()
-        await helpers.close()
-        await index.close()
-        await runner.stop()
-        await tasks.stop()
-        await panels.stop()
-        await mailbox.stop()
-        await app.state.background.close()  # watches and briefs
-        await _close_apps(browsers, desktops)
-        await connectors.close()
-        await http.aclose()
-        await web.aclose()
-        await store.close()
+        service.closing()  # what it still runs goes on at the next start (ADR 0117)
+        await _close(
+            flows.close,
+            helpers.close,
+            index.close,
+            runner.stop,
+            tasks.stop,
+            panels.stop,
+            mailbox.stop,
+            service.close,
+            app.state.background.close,  # watches and briefs
+            functools.partial(_close_apps, browsers, desktops),
+            connectors.close,
+            awake.stop,
+            http.aclose,
+            web.aclose,
+            store.close,
+        )
+
+
+#: How long closing may take altogether: the launcher kills a gateway after 20 s.
+CLOSE_S = 10.0
+
+
+async def _close(*parts: Callable[[], Awaitable[object]]) -> None:
+    """Close the gateway's parts in order. A database that hangs must not keep Enzo from ending:
+    once ``CLOSE_S`` is over the rest get a moment each, and the log names what was cut. The
+    next start settles what that left (ADR 0116)."""
+    now = asyncio.get_running_loop().time
+    deadline = now() + CLOSE_S
+    for part in parts:
+        try:
+            async with asyncio.timeout_at(max(deadline, now() + 0.2)):
+                await part()
+        except TimeoutError:
+            log.error("gateway.close_cut", extra={"part": getattr(part, "__qualname__", "apps")})
+        except Exception:  # one part that breaks must not leave the rest open
+            log.exception("gateway.close_failed")
 
 
 async def _connectors(
@@ -795,6 +835,7 @@ def _watcher(
         own_port=cfg.port,
         local_ok=not cfg.demo,  # the demo's computer is not the visitor's (ADR 0103)
         on_missing=functools.partial(connect.missing_read, cfg.config_dir),  # a Home card (0102)
+        trying=lambda group: group in tools.trying,
     )
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)
     for t in in_toolbox("watches", watch_tools(watcher, on_set=runner.poke)):
@@ -852,15 +893,18 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     runner.add(briefs)
     # Deleted days after their last message, with the images only they held (ADR 0065).
     runner.add(TemporaryChats(store, stored, images=images))
-    return Background(schedule, runner.bus, runner, watcher, briefs), watcher
+    backups = None
+    if auto_backup.enabled() and not cfg.demo:
+        runner.add(backups := auto_backup.AutoBackup(store.engine, notify))
+    return Background(schedule, runner.bus, runner, watcher, briefs, backups), watcher
 
 
 def enable_github(acct: AccountsService, cfg: Settings, http: httpx2.AsyncClient) -> None:
     """Sign in with GitHub, through the user's own OAuth App when they set one, else Enzo's App."""
     if cfg.github_client_id and cfg.github_client_id.strip():
         acct.enable_github(cfg.github_client_id, http)
-    elif (app := shipped.GITHUB_APP) is not None:
-        acct.enable_github(app.client_id, http, app=app)
+    elif (app := shipped.shipped_github(cfg.github_client_secret)) is not None:
+        acct.enable_github(app.client_id, http, app=app, port=cfg.port)
 
 
 def _google_client(cfg: Settings) -> GoogleClient | None:
@@ -904,6 +948,8 @@ async def _invalid_request(_request: Request, exc: RequestValidationError) -> JS
 
 async def _database_down(request: Request, exc: Exception) -> JSONResponse:
     """While Enzo's own database is down the apps say so, not "internal error" (ADR 0016)."""
+    if disk.is_full(exc):
+        return JSONResponse(status_code=507, content={"detail": disk.FULL})
     watch: Watch | None = getattr(request.app.state, "database", None)
     problem = watch.problem if watch is not None else None
     if problem is None:
@@ -960,11 +1006,14 @@ class Connectors:
                 if passes:
                     why = f"{why.rstrip('.')}. {KEEPS_TRYING}"
                     self._again.later(name, busy=busy(failed))
+                    self._registry.trying.add(name)
                 else:
                     self._again.stop(name)
+                    self._registry.trying.discard(name)
                 problem = problem or (why if not loaded else None)
             else:
                 self._again.stop(name)
+                self._registry.trying.discard(name)
             if problem is None:
                 self._registry.unusable.pop(name, None)
             else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)

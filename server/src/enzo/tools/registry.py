@@ -22,6 +22,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
@@ -31,7 +32,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
-from enzo.context import approved_var
+from enzo.context import StepSays, approved_var, notify
+from enzo.steer import last_turn
 from enzo.tools.fence import fence, holds_fenced
 
 log = logging.getLogger(__name__)
@@ -53,9 +55,17 @@ type FailureKind = Literal[
     "declined",
     "not_run",
     "stopped",
+    "unknown",
 ]
 
 type Handler[P: BaseModel, R: BaseModel] = Callable[[P], Awaitable[R]]
+
+
+#: Said of a step cut short that changes something: it may have sent or saved it already.
+MAY_HAVE_HAPPENED = (
+    "It may have gone through all the same: say that it is not known, and do not do it again "
+    "without checking or asking."
+)
 
 
 class ToolStoppedError(Exception):
@@ -108,6 +118,10 @@ class Outgoing:
     field: str | None = None
 
 
+#: Said when a change was sent and its answer got lost. A second go then always asks.
+MAY_BE_DONE = "It may have gone through"
+
+
 @dataclass(frozen=True, slots=True)
 class SessionRule:
     """What "Approve for this session" covers (ADR 0049): the same kind of action, in this chat,
@@ -131,6 +145,8 @@ class AlwaysAsks:
 ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
 #: Why a card asks in a chat that read outside content (ADR 0096, ADR 0104).
 AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this chat"
+#: Why a step asks when Enzo was cut off in one like it (ADR 0116).
+AFTER_CUT_OFF = "Enzo was cut off while doing this before, so it may be done already"
 #: A shortened result's pointer to its whole text (``enzo.tools.stored.pointer``).
 _POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
 #: What outside content a chat read (``ToolRegistry.read_outside_content``).
@@ -208,6 +224,11 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: Its result starts with the workspace files the call made (``made``), which go with the
     #: reply too: for a call whose files do not follow from its arguments (a command).
     reports_made: bool = False
+    #: What the user should know of how it ended, from its result, said on the step's own line.
+    ended: Callable[[Any], str | None] | None = None
+    #: Waits until the call may run (the line for commands, ADR 0118), outside its time limit. What
+    #: it is given says why on the step's own line.
+    line: Callable[[Callable[[str | None], None]], AbstractAsyncContextManager[None]] | None = None
     #: The toolbox it comes in (ADR 0040): offered once the brain loads it. None: always offered.
     toolbox: str | None = None
     #: Its result is a view of something live ("screen", "browser"): a newer result of the same
@@ -248,6 +269,10 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: A step that acts on a page or app (open, click, type, press). After outside content,
     #: every ``STEP_CAP``-th such step in a turn asks once (ADR 0104, decision 10).
     acts: bool = False
+    #: It only looks something up: doing it twice changes nothing, so Enzo may do it again by
+    #: itself after it was cut off (ADR 0116). Unmarked: it changes something, so a cut one is
+    #: "not known" and waits for the user. Mark a tool only when that is true of every call.
+    reads: bool = False
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -273,6 +298,8 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     outbound: Callable[[P], Sequence[Outgoing]] | None = None,
     delivers: Callable[[P], str] | None = None,
     reports_made: bool = False,
+    ended: Callable[[Any], str | None] | None = None,
+    line: Callable[[Callable[[str | None], None]], AbstractAsyncContextManager[None]] | None = None,
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
     asks_after_outside_content: bool = False,
@@ -281,6 +308,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     asks_after_remote_content: bool = False,
     typed: Callable[[P], str] | None = None,
     acts: bool = False,
+    reads: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -306,6 +334,8 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             outbound=outbound,
             delivers=delivers,
             reports_made=reports_made,
+            ended=ended,
+            line=line,
             session=session,
             always_asks=always_asks,
             asks_after_outside_content=asks_after_outside_content,
@@ -314,6 +344,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             asks_after_remote_content=asks_after_remote_content,
             typed=typed,
             acts=acts,
+            reads=reads,
         )
 
     return wrap
@@ -381,6 +412,8 @@ class ToolRegistry:
         #: Connectors whose account is saved but cannot be used now, and why (issue #233). Every
         #: view shares it, so loading such a toolbox says why instead of "no toolbox called".
         self.unusable: dict[str, str] = {}
+        #: Connectors out of reach when their tools were listed, being tried again (ADR 0119).
+        self.trying: set[str] = set()
         for t in tools:
             self.register(t)
 
@@ -449,7 +482,7 @@ class ToolRegistry:
         the brain after the user's next message too. ``local``: only a ``local_output`` tool
         (a command, a file of theirs) answered, after the user's last message. A helper's or a
         workflow step's own chat counts the same way."""
-        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+        start = last_turn(messages)
         local = False
         for i, message in enumerate(messages):
             for part in message.parts:
@@ -498,11 +531,23 @@ class ToolRegistry:
             return not any(word.search(t) for t in said)
         return not any(wanted in " ".join(t.split()).casefold() for t in self._written(messages))
 
+    def may_be_done(self, name: str, messages: Sequence[Message]) -> bool:
+        """This tool's change may have gone through (its answer got lost), and none of its calls
+        has worked since: another go needs the user's own yes, whatever its words."""
+        for message in reversed(messages):
+            for part in reversed(message.parts):
+                if isinstance(part, ToolResult) and part.name == name:
+                    if not part.is_error:
+                        return False
+                    if MAY_BE_DONE in part.content:
+                        return True
+        return False
+
     def steps_taken(self, call: ToolCall, messages: Sequence[Message]) -> int:
         """How many steps that act on a page or app (``acts``) ran in this turn before ``call``:
         those with a result that is not a no or a "not run", then those before it in its own
         reply (a reply's calls are checked together, so each counts the ones ahead of it)."""
-        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+        start = last_turn(messages, -1)
         ran = 0
         for message in messages[start + 1 :]:
             for part in message.parts:
@@ -650,10 +695,18 @@ class ToolRegistry:
         """Validate, then run with a timeout. Tool problems become results; cancellation passes.
         ``approved``: the user said yes to this call's own card (``approved_var``)."""
         mark = approved_var.set(approved)
+        t = self._tools.get(call.name)
         try:
-            return await self._execute(call)
+            async with (
+                t.line(functools.partial(self._say, call)) if t and t.line else nullcontext()
+            ):
+                return await self._execute(call)
         finally:
             approved_var.reset(mark)
+
+    def _say(self, call: ToolCall, words: str | None) -> None:
+        label = self.activity(call)
+        notify(StepSays(call.id, f"{label} ({words})" if words else label))
 
     async def _execute(self, call: ToolCall) -> ToolOutcome:
         started = time.perf_counter()
@@ -667,9 +720,10 @@ class ToolRegistry:
             async with asyncio.timeout(t.timeout_s):
                 value = await t.handler(checked.args)
         except TimeoutError:
-            return self._failed(
-                call, "timeout", f"{call.name} timed out after {t.timeout_s}s", started, began
-            )
+            why = f"{call.name} timed out after {t.timeout_s}s"
+            if not t.reads:  # sent, saved, deleted: the answer is late, not a no
+                why += f". {MAY_HAVE_HAPPENED}"
+            return self._failed(call, "timeout", why, started, began)
         except (ToolStoppedError, ToolNotRunError) as exc:
             said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
             return self._failed(call, said, str(exc), started, began)
@@ -694,6 +748,7 @@ class ToolRegistry:
             content = shortened
         elif t.untrusted_output:
             content = fence(content, source=call.name)
+        how = t.ended(value) if t.ended else None
         return ToolOutcome(
             call=call,
             result=ToolResult(
@@ -706,15 +761,27 @@ class ToolRegistry:
             status="ok",
             latency_ms=_since(started),
             started_at=began,
+            label=f"{self.activity(call)} ({how})" if how else None,
         )
 
     async def execute_all(
-        self, calls: Sequence[ToolCall], approved: Collection[str] = ()
+        self,
+        calls: Sequence[ToolCall],
+        approved: Collection[str] = (),
+        finished: dict[str, ToolOutcome] | None = None,
     ) -> list[ToolOutcome]:
         """Run independent calls concurrently (§4.2 parallelism); results keep the calls' order.
-        ``approved``: ids of the calls whose own card the user said yes to."""
+        ``approved``: ids of the calls whose own card the user said yes to. ``finished``: gets
+        each outcome as it comes, so a Stop keeps those of the calls that were done."""
+
+        async def run(call: ToolCall) -> ToolOutcome:
+            outcome = await self.execute(call, approved=call.id in approved)
+            if finished is not None:
+                finished[call.id] = outcome
+            return outcome
+
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(self.execute(c, approved=c.id in approved)) for c in calls]
+            tasks = [group.create_task(run(c)) for c in calls]
         return [t.result() for t in tasks]
 
     @staticmethod

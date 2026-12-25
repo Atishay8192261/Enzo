@@ -17,7 +17,6 @@ import hashlib
 import os
 import re
 import shlex
-import stat
 import tempfile
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -27,6 +26,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from enzo.boxes.manager import Boxes
 from enzo.coding.git import git, head, is_repo
 from enzo.coding.notes import ProjectNotes, read_notes
 from enzo.coding.projects import Project, ProjectError, Projects, inside, secret_file
@@ -45,12 +45,24 @@ from enzo.tools.registry import (
 )
 from enzo.tools.shell import (
     DEFAULT_COMMAND_TIMEOUT_S,
+    HIDDEN,
+    INTERNET,
     MAX_COMMAND_CHARS,
     MAX_COMMAND_TIMEOUT_S,
+    OUTSIDE_SANDBOX,
+    THIS_COMPUTER,
+    WHY_OUTSIDE,
     CommandResult,
+    card_words,
+    check_opens,
     command_rule,
+    how_it_ended,
+    last_way_out,
+    opened,
+    refuse_hidden,
     refuse_private,
     run,
+    space_for,
 )
 
 MAX_READ_BYTES = 5_000_000
@@ -221,6 +233,12 @@ class CommandParams(_Params):
     )
     folder: str = Field(default=".", max_length=500, description="Folder inside the project.")
     timeout_s: int = Field(default=DEFAULT_COMMAND_TIMEOUT_S * 5, ge=1, le=MAX_COMMAND_TIMEOUT_S)
+    internet: bool = INTERNET
+    this_computer: bool = THIS_COMPUTER
+    hidden: list[str] = HIDDEN
+    outside_sandbox: bool = OUTSIDE_SANDBOX
+    why_outside: str | None = WHY_OUTSIDE
+    opens: SkipJsonSchema[list[str] | None] = None
 
 
 class DiffParams(_Params):
@@ -271,6 +289,7 @@ def code_tools(  # noqa: PLR0915 - closures
     for undo, outside the projects. ``private``: folders a command may never name (Enzo's
     settings, where the user's playbooks are; ADR 0050)."""
     rg = ripgrep()
+    boxes = Boxes(private=private)
     #: Per turn, the projects whose notes went with a step already (the latest turns only).
     noted: OrderedDict[str, set[int]] = OrderedDict()
 
@@ -321,6 +340,7 @@ def code_tools(  # noqa: PLR0915 - closures
         name="list_projects",
         description="The project folders the user lets Enzo work in.",
         activity=lambda _a: "Looking at your projects",
+        reads=True,
     )
     async def list_projects(_args: NoParams) -> ProjectList:
         return ProjectList(projects=[_out(p) for p in await projects.all()])
@@ -344,6 +364,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_find_words,
+        reads=True,
     )
     async def find_code_files(args: FindParams) -> Found:
         project = await projects.find(args.project)
@@ -365,6 +386,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_search_words,
+        reads=True,
     )
     async def search_code(args: SearchParams) -> Matches:
         project = await projects.find(args.project)
@@ -409,6 +431,7 @@ def code_tools(  # noqa: PLR0915 - closures
         local_output=True,
         activity=lambda a: plain_words(f"Reading {a.path}"),
         prepare=prepare_read,
+        reads=True,
     )
     async def read_code(args: ReadParams) -> CodeText:
         project = await projects.find(args.project)
@@ -568,7 +591,14 @@ def code_tools(  # noqa: PLR0915 - closures
                 "let them push"
             )
             raise ProjectError(msg)
-        return Prepared(args, session=command_rule(args.command, folder))
+        last_way_out(args)
+        refuse_hidden(args, folder, project.path, private)
+        opens = opened(args, folder)
+        return Prepared(
+            args.model_copy(update={"opens": opens}),
+            summary=card_words(_where(args), args, folder, project.path, private),
+            session=command_rule(args, folder),
+        )
 
     @tool(
         name="run_in_project",
@@ -581,8 +611,10 @@ def code_tools(  # noqa: PLR0915 - closures
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
         local_output=True,
-        summary=lambda a: f"Run this command in {_where(a)}: {a.command}",
+        summary=lambda a: f"Run this in {_where(a)}: {a.command}",
         activity=lambda a: plain_words(f"Running {a.command.strip().splitlines()[0][:80]}"),
+        ended=how_it_ended,
+        line=boxes.line.place,
         prepare=prepare_command,
         outbound=lambda a: [Outgoing(text=a.command, channel="message")],
     )
@@ -591,7 +623,14 @@ def code_tools(  # noqa: PLR0915 - closures
         if pushes(args.command):
             msg = "Enzo does not push from a project"
             raise ProjectError(msg)
-        ran = await run(args.command, _folder(project, args.folder), args.timeout_s)
+        folder = _folder(project, args.folder)
+        check_opens(args.opens, args, folder)
+        ran = await run(
+            args.command,
+            folder,
+            args.timeout_s,
+            space_for(args, boxes, project.path),
+        )
         return ProjectCommand(**ran.model_dump(), project_notes=notes_once(project))
 
     # -- git --------------------------------------------------------------------------------
@@ -609,6 +648,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_status_words,
+        reads=True,
     )
     async def git_status(args: ProjectParams) -> GitText:
         project = await repo(args.project)
@@ -621,6 +661,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_diff_words,
+        reads=True,
     )
     async def git_diff(args: DiffParams) -> GitText:
         project = await repo(args.project)
@@ -638,6 +679,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_log_words,
+        reads=True,
     )
     async def git_log(args: LogParams) -> GitText:
         project = await repo(args.project)
@@ -884,8 +926,9 @@ def _changed(rel: str, before: str | None, after: str) -> Changed:
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
-    """Write fully or not at all, keeping the file's mode (a script stays runnable)."""
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+    """Write fully or not at all, keeping who may read or run the file (a script stays runnable).
+    Never setuid, setgid or sticky: those were given to the old words, not to these."""
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as f:

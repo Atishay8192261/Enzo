@@ -7,10 +7,12 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import text
 
 from enzo.agent.service import ConversationService
-from enzo.brain import Message, RateLimitError, ToolCall
+from enzo.brain import Message, ProviderConnectionError, RateLimitError, ToolCall
 from enzo.brain.fake import ScriptedBrain
+from enzo.brain.models import BrainResponse, NativePart, Usage
 from enzo.brain.router import Router
 from enzo.context import job_var
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule, schedule_tools
@@ -112,6 +114,33 @@ async def test_a_run_cut_short_by_a_restart_is_recorded_and_the_next_runs(
     assert (ended.job.id, ended.outcome) == (tid, "failed")
     (again,) = await restarted.claim_tasks(la(21, 9))
     assert again.run == 2
+
+
+async def test_a_run_cut_short_says_what_is_not_known(schedule: Schedule, store: Store) -> None:
+    tid = await task(schedule)
+    chat = await store.create_conversation()
+    await schedule.set_chat(tid, chat)
+    await schedule.claim_tasks(la(21, 8))
+    words = "Enzo was cut off while it was doing this: “Send it”."
+    (ended,) = await Schedule(store.engine).recover(la(21, 8, 30), {chat: words})
+    async with store.engine.connect() as conn:
+        said = await conn.scalar(
+            text("SELECT text FROM job_runs WHERE id = :i"), {"i": ended.run_id}
+        )
+    assert said == words
+
+
+async def test_a_last_run_cut_short_does_not_promise_another(
+    schedule: Schedule, store: Store
+) -> None:
+    await task(schedule)
+    await schedule.claim_tasks(la(21, 8))
+    (ended,) = await Schedule(store.engine).recover(la(21, 8, 30))
+    async with store.engine.connect() as conn:
+        said = await conn.scalar(
+            text("SELECT text FROM job_runs WHERE id = :i"), {"i": ended.run_id}
+        )
+    assert said == "Enzo stopped while this run was going, and it was the last one."
 
 
 # Judging a run, and what the brain is told.
@@ -282,6 +311,44 @@ async def test_a_run_that_needs_an_approval_waits_for_the_user(
     assert shown == [f"{waits} That was its last run."]
 
 
+def nothing_said() -> BrainResponse:
+    """What a provider's empty answer comes to: replay data and not a word."""
+    return BrainResponse(
+        provider="fake",
+        model="m-main",
+        message=Message(role="assistant", parts=(NativePart(provider="fake", payload={}),)),
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=1, output_tokens=0),
+        latency_ms=0.0,
+    )
+
+
+async def test_an_empty_run_never_says_done(store: Store, schedule: Schedule) -> None:
+    def step(cid: str, words: str | None = None) -> Message:
+        call = ToolCall(id=cid, name="step", arguments_json='{"value": "x"}')
+        return Message.assistant(words, tool_calls=(call,))
+
+    brain = ScriptedBrain(
+        [
+            nothing_said(),
+            *(step("s1"), nothing_said()),
+            *(step("s2", "Two parcels came in."), nothing_said()),
+        ]
+    )
+    _svc, _runner, tasks, _bus, shown = runner_for(store, brain, schedule)
+    await task(schedule, repeat="hourly", max_runs=9, stop_when="it rains")
+    ends = [await tasks.run((await schedule.claim_tasks(la(21, h)))[0]) for h in (8, 9, 10)]
+    # Work that got done is no failure, but it is always said: nobody knows if "it rains" is met.
+    assert [e.outcome for e in ends] == ["failed", "reported", "reported"]
+    what = "Check the weather: "
+    assert shown == [
+        f"{what}The model gave an empty answer, and no step worked.",
+        f"{what}It ran 1 step and stopped without a report. Open its chat to see what it did.",
+        f"{what}It ran 1 step and stopped without a report. The last thing it said: "
+        "“Two parcels came in.”",
+    ]
+
+
 async def test_a_failing_run_is_reported_and_the_task_goes_on(
     store: Store, schedule: Schedule
 ) -> None:
@@ -291,6 +358,68 @@ async def test_a_failing_run_is_reported_and_the_task_goes_on(
     end = await tasks.run((await schedule.claim_tasks(la(21, 8)))[0])
     assert (end.outcome, end.stopped) == ("failed", False)
     assert len(shown) == 1
+
+
+async def test_an_outage_never_ends_a_task_and_is_said_once(
+    store: Store, schedule: Schedule
+) -> None:
+    """A night with no internet is not the task's fault: it goes on once the model answers."""
+    down = [ProviderConnectionError("no route", provider="fake", model="m-main")]
+    works = [Message.assistant("Sunny.")]
+    brain = ScriptedBrain([*down * 5, *works, *down])
+    _svc, _runner, tasks, _bus, shown = runner_for(store, brain, schedule)
+    tid = await task(schedule, repeat="hourly", max_runs=20)
+    ends = [await tasks.run((await schedule.claim_tasks(la(21, h)))[0]) for h in range(8, 13)]
+    assert [(e.outcome, e.stopped) for e in ends] == [("failed", False)] * 5
+    assert len(shown) == 1  # five runs, one notification
+    assert shown[0].endswith("It tries again at its next time.")
+    assert (await schedule.get(tid)).status == "active"  # type: ignore[union-attr]
+    await tasks.run((await schedule.claim_tasks(la(21, 13)))[0])
+    assert shown[1:] == ["Check the weather: Sunny."]
+    await tasks.run((await schedule.claim_tasks(la(21, 14)))[0])
+    assert len(shown) == 3  # a new outage is news again
+
+
+async def test_an_outage_does_not_hide_a_task_that_really_fails(schedule: Schedule) -> None:
+    tid = await task(schedule, repeat="hourly", max_runs=10)
+    ends = []
+    for hour, outage in ((8, False), (9, True), (10, False), (11, True), (12, False)):
+        (start,) = await schedule.claim_tasks(la(21, hour))
+        ends.append(
+            await schedule.finish_run(
+                tid,
+                due_at=start.due_at,
+                late=False,
+                outcome="failed",
+                summary="x",
+                outage=outage,
+            )
+        )
+    assert [e.stopped for e in ends] == [False, False, False, False, True]
+
+
+async def test_a_run_no_model_answered_is_not_one_of_its_runs(schedule: Schedule) -> None:
+    """ "Three times" means three answers: an outage at the last one must not end the task."""
+    tid = await task(schedule, repeat="hourly", max_runs=2)
+
+    async def run(hour: int, *, outage: bool) -> bool:
+        (start,) = await schedule.claim_tasks(la(21, hour))
+        end = await schedule.finish_run(
+            tid,
+            due_at=start.due_at,
+            late=False,
+            outcome="failed" if outage else "reported",
+            summary="x",
+            outage=outage,
+            now=la(21, hour),
+        )
+        return end.stopped
+
+    assert [await run(8, outage=True), await run(9, outage=False)] == [False, False]
+    assert not await run(10, outage=True)  # it was the last one
+    job = await schedule.get(tid)
+    assert (job.runs, job.next_run_at) == (1, la(21, 11))  # type: ignore[union-attr]
+    assert await run(11, outage=False)
 
 
 async def test_the_runner_starts_due_tasks_and_is_busy_while_they_run(
@@ -377,6 +506,24 @@ async def test_all_of_a_tasks_runs_happen_in_its_one_chat(store: Store, schedule
     assert await store.scheduled(chat) == {0, 2}  # both runs, one after the other
 
 
+async def test_a_repeating_task_sends_no_more_than_it_needs(
+    store: Store, schedule: Schedule
+) -> None:
+    """The chat keeps every run whole; the model gets the newest two and what the others said."""
+    brain = ScriptedBrain([Message.assistant(f"Day {n}: {'sunny ' * 200}") for n in range(12)])
+    _svc, _runner, tasks, _bus, _shown = runner_for(store, brain, schedule)
+    tid = await task(schedule, repeat="hourly", max_runs=20)
+    for hour in range(8, 20):
+        await tasks.run((await schedule.claim_tasks(la(21, hour)))[0])
+    sent = brain.calls[-1].messages
+    assert sum(m.role == "user" for m in sent) == 4  # the note, two runs, this one
+    said = [m.text for m in sent if m.role == "assistant"]
+    assert [line.split(": ")[1] for line in said[0].splitlines()] == [f"Day {n}" for n in range(9)]
+    assert [s.split(":")[0] for s in said[1:]] == ["Day 9", "Day 10"]
+    chat = (await schedule.get(tid)).chat_id  # type: ignore[union-attr]
+    assert len(await store.history(chat)) == 24  # type: ignore[arg-type]
+
+
 async def test_a_run_that_breaks_never_finishes_the_next_one(
     store: Store, schedule: Schedule, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -415,3 +562,15 @@ async def test_a_gateway_running_a_task_is_never_idle(schedule: Schedule) -> Non
     finally:
         await runner.stop()
     assert idle
+
+
+async def test_closing_enzo_in_the_middle_of_runs_never_ends_the_task(
+    schedule: Schedule, store: Store
+) -> None:
+    """The computer was shut down during three runs in a row: the task did not fail."""
+    await task(schedule, repeat="hourly", max_runs=9)
+    for hour in (8, 9, 10):
+        assert await schedule.claim_tasks(la(21, hour))
+        (ended,) = await Schedule(store.engine).recover(la(21, hour, 30))
+        assert ended.job.status == "active"
+    assert await schedule.claim_tasks(la(21, 11))

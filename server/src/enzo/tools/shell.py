@@ -19,25 +19,37 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import operator
 import os
 import re
-import secrets
 import shlex
-import signal
 import sys
 import time
+from collections import OrderedDict
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.boxes import keeper
+from enzo.boxes.kept import kept
+from enzo.boxes.limits import took_too_much
+from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
+from enzo.boxes.reach import (
+    MAC,
+    hidden_names,
+    named_paths,
+    never_opened,
+    reach_of,
+    refusal,
+)
+from enzo.context import conversation_var
 from enzo.paths import shown
 from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, tool
+from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, plain_words, tool
 from enzo.tools.risky import risk
 
 #: Settings a command may see from the gateway's environment; everything else stays out.
@@ -55,8 +67,6 @@ PASSED_ENV = (
 )
 #: The most output kept (stdout and stderr together, as the user would see them in a terminal).
 MAX_OUTPUT_CHARS = 200_000
-#: In the environment of everything a command starts: finds it on Linux if its keeper was killed.
-RUN_MARK = "ENZO_RUN"
 MAX_COMMAND_CHARS = 4_000
 DEFAULT_COMMAND_TIMEOUT_S = 60
 MAX_COMMAND_TIMEOUT_S = 600
@@ -66,6 +76,47 @@ MAX_SCANNED = 20_000
 MAX_MADE = 10
 #: Folders whose files are a program's cache, never something the user asked for.
 _CACHES = frozenset({"__pycache__", "node_modules"})
+
+#: What a command says it needs beyond its box, the same for the Enzo folder and for projects.
+INTERNET: Any = Field(
+    default=False,
+    exclude_if=operator.not_,  # the card's exact details show only what the command asks for
+    description="True when the command needs the internet (a download, an install, git fetch).",
+)
+THIS_COMPUTER: Any = Field(
+    default=False,
+    exclude_if=operator.not_,
+    description=(
+        "True when the command must reach a program on this computer: a local database, or a "
+        "server that it starts and calls."
+    ),
+)
+HIDDEN: Any = Field(
+    default=[],
+    exclude_if=operator.not_,
+    max_length=5,
+    description=(
+        "Hidden files or folders outside the folder that the command must read, in full "
+        "(~/.claude/settings.json). They are closed otherwise, because programs keep keys there. "
+        "Read only."
+    ),
+)
+OUTSIDE_SANDBOX: Any = Field(
+    default=False,
+    exclude_if=operator.not_,
+    description=(
+        "Commands run in a sandbox: they reach the folder they run in, installed tools, and paths "
+        "outside it that the command itself names in full (~/Downloads/a.pdf). The last way out, "
+        "for what no path or internet access helps with (Docker, Homebrew, opening an app, an "
+        "SSH key). Refused until the same command has failed in the sandbox in this chat."
+    ),
+)
+WHY_OUTSIDE: Any = Field(
+    default=None,
+    exclude_if=operator.not_,
+    max_length=200,
+    description="With outside_sandbox: what the sandbox kept from it, in a few words for the user.",
+)
 
 type Stamps = dict[str, tuple[int, int]]
 
@@ -89,9 +140,17 @@ class ShellParams(BaseModel):
         le=MAX_COMMAND_TIMEOUT_S,
         description="Stop the command after this many seconds.",
     )
+    internet: bool = INTERNET
+    this_computer: bool = THIS_COMPUTER
+    hidden: list[str] = HIDDEN
+    outside_sandbox: bool = OUTSIDE_SANDBOX
+    why_outside: str | None = WHY_OUTSIDE
     #: The files the command names, as they were when the user was asked (path: SHA-256),
     #: pinned before the call asks or runs, never from the brain (security review M1).
     files: SkipJsonSchema[dict[str, str] | None] = None
+    #: Where the paths it names led when the user was asked: the box opens them, so a link
+    #: changed since then stops the command. Never from the brain.
+    opens: SkipJsonSchema[list[str] | None] = None
 
 
 class CommandResult(BaseModel):
@@ -109,14 +168,21 @@ class CommandResult(BaseModel):
     output: str
     truncated: bool
     timed_out: bool
+    #: What the box kept from the command, when it failed for that: Enzo's own words.
+    refused: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    #: Why Enzo stopped it before its time was up (too much memory, a disk nearly full).
+    stopped: str | None = Field(default=None, exclude_if=lambda v: v is None)
     took_ms: float
 
 
-def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, Any]]:
+def shell_tools(
+    root: Path, *, private: Sequence[Path] = (), boxes: Boxes | None = None
+) -> list[Tool[Any, Any]]:
     """``run_command``, confined to the Enzo folder at ``root``. A command that names one of
     ``private`` (Enzo's own settings, where the user's playbooks are) is refused before anyone is
     asked (ADR 0050)."""
     workspace = Workspace(root)
+    boxes = boxes or Boxes(private=private)
 
     async def check(params: ShellParams) -> Prepared[ShellParams]:
         """Pins the files the command names (``sh build.sh``) to their contents now, so the yes
@@ -125,9 +191,15 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         try:
             folder = workspace.resolve(params.folder, folder_ok=True)
         except FileToolError:
-            return Prepared(params.model_copy(update={"files": {}}))
+            return Prepared(params.model_copy(update={"files": {}, "opens": []}))
         pins = await asyncio.to_thread(file_pins, params.command, folder)
-        return Prepared(params.model_copy(update={"files": pins}))
+        last_way_out(params)
+        refuse_hidden(params, folder, root, private)
+        opens = opened(params, folder)
+        return Prepared(
+            params.model_copy(update={"files": pins, "opens": opens}),
+            summary=card_words(_where(params.folder), params, folder, root, private),
+        )
 
     def same_command(params: ShellParams) -> SessionRule | AlwaysAsks | None:
         """The exact same command in the same folder (ADR 0049)."""
@@ -135,7 +207,7 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
             folder = workspace.resolve(params.folder, folder_ok=True)
         except FileToolError:
             return None
-        return command_rule(params.command, folder)
+        return command_rule(params, folder)
 
     @tool(
         name="run_command",
@@ -144,15 +216,18 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
             "what it printed and its exit code. For tasks that need a program: converting "
             "files, counting, checking a project. Not for reading or writing files (use the "
             "file tools) or for the web (use the web tools). A file the command makes goes "
-            "with your reply only if the command names it (python chart.py chart.png)."
+            "with your reply only if the command names it (python chart.py chart.png). Temporary "
+            "files go in $TMPDIR."
         ),
         requires_approval=True,
         reports_made=True,
+        ended=how_it_ended,
+        line=boxes.line.place,
         # The command's own limit is what stops it; this only backs it up.
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
         local_output=True,
-        summary=_summary,
+        summary=lambda p: f"Run this in {_where(p.folder)}: {p.command}",
         activity=_activity,
         outbound=_outbound,
         session=same_command,
@@ -166,9 +241,15 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
             raise FileToolError(msg)
         if params.files is not None:
             await asyncio.to_thread(check_pins, params.files)
+        check_opens(params.opens, params, folder)
         top = workspace.resolve(".", folder_ok=True)
         before = await asyncio.to_thread(stamps, top)
-        result = await run(params.command, folder, params.timeout_s)
+        result = await run(
+            params.command,
+            folder,
+            params.timeout_s,
+            space_for(params, boxes, top, own_words=True),
+        )
         changed = made(before, await asyncio.to_thread(stamps, top), params.command)
         return result.model_copy(update={"made": changed or None})
 
@@ -272,15 +353,159 @@ def refuse_private(command: str, private: Sequence[Path]) -> None:
         raise FileToolError(msg)
 
 
-def command_rule(command: str, folder: Path) -> SessionRule | AlwaysAsks:
-    """What approving ``command`` for the session covers: that exact text in that folder, never a
-    command that deletes, sends, pushes, merges or publishes (it asks every time, ADR 0049)."""
-    text = command.strip()
+class Asked(Protocol):
+    """What the Enzo folder's command and a project's have in common."""
+
+    command: str
+    internet: bool
+    this_computer: bool
+    hidden: list[str]
+    outside_sandbox: bool
+    why_outside: str | None
+
+
+def command_rule(asked: Asked, folder: Path) -> SessionRule | AlwaysAsks:
+    """What approving a command for the session covers: that exact text in that folder, never a
+    command that deletes, sends, pushes, merges or publishes, that reads hidden files, or that runs
+    outside the sandbox (it asks every time, ADR 0049)."""
+    text = asked.command.strip()
+    if asked.outside_sandbox:
+        return AlwaysAsks("runs outside the sandbox")
+    if asked.hidden:
+        return AlwaysAsks("reads hidden files")
     if why := risk(text):
         return AlwaysAsks(why)
     first = text.splitlines()[0][:120] if text else ""
     pins = "".join(f"\n{p}:{_digest(p)}" for p in _named_files(text, folder))
-    return SessionRule(key=f"command\n{folder}\n{text}{pins}", words=f"{first} in {shown(folder)}")
+    network = _network(asked)
+    return SessionRule(
+        key=f"command\n{folder}\n{text}{pins}" + (f"\n{network}" if network else ""),
+        words=f"{first} in {shown(folder)}{network}",
+    )
+
+
+def opened(asked: Asked, folder: Path) -> list[str]:
+    """Where each path that the command names leads now, and whether it can be boxed."""
+    paths = [*named_paths(asked.command, folder), *_hidden_paths(asked)]
+    return [str(p) for p in paths] + ([] if can_box() else ["no sandbox"])
+
+
+def check_opens(opens: list[str] | None, asked: Asked, folder: Path) -> None:
+    if opens is not None and opens != opened(asked, folder):
+        msg = (
+            "a path in the command leads somewhere else than when the user was asked, so the "
+            "command was not run. Ask again if it should run."
+        )
+        raise FileToolError(msg)
+
+
+def space_for(asked: Asked, boxes: Boxes, top: Path, *, own_words: bool = False) -> Space:
+    return Space(
+        boxes,
+        top,
+        internet=asked.internet,
+        this_computer=asked.this_computer,
+        hidden=tuple(_hidden_paths(asked)),
+        outside_sandbox=asked.outside_sandbox,
+        own_words=own_words,
+    )
+
+
+def _hidden_paths(asked: Asked) -> list[Path]:
+    return [Path(h).expanduser().resolve() for h in asked.hidden]
+
+
+def refuse_hidden(asked: Asked, folder: Path, top: Path, private: Sequence[Path]) -> None:
+    """Refuses a command that names a hidden file it could not read, before the user is asked."""
+    if asked.outside_sandbox or not can_box():
+        return
+    said, never = _hidden_paths(asked), never_opened(private)
+    named = hidden_names(asked.command, folder, top=top)
+    if keys := [p for p in (*named, *said) if any(p.is_relative_to(n) for n in never)]:
+        _may_leave(asked.command)
+        msg = f"{shown(keys[0])} is where keys are. Only a command outside the sandbox can use it."
+        raise FileToolError(msg)
+    if closed := [p for p in named if not any(p.is_relative_to(h) for h in said)]:
+        msg = (
+            f"{shown(closed[0])} is hidden, so it is closed: programs keep settings and keys in "
+            "hidden files. If the task needs to read it, ask again with it in `hidden`."
+        )
+        raise FileToolError(msg)
+
+
+def how_it_ended(result: CommandResult) -> str | None:
+    """For the step's own line in the chat: a command that was stopped must not look done."""
+    if result.stopped:
+        return f"stopped: {result.stopped}"
+    return "the sandbox stopped part of it" if result.refused else None
+
+
+def card_words(
+    where: str, asked: Asked, folder: Path, top: Path, private: Sequence[Path] = ()
+) -> str:
+    """The approval card for one command: where it runs, what it may reach beyond that, and the
+    exact text."""
+    if asked.outside_sandbox:
+        why = f"\nWhy: {plain_words(asked.why_outside, 200)}" if asked.why_outside else ""
+        return (
+            f"Run this in {where}, outside the sandbox, so it can reach everything on your "
+            f"computer: {asked.command}{why}"
+        )
+    network = _network(asked)
+    if not can_box():
+        return (
+            f"Run this in {where}{network} (no sandbox on this computer, so it can reach "
+            f"everything on it): {asked.command}"
+        )
+    lines = [f"Run this in {where}{network}: {asked.command}"]
+    reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
+    if reach.named:
+        lines.append(f"It can also open: {', '.join(shown(p) for p in reach.named)}")
+    if reach.hidden:
+        hidden = ", ".join(shown(p) for p in reach.hidden)
+        lines.append(
+            f"It can also read: {hidden}. That is hidden, because programs keep their settings "
+            "there, and sometimes passwords or keys."
+        )
+    if "internet" in network:
+        lines.append(f"With the internet, it could send out files from {where}.")
+    return "\n".join(lines)
+
+
+def _network(asked: Asked) -> str:
+    """What a command may connect to, as the system can really keep it."""
+    local = asked.this_computer or (asked.internet and not shuts_off_this_computer())
+    internet = asked.internet or (asked.this_computer and not MAC)
+    has = ["internet access"] if internet else []
+    has += ["access to programs on this computer"] if local else []
+    return f", with {' and '.join(has)}" if has else ""
+
+
+#: Commands that failed in the sandbox though neither a path nor the internet would help, per
+#: chat: only those may ask to run outside it.
+MAX_FAILED = 1_000
+_failed: OrderedDict[tuple[str | None, str], None] = OrderedDict()
+
+
+def _may_leave(command: str) -> None:
+    _failed[(conversation_var.get(), command)] = None
+    if len(_failed) > MAX_FAILED:
+        _failed.popitem(last=False)
+
+
+def last_way_out(asked: Asked) -> None:
+    """Refuses a command that asks to run outside the sandbox before it failed inside it."""
+    if (
+        asked.outside_sandbox
+        and can_box()
+        and (conversation_var.get(), asked.command) not in _failed
+    ):
+        msg = (
+            "Run this in the sandbox first (outside_sandbox: false), with the path it needs "
+            "in the command, internet: true or this_computer: true. Ask to run it outside only "
+            "if it still fails."
+        )
+        raise FileToolError(msg)
 
 
 #: At most this many named files are pinned: a command naming more is still the same text.
@@ -352,13 +577,32 @@ class _ProcessProtocol(asyncio.subprocess.SubprocessStreamProtocol):
 _KEEPER_STOP_S = keeper.STOP_S + 2
 
 
-async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
-    """Run ``command`` with ``sh -c`` in ``folder``, under a keeper that stops all it started on
-    timeout, on cancellation, and when Enzo dies."""
+async def run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
+    """Run ``command`` with ``sh -c`` in ``folder``, in a box that opens ``space.top`` and what the
+    command names, under a keeper that stops all it started on timeout, on cancellation, and when
+    Enzo dies (ADR 0118)."""
+    async with kept(space.top, own_words=space.own_words) as put_back:
+        result = await _run(command, folder, timeout_s, space)
+    if put_back.undone:
+        undone = ", ".join(put_back.undone)
+        words = f"Enzo put back what a command may not change: {undone}."
+        result.refused = f"{result.refused} {words}" if result.refused else words
+    return result
+
+
+async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
+    boxes = space.boxes
+    network = {"internet": space.internet, "this_computer": space.this_computer}
+    boxed = not space.outside_sandbox and can_box()
+    reach = (
+        reach_of(command, folder, top=space.top, private=boxes.private, hidden=space.hidden)
+        if boxed
+        else None
+    )
+    job = await asyncio.to_thread(boxes.make, command, folder, _env(), reach, **network)
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
-    told, tell = os.pipe()
     transport, protocol = await loop.subprocess_exec(
         lambda: _ProcessProtocol(exited, limit=65536, loop=loop),
         sys.executable,
@@ -370,18 +614,12 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         stderr=asyncio.subprocess.STDOUT,
         env={},
         start_new_session=True,
-        pass_fds=(tell,),
     )
-    os.close(tell)
     proc = asyncio.subprocess.Process(transport, protocol, loop)
     assert proc.stdin is not None and proc.stdout is not None  # noqa: S101, PT018 - both piped
     output, lifeline = proc.stdout, proc.stdin
-    mark = secrets.token_hex(8)
-    env = _env() | {RUN_MARK: mark}
-    job = {"command": command, "folder": str(folder), "env": env, "tell": tell}
     lifeline.write(json.dumps(job).encode() + b"\n")
     chunks = bytearray()
-    timed_out = False
 
     async def read() -> None:
         while block := await output.read(65536):
@@ -390,30 +628,39 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
                 del chunks[: len(chunks) - MAX_OUTPUT_CHARS * 4]
 
     reader = asyncio.create_task(read())
+    watching = asyncio.create_task(took_too_much(proc.pid, job["mark"], space.top))
+    # Not proc.wait(): CPython's waits for the end of the output too, which a program that left
+    # the group could hold open (macOS).
+    done = asyncio.create_task(exited.wait())
     try:
-        async with asyncio.timeout(timeout_s):
-            # Not proc.wait(): CPython's waits for the end of the output too, which a program
-            # that left the group could hold open (macOS).
-            await exited.wait()
-    except TimeoutError:
-        timed_out = True
+        await asyncio.wait({done, watching}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+        timed_out = not done.done() and not watching.done()
     finally:  # also when the turn was stopped: nothing it started keeps running
+        too_much = watching.done() and not done.done()
+        watching.cancel()
+        done.cancel()
         lifeline.close()
-        await asyncio.shield(_ended(transport, proc, exited, reader, told, mark))
+        await asyncio.shield(_ended(transport, proc, exited, reader, Path(job["own"])))
+    stopped = watching.result() if too_much else None
     code = proc.returncode
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
     text = chunks.decode("utf-8", errors="replace")
+    kept_from = refusal(text, reach, **network) if reach and code else None
+    if reach and code and not (kept_from and kept_from.narrower):
+        _may_leave(command)
     truncated = len(text) > MAX_OUTPUT_CHARS
     if truncated:
         text = text[-MAX_OUTPUT_CHARS:]
     return CommandResult(
         command=command,
         ran_in=shown(folder),
-        exit_code=None if timed_out else code,
+        exit_code=None if timed_out or stopped else code,
         output=text,
         truncated=truncated,
         timed_out=timed_out,
+        refused=kept_from.words if kept_from else None,
+        stopped=stopped,
         took_ms=round((time.perf_counter() - started) * 1000, 1),
     )
 
@@ -423,11 +670,10 @@ async def _ended(
     proc: asyncio.subprocess.Process,
     exited: asyncio.Event,
     reader: asyncio.Task[None],
-    told: int,
-    mark: str,
+    own: Path,
 ) -> None:
     """Waits for the keeper to stop everything, then for the rest of the output. A keeper that was
-    killed (a command can do that), or that cannot finish, leaves the stopping to Enzo."""
+    killed, or that cannot finish, leaves its folder behind, and the stopping to Enzo."""
     try:
         async with asyncio.timeout(_KEEPER_STOP_S):
             await exited.wait()
@@ -435,32 +681,10 @@ async def _ended(
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
         await exited.wait()
-    with os.fdopen(told, "rb") as pipe:
-        first = pipe.read()  # both ends are closed by now: it never waits
-    if proc.returncode is None or proc.returncode < 0:
-        if first:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(int(first), signal.SIGKILL)
-        for pid in await asyncio.to_thread(strays, mark):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.kill(pid, signal.SIGKILL)
+    await asyncio.to_thread(settle, own, now=True)
     if not (await asyncio.wait({reader}, timeout=1))[0]:
         reader.cancel()
     transport.close()  # a program still alive may hold the output: Enzo lets go of its own end
-
-
-def strays(mark: str) -> list[int]:
-    """Processes that still carry a command's mark in their environment (Linux only)."""
-    found: list[int] = []
-    if not keeper.LINUX:
-        return found
-    wanted = f"{RUN_MARK}={mark}".encode()
-    for entry in Path("/proc").iterdir():
-        if entry.name.isdigit():
-            with contextlib.suppress(OSError):  # gone already, or another user's
-                if wanted in (entry / "environ").read_bytes().split(b"\0"):
-                    found.append(int(entry.name))
-    return found
 
 
 def _env() -> dict[str, str]:
@@ -472,10 +696,6 @@ def _env() -> dict[str, str]:
 
 def _where(folder: str) -> str:
     return "your Enzo folder" if folder in {"", "."} else f"{folder} in your Enzo folder"
-
-
-def _summary(params: ShellParams) -> str:
-    return f"Run this command in {_where(params.folder)}: {params.command}"
 
 
 def _activity(params: ShellParams) -> str:

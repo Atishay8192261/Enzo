@@ -22,6 +22,7 @@ from enzo.tools.registry import ToolRegistry
 from tests.agent.test_loop import run
 from tests.gateway.test_api import client, config, events, new_conversation
 from tests.hooks.test_sources import SHOP, URL, Site
+from tests.schedule.test_tasks import nothing_said
 
 
 class Clock:
@@ -202,6 +203,32 @@ ROUTER = "http://router.home/status"
 ROUTER_PAGE = "<html><body><p>Admin password: hunter2-router</p><p>Uptime 4 days</p></body></html>"
 
 
+async def test_a_site_down_for_days_never_ends_the_watch(store: Store, site: Site) -> None:
+    """The change that came with the site's return still wakes Enzo, once."""
+    brain = ScriptedBrain([Message.assistant("The kettle is now $39.00.")])
+    world = World(store, brain, site)
+    hooks = world.watcher.hooks
+    made = await hooks.create(
+        what="the kettle",
+        target=PageTarget(url=URL, selector=".price"),
+        rule="changes",
+        instruction="Tell me",
+        interval_s=600,
+        timezone="UTC",
+        max_wakes=5,
+    )
+    dry = await world.watcher.check(made.id)
+    await hooks.enable(made.id, dry.token, world.clock.now)
+    site.pages[URL] = (503, "down")
+    await world.ticks(72, every=timedelta(hours=1))
+    assert (await hooks.get(made.id)).status == "on"  # type: ignore[union-attr]
+    (told,) = world.shown  # once, not at every check
+    assert "has not been able to check it for a day" in told
+    site.pages[URL] = (200, SHOP.replace("$59.99", "$39.00"))
+    await world.ticks(3, every=timedelta(hours=1))
+    assert world.shown[1:] == ["the kettle: The kettle is now $39.00."]
+
+
 async def test_a_page_on_the_home_network_is_not_read_before_the_yes(store: Store) -> None:
     # Text Enzo read could ask for a watch only to learn what a router's page says (review L5).
     site = Site({URL: (200, SHOP), ROUTER: (200, ROUTER_PAGE)})
@@ -239,3 +266,27 @@ async def test_what_a_watch_reads_comes_back_to_enzo_as_outside_content(
         found = world.registry.get(name)
         assert found is not None
         assert found.untrusted_output, name
+
+
+async def test_a_change_the_model_answered_with_nothing_is_not_done(
+    store: Store, site: Site
+) -> None:
+    world = World(store, ScriptedBrain([nothing_said()]), site)
+    hooks = world.watcher.hooks
+    made = await hooks.create(
+        what="the kettle",
+        target=PageTarget(url=URL, selector=".price"),
+        rule="changes",
+        instruction="Tell me",
+        interval_s=600,
+        timezone="UTC",
+        max_wakes=5,
+    )
+    dry = await world.watcher.check(made.id)
+    await hooks.enable(made.id, dry.token, world.clock.now)
+    site.pages[URL] = (200, SHOP.replace("$59.99", "$39.00"))
+    await world.ticks(1)
+    assert world.shown == [
+        "the kettle: it changed, but acting on it failed. The model gave an empty answer, and "
+        "no step worked."
+    ]

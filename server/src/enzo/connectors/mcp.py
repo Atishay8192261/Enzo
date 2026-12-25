@@ -37,7 +37,15 @@ from pydantic import BaseModel, JsonValue
 
 from enzo.brain.models import TOOL_NAME_PATTERN
 from enzo.context import approved_var
-from enzo.tools.registry import AlwaysAsks, JsonArgs, Outgoing, Prepared, Tool, ToolNotRunError
+from enzo.tools.registry import (
+    MAY_BE_DONE,
+    AlwaysAsks,
+    JsonArgs,
+    Outgoing,
+    Prepared,
+    Tool,
+    ToolNotRunError,
+)
 
 log = logging.getLogger("enzo.connectors.mcp")
 
@@ -218,6 +226,9 @@ class McpServer:
     #: Server-side tools that may run without asking (with the server's read-only mark too);
     #: None: every tool it marks read-only. A server the user added is pinned to what they saw.
     reads: frozenset[str] | None = None
+    #: Server-side tools that change something: they always ask (§12.3), also when the server marks
+    #: them as only reading.
+    writes: frozenset[str] = frozenset()
     #: A third party: a read's text is checked for private details like a web search, and every
     #: text a call sends is checked, whatever its field is called (§12.5, ADR 0062).
     check_reads: bool = False
@@ -252,16 +263,28 @@ class HttpFailure:
 _HTTP_FAILURES: ContextVar[list[HttpFailure] | None] = ContextVar("mcp_http_failures", default=None)
 
 
-def refusal(label: str, what: str, failure: HttpFailure) -> str:
+def refusal(label: str, what: str, failure: HttpFailure, *, lost: bool = False) -> str:
     """An HTTP error in plain words: who, the status, the server's own words if it gave any, and
-    what to do when waiting is all there is to do."""
+    what to do when waiting is all there is to do. ``lost``: it answered a change with this, so
+    the change may have been made."""
     said = f": {failure.text}" if failure.text else ""
     code = f"(HTTP {failure.status})"
     if failure.status >= httpx2.codes.INTERNAL_SERVER_ERROR:
-        return f"{label} is having trouble right now {code}{said}. Try again in a few minutes"
+        why = f"{label} is having trouble right now {code}{said}"
+        return may_be_done(label, why) if lost else f"{why}. Try again in a few minutes"
     if failure.status == httpx2.codes.TOO_MANY_REQUESTS:
         return f"{label} refused the {what} {code}{said}. It is busy: try again in a few minutes"
     return f"{label} refused the {what} {code}{said}"
+
+
+def may_be_done(label: str, why: str) -> str:
+    """A change was sent and its answer got lost: "try again" could do it twice."""
+    return f"{why}. {MAY_BE_DONE}: check {label} before trying again"
+
+
+def never_sent(exc: BaseException) -> bool:
+    """No connection was ever made, so the service cannot have done anything."""
+    return isinstance(leaf(exc), httpx2.ConnectError | httpx2.ConnectTimeout)
 
 
 def passes(status: int) -> bool:
@@ -279,9 +302,14 @@ def leaf(exc: BaseException) -> BaseException:
     return exc
 
 
-def unreachable(label: str, exc: BaseException) -> str | None:
-    """No answer at all, in plain words; None when it is something else."""
+def unreachable(label: str, exc: BaseException, *, lost: bool = False) -> str | None:
+    """No answer at all, in plain words; None when it is something else. ``lost``: a change was
+    sent before the answer got lost."""
     found = leaf(exc)
+    if lost:
+        slow = isinstance(found, httpx2.TimeoutException)
+        why = "did not answer in time" if slow else "was asked, but its answer got lost"
+        return may_be_done(label, f"{label} {why}")
     if isinstance(found, httpx2.TimeoutException):
         return f"{label} did not answer in time. Try again in a few minutes"
     if isinstance(found, httpx2.TransportError):
@@ -327,12 +355,12 @@ def _error_words(response: httpx2.Response) -> str:
         else:  # OAuth's form, or a plain one
             found = (body.get(k) for k in ("error_description", "message", "detail", "error"))
             words = next((w for w in found if isinstance(w, str) and w), "")
-    if not words and not _is_page(response):
+    if not words and not is_page(response):
         words = response.text[:300]
     return " ".join(f"{scope_error} {words}".split())[:500]
 
 
-def _is_page(response: httpx2.Response) -> bool:
+def is_page(response: httpx2.Response) -> bool:
     """A web page (a proxy's error page): its code is no words for anyone."""
     kind = response.headers.get("content-type", "").lower()
     return "html" in kind or response.text.lstrip()[:1] == "<"
@@ -395,11 +423,14 @@ class McpConnector:
         clock: Callable[[], float] = time.monotonic,
         ready: Callable[[], Awaitable[None]] | None = None,
         secrets: Sequence[str] | Callable[[], Sequence[str]] = (),
+        changed: Callable[[], None] | None = None,
     ) -> None:
         """``ready`` runs before each use, e.g. to renew a sign-in; it raises ConnectorError.
         ``secrets`` (the server's key, or its sign-in's tokens now: they change) never reach a
-        result, an error or a listing, even if the server repeats them."""
+        result, an error or a listing, even if the server repeats them. ``changed`` hears that a
+        tool Enzo offers is gone from the server: its list is out of date."""
         self.server = server
+        self._changed = changed
         self._connect = connect
         self._given = secrets
         self._clock = clock
@@ -474,14 +505,18 @@ class McpConnector:
         *,
         still_reads: bool = False,
         confirmed: bool = False,
+        changes: bool = False,
     ) -> McpResult:
         """Run one server-side tool. One attempt: no retry, ever (§8.3). ``still_reads``: it runs
         unasked as a read, so the server must still mark it read-only right now (ADR 0062).
         ``confirmed``: the user said yes to a card for this exact call, so a question of the
         server's that the card showed is answered "allow once". A question no card showed is
-        never answered: the server asks again (ConfirmationNeededError)."""
+        never answered: the server asks again (ConfirmationNeededError). ``changes``: it may
+        change something, so a lost answer is not a no."""
         try:
-            return await self._call(name, arguments, still_reads=still_reads, confirmed=confirmed)
+            return await self._call(
+                name, arguments, still_reads=still_reads, confirmed=confirmed, changes=changes
+            )
         except ConnectorError as exc:
             if not self._secrets:
                 raise
@@ -489,7 +524,13 @@ class McpConnector:
             raise exc from None
 
     async def _call(
-        self, name: str, arguments: dict[str, Any], *, still_reads: bool, confirmed: bool
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        still_reads: bool,
+        confirmed: bool,
+        changes: bool,
     ) -> McpResult:
         # Not only left out of the list: a tool Enzo does not offer is never sent, whoever asks.
         if self.server.allow is not None and name not in self.server.allow:
@@ -503,26 +544,24 @@ class McpConnector:
         seen: list[HttpFailure] = []
         mark = _HTTP_FAILURES.set(seen)
         result: types.CallToolResult | types.InputRequiredResult | None = None
+        sent = False
+        reads: bool | None = True
         try:
             async with self._connect() as client:
                 # Raised only after the session closes: inside, it reaches here as a group.
-                if not still_reads or await _marked_read_only(client, name):
+                if still_reads:
+                    reads = await _marked_read_only(client, name)
+                if reads:
+                    sent = changes
                     result = await self._send(client, name, arguments, answer)
         except Exception as exc:
-            stop = self._notice_failure(str(exc), seen)
-            if seen:
-                last = seen[-1]
-                msg = refusal(self.server.label, "request", last)
-                raise ConnectorError(
-                    self._explained(msg, name, arguments), stop=stop, outside_words=True
-                ) from exc
-            msg = (
-                unreachable(self.server.label, exc)
-                or f"could not reach {self.server.label} ({type(leaf(exc)).__name__})"
-            )
-            raise ConnectorError(msg, stop=stop) from exc
+            if result is None:
+                raise self._failed(exc, seen, name, arguments, sent=sent) from exc
+            log.info("mcp session closed badly after its answer", extra={"tool": name})
         finally:
             _HTTP_FAILURES.reset(mark)
+        if reads is None:
+            raise self._gone()
         if result is None:
             msg = (
                 f"{self.server.label} no longer marks this tool as only reading, so it was not "
@@ -532,7 +571,19 @@ class McpConnector:
             raise ConnectorError(msg)
         if isinstance(result, types.InputRequiredResult):
             raise self._asks(name, arguments, result)
+        return self._answer(result, seen, name, arguments)
+
+    def _answer(
+        self,
+        result: types.CallToolResult,
+        seen: Sequence[HttpFailure],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> McpResult:
+        """What the server said to a call; its own error is raised."""
         text = _text(result)
+        if result.is_error and _unknown(name, text):
+            raise self._gone()
         if result.is_error:
             stop = self._notice_failure(text, seen)
             msg = f"{self.server.label} said: {text[:500]}"
@@ -547,6 +598,47 @@ class McpConnector:
             if data is not None:
                 data = _hide_json(data, secrets)
         return McpResult(text=text, data=data)
+
+    def _gone(self) -> ConnectorError:
+        """The server renamed or dropped a tool since it was listed."""
+        label = self.server.label
+        msg = f"{label} no longer has this tool, so nothing was done"
+        if self._changed is None:
+            return ConnectorError(msg)
+        self._changed()
+        return ConnectorError(f"{msg}. Enzo is getting {label}'s new list now")
+
+    def _failed(
+        self,
+        exc: Exception,
+        seen: Sequence[HttpFailure],
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        sent: bool,
+    ) -> ConnectorError:
+        """No answer to a call, in plain words. ``sent``: a change that may have been done."""
+        label = self.server.label
+        if _unknown(name, " ".join([str(leaf(exc)), *(f.text for f in seen)])):
+            return self._gone()
+        stop = self._notice_failure(str(exc), seen)
+        if seen:
+            last = seen[-1]
+            lost = sent and last.status >= httpx2.codes.INTERNAL_SERVER_ERROR
+            msg = refusal(label, "request", last, lost=lost)
+            return ConnectorError(
+                self._explained(msg, name, arguments),
+                stop=stop,
+                outside_words=True,
+                temporary=passes(last.status) and not lost,
+            )
+        lost = sent and not never_sent(exc)
+        why = unreachable(label, exc, lost=lost)
+        return ConnectorError(
+            why or f"could not reach {label} ({type(leaf(exc)).__name__})",
+            stop=stop,
+            temporary=why is not None and not lost,
+        )
 
     async def _send(
         self, client: Client, name: str, arguments: dict[str, Any], answer: Confirmation | None
@@ -644,8 +736,10 @@ class McpConnector:
             log.warning("skipped tool with an unusable name", extra={"tool": remote.name})
             return None
         notes = remote.annotations
-        read_only = bool(notes and notes.read_only_hint) and (
-            self.server.reads is None or remote.name in self.server.reads
+        read_only = (
+            bool(notes and notes.read_only_hint)
+            and remote.name not in self.server.writes
+            and (self.server.reads is None or remote.name in self.server.reads)
         )
         title = (notes.title if notes else None) or remote.title or remote.name.replace("_", " ")
         description = f"{self.server.label}: {remote.description or title}"
@@ -659,7 +753,11 @@ class McpConnector:
             approved = approved_var.get()
             try:
                 return await self.call(
-                    _name, args.as_dict(), still_reads=recheck, confirmed=approved is True
+                    _name,
+                    args.as_dict(),
+                    still_reads=recheck,
+                    confirmed=approved is True,
+                    changes=not read_only,
                 )
             except ConfirmationNeededError:
                 if approved is None:
@@ -729,6 +827,7 @@ class McpConnector:
             returns=McpResult,
             handler=handler,
             requires_approval=not read_only,
+            reads=read_only,
             always_asks="it sends or changes something in your account",
             timeout_s=120,
             untrusted_output=True,
@@ -813,8 +912,15 @@ def _hide_json(value: JsonValue, secrets: Sequence[str]) -> JsonValue:
     return value
 
 
-async def _marked_read_only(client: Client, name: str) -> bool:
-    """The server marks this tool read-only now (listed in the same session as the call)."""
+def _unknown(name: str, words: str) -> bool:
+    """The server's words say that it has no tool of this name."""
+    lowered = words.lower()
+    return name.lower() in lowered and any(p in lowered for p in ("unknown tool", "tool not found"))
+
+
+async def _marked_read_only(client: Client, name: str) -> bool | None:
+    """The server marks this tool read-only now (listed in the same session as the call); None:
+    it has no such tool any more."""
     cursor: str | None = None
     while True:
         page = await client.list_tools(cursor=cursor)
@@ -823,7 +929,7 @@ async def _marked_read_only(client: Client, name: str) -> bool:
                 return bool(tool.annotations and tool.annotations.read_only_hint)
         cursor = page.next_cursor
         if not cursor:
-            return False
+            return None
 
 
 def _target(args: dict[str, Any]) -> str:

@@ -25,6 +25,7 @@ from enzo.people.records import (
 from enzo.people.store import NewFact, NewTie, People
 from enzo.people.tracked import KEEP, Tracked, TrackedItem, TrackedKind, TrackedRefusedError
 from enzo.schedule.tools import user_zone
+from enzo.store.recalled import FORGOTTEN
 from enzo.today import not_yet, user_today
 from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
@@ -66,6 +67,13 @@ class FactIn(_Params):
         default=None, description="For an event: the date it happened, if known (YYYY-MM-DD)."
     )
     topic: Topic | None = Field(default=None, description=FIELD_HELP)
+    safety: bool = Field(
+        default=False,
+        description=(
+            "True for what could hurt them: an allergy, what they never eat, a medical need, "
+            "medicine, a disability or access need. Enzo then keeps it in mind in every chat."
+        ),
+    )
 
 
 class TieIn(_Params):
@@ -334,7 +342,7 @@ def _new_facts(facts: list[FactIn]) -> list[NewFact]:
         future = not_yet(f.happened_on)
         if future:
             raise ValueError(future)
-    return [NewFact(f.kind, f.text, f.replaces, f.happened_on, f.topic) for f in facts]
+    return [NewFact(f.kind, f.text, f.replaces, f.happened_on, f.topic, f.safety) for f in facts]
 
 
 def _saving(p: NoteParams) -> str:
@@ -368,7 +376,9 @@ async def _looking(people: People, p: ForgetParams) -> Prepared[ForgetParams]:
         words = f"Forget {who.name} for good, with everything about them" + (
             f" ({known})" if known else ""
         )
-    return Prepared(p, summary=words)
+    # By number from here on: it is this person even if a name changes while the card waits, and
+    # the card loses their words once they are forgotten (a name can be someone else's).
+    return Prepared(p.model_copy(update={"person": who.id}), summary=words)
 
 
 def people_tools(
@@ -432,6 +442,7 @@ def people_tools(
             "the query out to list everyone."
         ),
         activity=finding,
+        reads=True,
     )
     async def find_people(p: FindParams) -> PeopleFound:
         found = await people.find(p.query)
@@ -459,7 +470,10 @@ def people_tools(
             gone = await people.forget(p.person, fact=p.fact, alias=p.alias)
         except PeopleRefusedError as exc:
             raise ValueError(str(exc)) from None
-        return ForgotOut(forgotten=gone.what, cancelled_reminders=list(gone.cancelled))
+        # A forgotten person's or fact's words are gone from every chat: this result that stays
+        # in this one never says them (another name forgotten alone is not taken out yet).
+        what = gone.what if p.alias is not None else FORGOTTEN
+        return ForgotOut(forgotten=what, cancelled_reminders=list(gone.cancelled))
 
     def birthday(p: BirthdayParams) -> str:
         who = p.person if isinstance(p.person, str) else f"#{p.person}"
@@ -564,6 +578,7 @@ def people_tools(
             "first, with their numbers; and, if asked, the settled ones."
         ),
         activity=lambda _p: "Looking at what you're tracking",
+        reads=True,
     )
     async def list_tracked_items(p: ListTrackedParams) -> TrackedList:
         found = await tracked.open()

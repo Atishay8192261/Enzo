@@ -11,14 +11,21 @@ open, and it broke the chat for good.
 """
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from enzo.brain.models import Message, ToolCall, ToolResult
+from enzo.steer import last_turn
+from enzo.tools.fence import unfence
 from enzo.tools.registry import ToolError
 
 MOVED_ON = (
     "Not run: the user sent a new message instead of answering the approval. "
     "Ask again if it is still needed."
+)
+#: The same when the card did have its yes (its window closed before the step could start).
+YES_MOVED_ON = (
+    "Not run: the user said yes, then sent a new message before this step started, so it did not "
+    "happen. Ask again if it is still wanted."
 )
 NEVER_ANSWERED = "Not run: this action was never answered, so it did not happen."
 
@@ -78,9 +85,23 @@ def declined_before(call: ToolCall, messages: Sequence[Message], same: Same | No
     )
 
 
+def unknown_before(call: ToolCall, messages: Sequence[Message]) -> bool:
+    """Enzo was cut off in an earlier step of this kind, and no later one was answered since: it
+    may be done already, so only the user can have it done again (ADR 0116). Compared by tool,
+    not by arguments: the brain words the same email differently the next time."""
+    kinds = [
+        _kind(part.content) if part.is_error else None
+        for message in messages
+        for part in message.parts
+        if isinstance(part, ToolResult) and part.name == call.name
+    ]
+    settled = [k for k in kinds if k in (None, "declined", "unknown")]
+    return bool(settled) and settled[-1] == "unknown"
+
+
 def _this_turn(messages: Sequence[Message]) -> Sequence[Message]:
     """The messages after the user's last one."""
-    start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+    start = last_turn(messages, -1)
     return messages[start + 1 :]
 
 
@@ -96,8 +117,11 @@ def _canonical(arguments: str) -> str:
 
 
 def _repeatable(content: str) -> str | None:
-    error = _error(content)
-    return error.message if error is not None and error.error in _REPEATS else None
+    inside, fenced = unfence(content)
+    error = _error(inside)
+    if error is None or error.error not in _REPEATS:
+        return None
+    return "its error is in that call's result" if fenced else error.message  # stays fenced
 
 
 def _kind(content: str) -> str | None:
@@ -112,12 +136,16 @@ def _error(content: str) -> ToolError | None:
         return None
 
 
-def close_open_calls(messages: Sequence[Message], why: str = MOVED_ON) -> Message | None:
-    """The results that close the calls left open at the end, or None when there are none."""
+def close_open_calls(
+    messages: Sequence[Message], why: str = MOVED_ON, *, agreed: Collection[str] = ()
+) -> Message | None:
+    """The results that close the calls left open at the end, or None when there are none. None
+    of them may have started: a call that did is settled first (``enzo.agent.unfinished``).
+    ``agreed``: ids of the calls the user said yes to."""
     calls = open_calls(messages)
     if not calls:
         return None
-    return Message.tool(*(_not_run(c, why) for c in calls))
+    return Message.tool(*(_not_run(c, YES_MOVED_ON if c.id in agreed else why) for c in calls))
 
 
 def repair(messages: Sequence[Message]) -> list[Message]:

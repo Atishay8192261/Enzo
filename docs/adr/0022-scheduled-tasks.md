@@ -22,7 +22,8 @@
    Without one it is refused, and the brain is told to ask the user (§9.3: a yes to one check does not
    authorise a recurring one). A watch also has `stop_when` ("a table for two is free on Friday"): the
    run that finds it calls `finish_task` (it only works inside a scheduled run), reports, and the task
-   stops. A task also stops after `MAX_FAILURES` = 3 failed runs in a row. A success resets the count.
+   stops. A task also stops after `MAX_FAILURES` = 3 failed runs in a row. A success resets the count. A run no model
+   answered does not count (ADR 0122).
 4. **Runs happen in the task's own chat**, titled "⏰ <instruction>" and made at the first run. A run
    never collides with the user's own reply in progress, an open approval, or the tool-call pairing
    rules (#39). The run's message is the instruction itself, saved with `origin = "schedule"`, so the
@@ -37,6 +38,8 @@
    - `needs_approval`: the run reached a gated step. The task waits in its own chat, and nothing is
      sent or changed without the user (§12.3);
    - `failed`: the brain failed, refused, ran out of steps or budget, or the run broke.
+   A run that ended without a word never reads "Done." (2026-12-24): with no step that worked it is
+   `failed`; otherwise it is `reported`, also for a watch, and says that nobody told how it went.
 6. **Delivery**, as for reminders: a one-line report ("<what>: <first line of the answer>", plus "Done:
    it stops now.", "That was its last run." or "It stopped after failing several times.") goes to the
    originating chat's timeline, to every open app (`/events`, event `task`), and as a desktop

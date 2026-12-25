@@ -307,7 +307,7 @@ async def test_start_maps_rate_limit_and_disabled_device_flow(tmp_path: Path) ->
     fake = FakeGitHubOAuth()
     fake.start_error = (429, {"error": "rate_limit"})
     sign_in, _, _, _ = make_sign_in(tmp_path, fake)
-    with pytest.raises(ThrottledError, match="rate limiting"):
+    with pytest.raises(ThrottledError, match="busy right now"):
         await sign_in.start()
 
     fake.start_error = (200, {"error": "device_flow_disabled"})
@@ -340,7 +340,7 @@ async def test_poll_stops_after_http_rate_limit(tmp_path: Path) -> None:
     fake.poll_status = 429
     assert await sign_in.poll(attempt.id) is attempt
     assert attempt.status == "failed"
-    assert "rate limiting" in (attempt.message or "")
+    assert "busy right now" in (attempt.message or "")
 
     request_count = len(fake.requests)
     clock.advance(300)

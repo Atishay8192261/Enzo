@@ -125,6 +125,11 @@ DRIVE_NEEDS: Mapping[str, Needs] = {
     "create_file": (_any(DRIVE_FILE),),
 }
 
+#: What changes something always asks, whatever Google marks it as.
+GMAIL_WRITES = frozenset({"send_message", "reply", "forward", "create_draft"})
+CALENDAR_WRITES = frozenset({"create_event", "update_event", "delete_event", "respond_to_event"})
+DRIVE_WRITES = frozenset({"create_file"})
+
 #: Not offered: what the approval card cannot show as it will go out.
 GMAIL_DROP: Mapping[str, frozenset[str]] = {
     "send_message": frozenset({"attachments", "htmlBody", "draftId", "replyToMessageId"}),
@@ -315,6 +320,7 @@ def gmail_server(me: str | None, granted: frozenset[str]) -> McpServer:
         name="gmail",
         label="Gmail",
         allow=allowed(GMAIL_NEEDS, granted),
+        writes=GMAIL_WRITES,
         prepare={
             "send_message": _send,
             "create_draft": _draft,
@@ -494,6 +500,7 @@ def calendar_server(granted: frozenset[str]) -> McpServer:
         name="calendar",
         label="Google Calendar",
         allow=allowed(CALENDAR_NEEDS, granted),
+        writes=CALENDAR_WRITES,
         prepare={
             "create_event": _create_card,
             "update_event": _update_card,
@@ -570,6 +577,7 @@ def drive_server(granted: frozenset[str]) -> McpServer:
         name="drive",
         label="Google Drive",
         allow=allowed(DRIVE_NEEDS, granted),
+        writes=DRIVE_WRITES,
         prepare={"create_file": _new_file},
         summaries={"create_file": _new_file_summary},
         activities={
@@ -641,7 +649,7 @@ class GoogleConnectors:
             except AuthError as exc:
                 raise ConnectorError(str(exc)) from exc
             except BrainError as exc:
-                msg = f"could not reach Google to renew the sign-in ({exc.kind}); nothing was done"
+                msg = f"{str(exc).rstrip('.')}. Nothing was done."  # Enzo's own words
                 raise ConnectorError(msg, temporary=True) from exc
 
         auth = Bearer(token)
@@ -705,7 +713,7 @@ class GoogleConnectors:
         except AuthError as exc:
             raise CheckFailedError(str(exc)) from exc
         except BrainError as exc:
-            msg = f"Could not reach Google to check the sign-in ({exc.kind}). Nothing was checked."
+            msg = f"{str(exc).rstrip('.')}. Nothing was checked."
             raise CheckFailedError(msg) from exc
         if self._gmail is None or self._calendar is None or self._drive is None:
             self._gmail, self._calendar, self._drive = self._build(sign_in)
@@ -747,6 +755,7 @@ class GoogleConnectors:
                 "(a schedule or a watch). Read-only."
             ),
             activity=lambda _p: "Checking your Google connection",
+            reads=True,
         )
         async def status(_params: _StatusParams) -> GoogleStatus:
             try:

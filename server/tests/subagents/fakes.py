@@ -187,7 +187,9 @@ RIGS: list[Rig] = []
 
 async def close_all() -> None:
     while RIGS:
-        await RIGS.pop().helpers.close()
+        last = RIGS.pop()
+        await last.helpers.close()
+        await last.service.close()
 
 
 def calls(*made: ToolCall) -> Message:

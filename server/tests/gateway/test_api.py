@@ -49,9 +49,12 @@ def service(store: Store, brains: dict[str, BrainProvider]) -> ConversationServi
 
 
 def client(
-    svc: ConversationService, token: str | None = None, background: Background | None = None
+    svc: ConversationService,
+    token: str | None = None,
+    background: Background | None = None,
+    port: int = 8787,
 ) -> httpx2.AsyncClient:
-    settings = Settings(env="test", api_token=SecretStr(token) if token else None)
+    settings = Settings(env="test", api_token=SecretStr(token) if token else None, port=port)
     app = create_app(settings, service=svc, background=background)
     return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://enzo")
 
@@ -85,14 +88,83 @@ async def test_token_is_required_when_configured(store: Store) -> None:
             "code"
         ]
         signed_in = await c.get("/auth/web", params={"code": code})
-        session = signed_in.cookies["enzo_session"]
+        session = signed_in.cookies["enzo_session_8787"]
         assert session != "s3cret"
-        opened = await c.get("/brains", headers={"Cookie": f"enzo_session={session}"})
+        opened = await c.get("/brains", headers={"Cookie": f"enzo_session_8787={session}"})
         assert opened.status_code == 200
-        out = await c.post("/auth/sign-out", headers={"Cookie": f"enzo_session={session}"})
+        out = await c.post("/auth/sign-out", headers={"Cookie": f"enzo_session_8787={session}"})
         assert out.status_code == 204
-        ended = await c.get("/brains", headers={"Cookie": f"enzo_session={session}"})
+        ended = await c.get("/brains", headers={"Cookie": f"enzo_session_8787={session}"})
         assert ended.status_code == 401
+
+
+class Browser:
+    """One browser's cookies. Browsers keep cookies by host and name, not by port: every Enzo on
+    127.0.0.1 sees, and can replace, every other's."""
+
+    def __init__(self) -> None:
+        self.jar: dict[str, str] = {}
+
+    def keep(self, reply: httpx2.Response) -> None:
+        for line in reply.headers.get_list("set-cookie"):
+            name, value = line.split(";", 1)[0].split("=", 1)
+            if "max-age=0" in line.lower():
+                self.jar.pop(name, None)
+            else:
+                self.jar[name] = value.strip('"')
+
+    @property
+    def header(self) -> dict[str, str]:
+        return {"Cookie": "; ".join(f"{k}={v}" for k, v in self.jar.items())}
+
+    async def sign_in(self, c: httpx2.AsyncClient, token: str) -> None:
+        code = (await c.post("/auth/web-code", headers={"Authorization": f"Bearer {token}"})).json()
+        self.keep(await c.get("/auth/web", params={"code": code["code"]}))
+
+    async def get(self, c: httpx2.AsyncClient, path: str) -> httpx2.Response:
+        reply = await c.get(path, headers=self.header)
+        self.keep(reply)
+        return reply
+
+
+async def test_two_enzos_on_one_computer_keep_one_browser_signed_in_to_both(store: Store) -> None:
+    # #434: a second Enzo on another port signed the browser out of the first.
+    browser = Browser()
+    async with (
+        client(service(store, {}), token="tok-a", port=8787) as a,
+        client(service(store, {}), token="tok-b", port=8788) as b,
+    ):
+        await browser.sign_in(a, "tok-a")
+        assert (await browser.get(a, "/brains")).status_code == 200
+        await browser.sign_in(b, "tok-b")
+        assert (await browser.get(b, "/brains")).status_code == 200
+        assert (await browser.get(a, "/brains")).status_code == 200
+        assert (await browser.get(b, "/brains")).status_code == 200
+        # Signing out of one leaves the other signed in.
+        browser.keep(await a.post("/auth/sign-out", headers=browser.header))
+        assert (await browser.get(a, "/brains")).status_code == 401
+        assert (await browser.get(b, "/brains")).status_code == 200
+
+
+async def test_a_browser_signed_in_before_the_port_was_in_the_name_stays_signed_in(
+    store: Store,
+) -> None:
+    browser = Browser()
+    async with (
+        client(service(store, {}), token="tok-a", port=8787) as a,
+        client(service(store, {}), token="tok-b", port=8788) as b,
+    ):
+        await browser.sign_in(a, "tok-a")
+        # What an older Enzo set: the same session under the bare name.
+        (secret,) = browser.jar.values()
+        browser.jar = {"enzo_session": secret}
+        # Another Enzo leaves it alone: it isn't that one's.
+        assert (await browser.get(b, "/brains")).status_code == 401
+        assert browser.jar == {"enzo_session": secret}
+        # Its own Enzo opens with it and moves it to the name with its port.
+        assert (await browser.get(a, "/brains")).status_code == 200
+        assert browser.jar == {"enzo_session_8787": secret}
+        assert (await browser.get(a, "/brains")).status_code == 200
 
 
 def test_prod_refuses_to_start_without_a_token() -> None:
@@ -258,7 +330,7 @@ class Gated(ScriptedBrain):
     """Waits for a signal before answering, to hold a turn open."""
 
     def __init__(self) -> None:
-        super().__init__([Message.assistant("finally")])
+        super().__init__([Message.assistant("finally")] * 2)
         self.release = asyncio.Event()
 
     async def stream(
@@ -276,16 +348,20 @@ class Gated(ScriptedBrain):
             yield event
 
 
-async def test_one_turn_at_a_time_per_conversation(store: Store) -> None:
+async def test_a_message_sent_while_enzo_replies_waits_its_turn(store: Store) -> None:
     brain = Gated()
     svc = service(store, {"m-main": brain})
     async with client(svc) as c:
         cid = await new_conversation(c)
         first = await svc.send(uuid.UUID(cid), "one")
-        r = await c.post(f"/conversations/{cid}/turns", json={"message": "two"})
-        assert r.status_code == 409
+        second = asyncio.create_task(c.post(f"/conversations/{cid}/turns", json={"message": "two"}))
+        await asyncio.sleep(0.2)
+        assert not second.done()
         brain.release.set()
         assert [type(e).__name__ async for e in first][-1] == "TurnDone"
+        assert events((await second).text)[-1][0] == "done"
+    said = [m.parts[0].text for m in await store.history(uuid.UUID(cid)) if m.role == "user"]  # type: ignore[union-attr]
+    assert said == ["one", "two"]
 
 
 async def test_a_turn_finishes_and_is_saved_even_if_the_client_leaves(store: Store) -> None:

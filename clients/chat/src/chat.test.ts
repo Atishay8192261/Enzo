@@ -2,7 +2,6 @@ import type { AgentEvent, StoredMessage, Usage } from "@enzo/sdk";
 import { describe, expect, it } from "vitest";
 import {
   BACK_ONLINE,
-  BUSY,
   browserSign,
   type ChatItem,
   type ChatState,
@@ -19,7 +18,6 @@ import {
   reduce,
   SHOWN_CHARS,
   SOME_STEP,
-  STILL_RUNNING,
   sessionChoice,
   showExactly,
   stepLine,
@@ -73,6 +71,27 @@ describe("chat reducer", () => {
       { role: "step", text: "Searching the web for “x”", callId: "c1", status: "running" },
     ]);
     expect(s.draft).toBe("Found it.");
+  });
+
+  it("a step that waits in line says so, until its turn comes", () => {
+    let s = reduce(ready, { type: "event", event: started("c1", "Running a command: make") });
+    const waits = "Running a command: make (waits for a free place: number 2 in line)";
+    s = reduce(s, { type: "event", event: { type: "tool_label", id: "c1", label: waits } });
+    expect(plain(s.items)).toEqual([
+      { role: "step", text: waits, callId: "c1", status: "running" },
+    ]);
+    const runs = "Running a command: make";
+    s = reduce(s, { type: "event", event: { type: "tool_label", id: "c1", label: runs } });
+    expect(plain(s.items)).toEqual([{ role: "step", text: runs, callId: "c1", status: "running" }]);
+  });
+
+  it("a finished step says how it ended", () => {
+    let s = reduce(ready, { type: "event", event: started("c1", "Running a command: make") });
+    const label = "Running a command: make (the sandbox stopped part of it)";
+    s = reduce(s, { type: "event", event: finished("c1", label, "ok") });
+    expect(plain(s.items)).toEqual([
+      { role: "step", text: label, callId: "c1", status: "ok", ms: 5 },
+    ]);
   });
 
   it("streams text into a draft, then commits the final answer", () => {
@@ -231,7 +250,7 @@ describe("chat reducer", () => {
     ]);
   });
 
-  it("a reopened chat shows its open approval and a reply still running (#39, #46)", () => {
+  it("a reopened chat shows its open approval (#39)", () => {
     const card = {
       id: "a1",
       tool: "delete_file",
@@ -247,10 +266,8 @@ describe("chat reducer", () => {
       brain: null,
       items: [],
       approvals: [card],
-      running: true,
     });
     expect(s.approvals).toEqual([card]);
-    expect(plain(s.items)).toEqual([{ role: "notice", text: STILL_RUNNING, offer: "stop" }]);
   });
 
   it("sending instead of answering a card says the action was not approved (#39)", () => {
@@ -276,16 +293,16 @@ describe("chat reducer", () => {
     ]);
   });
 
-  it("a message refused while a reply runs is marked not sent, with Stop on offer (#46)", () => {
+  it("a refused message is marked not sent, with the reason (#46)", () => {
     let s = reduce(
       { ...initialState, status: "ready" },
       { type: "user_sent", text: "are you back?" },
     );
-    s = reduce(s, { type: "unsent", reason: "busy" });
+    s = reduce(s, { type: "unsent", reason: "failed", message: "no model can see images" });
     expect(s.status).toBe("ready");
     expect(plain(s.items)).toEqual([
       { role: "user", text: "are you back?", unsent: true },
-      { role: "notice", text: BUSY, offer: "stop" },
+      { role: "notice", text: "Not sent: no model can see images." },
     ]);
     s = reduce(reduce(s, { type: "user_sent", text: "hi" }), {
       type: "unsent",
@@ -429,6 +446,15 @@ describe("chat reducer", () => {
     expect(stepLine(s.items[0] as ChatItem)).toBe("Opening shop.example · stopped");
   });
 
+  it("a step a crash cut off reads as stopped, never as failed or done (ADR 0116)", () => {
+    const running = reduce(ready, { type: "event", event: started("c1", "Send email to Sam") });
+    const s = reduce(running, {
+      type: "event",
+      event: finished("c1", "Send email to Sam", "unknown"),
+    });
+    expect(s.items[0]).toMatchObject({ role: "step", status: "stopped" });
+  });
+
   it("shows which app Enzo is using on the computer until the task ends (ADR 0035)", () => {
     let s = reduce(ready, { type: "user_sent", text: "write to Bob" });
     s = reduce(s, { type: "event", event: { type: "computer", app: "Mail" } });
@@ -547,7 +573,7 @@ describe("chat reducer", () => {
           type: "approval_needed",
           id: "appr_9",
           tool: "run_command",
-          summary: "Run this command in your Enzo folder: pytest",
+          summary: "Run this in your Enzo folder: pytest",
           detail: null,
           arguments: { command: "pytest" },
           privacy: [],

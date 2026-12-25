@@ -1,8 +1,9 @@
-import { atWord, chooseFile, draftText, type MessageDraft, type Queued } from "@enzo/chat";
+import { atWord, chooseFile, draftText, type MessageDraft } from "@enzo/chat";
 import type { DeliveredFile, FoundFile } from "@enzo/sdk";
 import {
   decodePasteBytes,
   type KeyBinding,
+  type KeyEvent,
   stripAnsiSequences,
   type TextareaRenderable,
 } from "@opentui/core";
@@ -21,6 +22,7 @@ import {
 import { normalize, shouldCollapse, tagFor } from "./paste.ts";
 import { insertMark, readDraft, restoreDraft } from "./promptDraft.ts";
 import { bg, COLOR } from "./theme.ts";
+import type { WaitingKeys } from "./Waiting.tsx";
 
 /**
  * Enter sends. A new line: Shift+Enter or Option/Alt+Enter where the terminal reports them,
@@ -43,6 +45,13 @@ export const PROMPT_KEYS: KeyBinding[] = [
 export const HINT_KITTY = "enter send · shift+enter new line";
 export const HINT_PLAIN = "enter send · \\ then enter new line";
 
+/** What it says while Enzo works (ADR 0117), as much as there is room for. */
+export const HINTS_WORKING = [
+  "enter adds it to this job · ctrl+s sends it later · esc stops Enzo and its helpers",
+  "enter adds it to this job · ctrl+s later · esc stops",
+  "enter add · ctrl+s later · esc stop",
+];
+
 const clipped = (s: string, n: number) =>
   s.length <= n ? s : `${s.slice(0, Math.max(0, n - 1))}…`;
 
@@ -55,8 +64,9 @@ export interface PromptProps {
   /** Messages sent in this chat, oldest first: Up and Down bring them back. */
   history: readonly string[];
   sources: Sources;
-  /** The message as written (pastes put back) and its attachments. False keeps it in the input. */
-  onSubmit: (draft: MessageDraft) => boolean;
+  /** The message as written (pastes put back) and its attachments. `later`: when Enzo is done,
+   * not into the job that runs. False keeps it in the input. */
+  onSubmit: (draft: MessageDraft, later?: boolean) => boolean;
   /** Keeps a dragged file's or the clipboard's image (#53); without it, images are not taken. */
   images?: ImageAttacher;
   /** The chat's model can see images (else the chips say so before sending). */
@@ -68,8 +78,12 @@ export interface PromptProps {
   /** The restored text is in the input: another input (the chat after the opening screen)
    * must not take it again. */
   onRestored?: () => void;
-  /** ↑ in an empty input takes this back first: the message waiting to send (ADR 0060). */
-  takeBack?: (() => Queued | null) | undefined;
+  /** How wide the box is, when it shares the screen. */
+  columns?: number;
+  /** Enzo works: a message sent now joins the job, or goes later. */
+  working?: boolean;
+  /** The messages that wait: ↑ in an empty input picks one (ADR 0117). */
+  waiting?: WaitingKeys;
   /** Filled with a reader of what the input holds now (pastes put back). */
   typed?: RefObject<(() => string) | null>;
   /** Files to name after "@" (ADR 0076); without it, "@" is just text. */
@@ -108,7 +122,9 @@ export function Prompt({
   onNotice,
   restore,
   onRestored,
-  takeBack,
+  columns,
+  working = false,
+  waiting,
   typed,
   findFiles,
 }: PromptProps) {
@@ -145,7 +161,11 @@ export function Prompt({
   // in the status bar below it, said once.
   const { width } = useTerminalDimensions();
   const keys = kitty ? HINT_KITTY : HINT_PLAIN;
-  const hint = keys.length <= width - 8 ? keys : ""; // a narrow terminal: no half a hint
+  // A narrow terminal: no half a hint.
+  const hint =
+    (working ? HINTS_WORKING : [keys]).find(
+      (h) => h.length <= (working ? (columns ?? width) - 4 : width - 8),
+    ) ?? "";
   const popup = focused && suggestions.length > 0 && dismissed !== text;
   const choice = suggestions[Math.min(selected, suggestions.length - 1)];
 
@@ -175,8 +195,8 @@ export function Prompt({
     onRestored?.();
   }, [restore]);
 
-  const send = (raw: string) => {
-    if (!onSubmit(readDraft(area.current, raw))) return;
+  const send = (raw: string, later = false) => {
+    if (!onSubmit(readDraft(area.current, raw), later)) return;
     recall.current = null;
     replace("");
   };
@@ -226,6 +246,47 @@ export function Prompt({
     setSelected(0);
   };
 
+  /** A waiting message comes back to edit, as it was written, before what was typed meanwhile. */
+  const edit = async (id: string) => {
+    waiting?.pick(null);
+    const back = await waiting?.edit(id);
+    const input = area.current;
+    if (!input) return;
+    if (!back) return onNotice?.("Enzo has that message already.");
+    const now = readDraft(input, undefined, false);
+    restoreDraft(input, now.text.trim() ? [back, now] : [back]);
+    setText(input.plainText);
+  };
+
+  /** The keys that pick a waiting message and act on it, in an empty input. True: used. */
+  const onLine = (key: KeyEvent): boolean => {
+    if (!waiting || waiting.items.length === 0 || key.ctrl || key.meta) return false;
+    const ids = waiting.items.map((i) => i.id);
+    const at = waiting.picked === null ? -1 : ids.indexOf(waiting.picked);
+    const id = ids[at];
+    if (key.name === "up" || key.name === "down") {
+      const by = key.name === "up" ? -1 : 1;
+      if (id === undefined) {
+        if (by > 0 || key.shift) return false;
+        waiting.pick(ids.at(-1) ?? null);
+      } else if (key.shift) waiting.move(id, by);
+      else waiting.pick(by < 0 ? (ids[at - 1] ?? id) : (ids[at + 1] ?? null));
+      return true;
+    }
+    if (id === undefined || key.shift) return false;
+    if (key.name === "return" || key.name === "kpenter") {
+      void edit(id);
+      return true;
+    }
+    // A Mac's delete key says "backspace".
+    if (key.name === "delete" || key.name === "backspace") {
+      waiting.pick(ids[at + 1] ?? ids[at - 1] ?? null);
+      waiting.remove(id);
+      return true;
+    }
+    return false;
+  };
+
   useKeyboard((key) => {
     if (!focused || key.defaultPrevented) return;
     const plain = !key.ctrl && !key.meta && !key.shift;
@@ -248,6 +309,12 @@ export function Prompt({
       recall.current = null;
       return replace("");
     }
+    if (key.ctrl && key.name === "s") {
+      // Send it when Enzo is done, not into the job that runs (ADR 0117).
+      key.preventDefault();
+      return send(typed, true);
+    }
+    if (typed === "" && recall.current === null && onLine(key)) return key.preventDefault();
     if (open && picked) {
       if (key.name === "up" || key.name === "down") {
         key.preventDefault();
@@ -287,14 +354,6 @@ export function Prompt({
     if (back === null && (typed !== "" || key.name === "down")) return;
     if (back !== null && typed !== history[back.at]) return; // edited: arrows move the cursor
     key.preventDefault();
-    if (key.name === "up" && back === null) {
-      const waiting = takeBack?.();
-      const input = area.current;
-      if (waiting && input) {
-        restoreDraft(input, waiting);
-        return setText(input.plainText);
-      }
-    }
     if (key.name === "up") {
       const at = back === null ? history.length - 1 : back.at - 1;
       if (at < 0) return;
@@ -379,12 +438,18 @@ export function Prompt({
           maxHeight={8}
           onContentChange={() => {
             setText(area.current?.plainText ?? "");
+            if (area.current?.plainText) waiting?.pick(null); // typing: the keys are the box's
             setSelected(0);
           }}
           onSubmit={() => send(area.current?.plainText ?? "")}
         />
       </box>
-      <box flexDirection="row" justifyContent="flex-end" paddingLeft={2} paddingRight={1}>
+      <box
+        flexDirection="row"
+        justifyContent={working ? "flex-start" : "flex-end"}
+        paddingLeft={working ? 1 : 2}
+        paddingRight={1}
+      >
         <text fg={COLOR.faint} wrapMode="none">
           {hint || " "}
         </text>

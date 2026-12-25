@@ -195,6 +195,50 @@ async def test_failures_back_off_then_stop_with_a_report(hooks: Hooks) -> None:
     assert checked.hook.failures == 1  # type: ignore[attr-defined]
 
 
+async def test_an_outage_never_ends_a_watch_and_is_said_once(hooks: Hooks) -> None:
+    """A check that could not reach the site says nothing about the watch: a week offline must
+    not end it. It tries at least every hour, and the user is told once, after a day."""
+    hid = await turned_on(hooks, interval_s=60)
+    at, told = NOW, []
+    while at < NOW + timedelta(days=7):
+        hook = await hooks.get(hid)
+        assert hook.status == "on"  # type: ignore[union-attr]
+        assert hook.next_poll_at - at <= timedelta(hours=1)  # type: ignore[union-attr, operator]
+        at = hook.next_poll_at  # type: ignore[union-attr, assignment]
+        checked = await check(hooks, hid, PollError("could not connect", temporary=True), at)
+        assert checked.stopped == ()  # type: ignore[attr-defined]
+        if checked.unreached:  # type: ignore[attr-defined]
+            told.append((at, checked.unreached))  # type: ignore[attr-defined]
+    ((when, words),) = told
+    assert timedelta(days=1) <= when - NOW <= timedelta(days=1, hours=2)
+    assert "not been able to check it for a day (could not connect)" in words
+    assert "stays on and keeps trying" in words
+    at = (await hooks.get(hid)).next_poll_at  # type: ignore[union-attr, assignment]
+    checked = await check(hooks, hid, reads("$30.00"), at)
+    assert checked.wake is not None  # type: ignore[attr-defined]  # the change it missed
+    assert checked.hook.next_poll_at == at + timedelta(minutes=1)  # type: ignore[attr-defined]
+
+
+async def test_a_daily_watch_does_not_lose_the_day_to_an_hour_offline(hooks: Hooks) -> None:
+    hid = await turned_on(hooks, interval_s=86400)
+    at = (await hooks.get(hid)).next_poll_at  # type: ignore[union-attr]
+    checked = await check(hooks, hid, PollError("could not connect", temporary=True), at)  # type: ignore[arg-type]
+    assert checked.hook.next_poll_at == at + timedelta(hours=1)  # type: ignore[attr-defined, operator]
+
+
+async def test_an_outage_does_not_hide_a_watch_that_really_fails(hooks: Hooks) -> None:
+    """Real failures count on their own: neither forgotten in an outage nor hurried by it."""
+    hid = await turned_on(hooks, interval_s=60)
+    at, stopped = NOW, []
+    for n in range(MAX_FAILURES):
+        for error in (PollError("could not connect", temporary=True), PollError("no such line")):
+            at += timedelta(hours=7)
+            checked = await check(hooks, hid, error, at)
+            stopped.append((n, error.temporary, len(checked.stopped)))  # type: ignore[attr-defined]
+    assert [s for s in stopped if s[2]] == [(MAX_FAILURES - 1, False, 1)]
+    assert "no such line" in checked.stopped[0].words  # type: ignore[attr-defined]
+
+
 def test_backoff_doubles_and_is_capped() -> None:
     assert [backoff_s(600, n) for n in (1, 2, 3, 6)] == [1200, 2400, 4800, 6 * 3600]
     assert backoff_s(86400, 3) == 86400  # never shorter than its own interval

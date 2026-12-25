@@ -4,12 +4,14 @@ export type AgentEvent =
   | { type: "text"; text: string }
   /** `label` is the step in plain words ("Reading plan.md"); never show `tool` to people. */
   | { type: "tool_started"; id: string; tool: string; label: string }
+  /** A running step now reads `label`: it waits in line for its turn, or its turn came. */
+  | { type: "tool_label"; id: string; label: string }
   | {
       type: "tool_finished";
       id: string;
       tool: string;
       label: string;
-      /** "ok", or why not: "declined", "not_run", "stopped", "failed", "timeout", ... */
+      /** "ok", or why not: "declined", "not_run", "stopped", "unknown", "failed", "timeout", ... */
       status: string;
       latency_ms: number;
     }
@@ -77,7 +79,26 @@ export type AgentEvent =
   /** Enzo is using the browser for this chat, on `site`; null when it closed (ADR 0027). */
   | { type: "browser"; site: string | null }
   /** Enzo is using the computer for this chat, in `app`; null when it stopped (ADR 0035). */
-  | { type: "computer"; app: string | null };
+  | { type: "computer"; app: string | null }
+  /**
+   * The first event of a turn another window (or Enzo itself) asked for, to a window that follows
+   * it with `live` (ADR 0117): what was asked. `messages`: the ids of the messages it answers;
+   * `origin`: "user", or who asked instead, as on `StoredMessage`.
+   */
+  | {
+      type: "began";
+      turn: string;
+      messages: string[];
+      origin: string;
+      text: string;
+      images: string[];
+    }
+  /** A message sent while Enzo worked is in the running job now (ADR 0117): `turn` answers it. */
+  | { type: "joined"; message: string; turn: string; text: string; images: string[] }
+  /** The message this stream was for was taken back before Enzo had it: nothing ran. */
+  | { type: "taken_back" }
+  /** Enzo answered this message before (it was sent twice): the chat holds the reply. */
+  | { type: "answered" };
 
 /** A file in the user's Enzo folder that a reply made or changed (ADR 0038). */
 export interface DeliveredFile {
@@ -220,6 +241,7 @@ type Shape = Record<
 const SHAPES: Record<AgentEvent["type"], Shape> = {
   text: { text: "string" },
   tool_started: { id: "string", tool: "string", label: "string" },
+  tool_label: { id: "string", label: "string" },
   tool_finished: {
     id: "string",
     tool: "string",
@@ -251,6 +273,16 @@ const SHAPES: Record<AgentEvent["type"], Shape> = {
   error: { message: "string" },
   browser: { site: "string|null" },
   computer: { app: "string|null" },
+  began: {
+    turn: "string",
+    messages: "string[]",
+    origin: "string",
+    text: "string",
+    images: "string[]",
+  },
+  joined: { message: "string", turn: "string", text: "string", images: "string[]" },
+  taken_back: {},
+  answered: {},
 };
 
 export class MalformedEventError extends Error {

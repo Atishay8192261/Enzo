@@ -1,5 +1,10 @@
 import { describe, expect, it, mock } from "bun:test";
-import { type Disconnected, GatewayError, type ProviderConnection } from "@enzo/sdk";
+import {
+  type Disconnected,
+  GatewayError,
+  type GitHubSignInStatus,
+  type ProviderConnection,
+} from "@enzo/sdk";
 import { act } from "react";
 import {
   COMMAND_LIST,
@@ -651,12 +656,95 @@ describe("accounts", () => {
     expect(opened).toEqual(["https://github.com/login/device", choose]);
   });
 
+  it("/login github opens GitHub's page, waits for the repositories, and has a code as the way on", async () => {
+    const url = "http://127.0.0.1:8787/auth/github/gh1";
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const opened: string[] = [];
+    let now: GitHubSignInStatus = { status: "pending", message: null, install_url: null };
+    const start = mock(async (browser?: boolean) =>
+      browser
+        ? {
+            login_id: "gh1",
+            url,
+            verification_url: "",
+            user_code: "",
+            interval: 0.01,
+            expires_in: 1230,
+          }
+        : {
+            login_id: "gh2",
+            url: null,
+            verification_url: "https://github.com/login/device",
+            user_code: "ABCD-1234",
+            interval: 0.01,
+            expires_in: 900,
+          },
+    );
+    const client = fakeClient({
+      connections: async () => [
+        ...CONNECTIONS,
+        {
+          provider: "github",
+          connected: false,
+          method: null,
+          connected_at: null,
+          methods: ["github", "api_key"],
+          models: [],
+          tools: ["github"],
+          purpose: null,
+          label: null,
+          one_click: true,
+        },
+      ],
+      startGitHubSignIn: start,
+      gitHubSignIn: async () => now,
+    });
+    const ssh = process.env.SSH_CONNECTION;
+    delete process.env.SSH_CONNECTION;
+    try {
+      await using s = await screen(client, {
+        width: 120,
+        openUrl: async (u) => {
+          opened.push(u);
+        },
+      });
+      await enter(s, "/login github");
+      const waiting = await until(s, "Finish signing in with GitHub in your browser");
+      expect(lines(waiting).some((l) => l.includes(`│ ${url}`))).toBe(true); // a line of its own
+      expect(waiting).toContain("/login github code");
+      for (let i = 0; i < 20 && opened.length === 0; i++) await settle(s, 10);
+      expect(opened).toEqual([url]);
+
+      now = { status: "pending", message: "Signed in. One step left.", install_url: choose };
+      const next = await until(s, "One step left.");
+      expect(lines(next).some((l) => l.includes(`│ ${choose}`))).toBe(true);
+      now = { status: "connected", message: "Signed in to GitHub as ada.", install_url: null };
+      await until(s, "Signed in to GitHub as ada.");
+      expect(opened).toEqual([url]); // the browser was on that page already
+
+      now = { status: "pending", message: null, install_url: null };
+      await enter(s, "/login github code");
+      await until(s, "ABCD-1234");
+      expect(start.mock.calls.map(([browser]) => browser)).toEqual([true, false]);
+      await press(s, "ESCAPE");
+
+      process.env.SSH_CONNECTION = "10.0.0.2 50000 10.0.0.1 22";
+      await enter(s, "/login github"); // over SSH the browser is on another computer
+      for (let i = 0; i < 50 && start.mock.calls.length < 3; i++) await settle(s, 10);
+      expect(start.mock.calls.at(-1)).toEqual([false]);
+    } finally {
+      if (ssh === undefined) delete process.env.SSH_CONNECTION;
+      else process.env.SSH_CONNECTION = ssh;
+    }
+  });
+
   it("/login github displays code and link beforehand, opens browser, retains link, and supports /login github token", async () => {
     const opened: string[] = [];
     let resolvePoll: (v: {
       status: "pending" | "connected" | "failed";
       message: string | null;
     }) => void = () => {};
+    let polling = false;
     let signedIn = false;
     const ghBase: ProviderConnection = {
       provider: "github",
@@ -684,6 +772,7 @@ describe("accounts", () => {
       gitHubSignIn: () =>
         new Promise((resolve) => {
           resolvePoll = resolve;
+          polling = true;
         }),
     });
     await using s = await screen(client, {
@@ -699,6 +788,8 @@ describe("accounts", () => {
     expect(opened).toEqual(["https://github.com/login/device"]);
     expect(s.captureCharFrame()).toContain("https://github.com/login/device");
 
+    // An answer before the first poll would go nowhere.
+    for (let i = 0; i < 100 && !polling; i++) await settle(s, 10);
     signedIn = true;
     resolvePoll({ status: "connected", message: "Connected GitHub as octocat." });
     await until(s, "Connected GitHub as octocat.", 5000);

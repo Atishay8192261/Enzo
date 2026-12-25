@@ -1,5 +1,6 @@
 """The real app wiring: brains use the user's connected key, and key changes apply at once."""
 
+import asyncio
 import json
 import os
 import uuid
@@ -55,8 +56,10 @@ async def test_a_sign_in_picks_up_the_request_that_waited(database_url: str) -> 
         # A running reply keeps the gateway on (ADR 0021 #7).
         runner = app.state.background.runner
         assert not runner.busy()
-        service._claimed.add(uuid.uuid4())
+        service._running[uuid.uuid4()] = held = asyncio.create_task(asyncio.sleep(60))
         assert runner.busy()
+        service._running.clear()
+        held.cancel()
 
 
 async def test_brains_follow_the_connected_account(

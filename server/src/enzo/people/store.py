@@ -19,20 +19,26 @@
 
 import asyncio
 import contextlib
+import dataclasses
+import json
 import logging
 import os
 import re
 import tempfile
+import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from enzo.boxes.kept import reading_waits, wrote
+from enzo.brain.models import Message, TextPart, ToolResult
 from enzo.context import current_conversation, turn_var
+from enzo.memory.always import OfSomeone, always_of
 from enzo.memory.facts import same_key
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import before_ends
@@ -42,6 +48,7 @@ from enzo.people.people_md import PEOPLE_FILE, FactLine, Parsed, Section, parse,
 from enzo.people.records import (
     HAND_EDIT,
     ORDER,
+    PEOPLE_HEADING,
     SINGLE,
     Birthday,
     FactKind,
@@ -50,12 +57,16 @@ from enzo.people.records import (
     Person,
     PersonFact,
     SaidBy,
+    fact_marks,
+    person_line_start,
 )
 from enzo.schedule.recurrence import describe, next_after, zone
+from enzo.store.recalled import FORGOTTEN, Gone, take_out
 from enzo.store.schema import (
     Conversation,
     GoalRow,
     JobRow,
+    MessageRow,
     PersonAliasRow,
     PersonFactRow,
     PersonLinkRow,
@@ -97,6 +108,8 @@ class NewFact:
     happened_on: date | None = None
     #: What the brain says it is about, when sensitive (ADR 0089); never stored.
     topic: Topic | None = None
+    #: The brain says it is about safety: food, medicine, a medical or access need (ADR 0121).
+    safety: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +309,42 @@ class People:
             await self._write_file()
         return gone
 
+    async def tidy(self, conversation_id: uuid.UUID, newest: int) -> int:
+        """After a turn's save: a person or fact forgotten while the turn ran leaves what it
+        just saved. The lock is held for this check only, never while the model works."""
+        if newest <= 0:
+            return 0
+        async with self._lock, self._sessions.begin() as session:
+            people: set[int] = set()
+            facts: set[int] = set()
+            for body in await session.scalars(
+                select(MessageRow.body)
+                .where(
+                    MessageRow.conversation_id == conversation_id,
+                    MessageRow.role.in_(("user", "tool")),
+                )
+                .order_by(MessageRow.seq.desc())
+                .limit(newest)
+            ):
+                shown, said = named_in(Message.model_validate(body))
+                people |= shown
+                facts |= said
+            if not people and not facts:
+                return 0
+            gone_p = people - set(
+                await session.scalars(select(PersonRow.id).where(PersonRow.id.in_(people)))
+            )
+            gone_f = facts - set(
+                await session.scalars(select(PersonFactRow.id).where(PersonFactRow.id.in_(facts)))
+            )
+            if not gone_p and not gone_f:
+                return 0
+            changed = await take_out(
+                session, gone_people(sorted(gone_p), sorted(gone_f), chats=[conversation_id])
+            )
+        log.info("people.tidied", extra={"people": len(gone_p), "facts": len(gone_f)})
+        return changed
+
     async def remind_birthday(
         self,
         person: int | str,
@@ -374,6 +423,20 @@ class People:
             out.setdefault(p.id, p)
         return list(out.values())[:limit]
 
+    async def safety(self) -> list[OfSomeone]:
+        """What the people in the user's life cannot eat or take, and what they need: with every
+        message, since "dinner with the team" names nobody (ADR 0121)."""
+        await self._read_for_later()
+        async with self._sessions() as session:
+            everyone = await _load(session)
+        out = []
+        for p in everyone:
+            who = f"{p.name} ({p.relation})" if p.relation else p.name
+            out += [
+                OfSomeone(f.id, who, f.line(), f.said_by == "inferred") for f in p.facts if f.safety
+            ]
+        return out
+
     async def recall(self, message: str, *, names_only: bool = False) -> list[Person]:
         """Who a new message is about: named (or called by relation), then by meaning.
         ``names_only``: only the people it names (a helper's brief, ADR 0040)."""
@@ -413,6 +476,16 @@ class People:
                 found.notes = waiting.notes + found.notes
             return found
 
+    async def _read_for_later(self) -> None:
+        """Read hand edits where no one hears what they did: it waits for the next message."""
+        if self.file is None:
+            return
+        async with self._lock:
+            found = await self._read_back()
+            if found is not None and self._waiting is not None:
+                found.notes = self._waiting.notes + found.notes
+            self._waiting = found or self._waiting
+
     async def renew_file(self) -> None:
         """At the gateway's start: a copy from before Enzo wrote a last line is written once more
         with one, so a cut is noticed from now on. Hand edits in it are read first, and what they
@@ -426,7 +499,7 @@ class People:
 
     async def _read_back(self) -> FileEdits | None:
         path = self.file
-        if path is None:
+        if path is None or reading_waits(path):  # a command could be writing it (ADR 0118)
             return None
         try:
             return await self._reconcile(path)
@@ -523,6 +596,7 @@ class People:
             everyone = await _load(session)
         body = render(everyone, written_at=datetime.now(UTC), kept=self._kept, notes=self._notes)
         self._seen = await asyncio.to_thread(_write_whole, path, body)
+        wrote(path, body)
 
 
 def replace_text(fact: NewFact, text: str) -> NewFact:
@@ -631,7 +705,12 @@ def _fact(row: PersonFactRow, chat: str | None, names: dict[int, str]) -> Person
         other_name=names.get(row.other_id) if row.other_id is not None else None,
         holder_name=names.get(row.person_id),
         birthday=birthday,
+        safety=row.safety,
     )
+
+
+def _safety(kind: str, text: str) -> bool:
+    return kind in ("food", "other", "likes") and always_of(text) is not None
 
 
 def _resolve(ref: int | str, everyone: Sequence[Person]) -> Person:
@@ -870,6 +949,8 @@ class _Note:
             return
         if old is not None:
             await self._retire(old)
+        if old is not None and old.safety:  # a newer version keeps it
+            fact = dataclasses.replace(fact, safety=True)
         self._add(person_id, fact, replaces=old.id if old else None)
         await self.session.flush()
 
@@ -935,6 +1016,7 @@ class _Note:
             said_by=self.said_by,
             happened_on=fact.happened_on,
             imported_from=self.imported_from,
+            safety=fact.safety or _safety(fact.kind, fact.text),
             replaces=replaces,
             conversation_id=current_conversation(),
             turn_id=turn_var.get(),
@@ -951,7 +1033,135 @@ async def _forget_fact(session: AsyncSession, fact_id: int) -> int:
         chain.append(row.replaces)
         row = await session.get(PersonFactRow, row.replaces)
     await session.execute(delete(PersonFactRow).where(PersonFactRow.id.in_(chain)))
+    await _take_out_facts(session, chain)
     return len(chain)
+
+
+async def _take_out_facts(session: AsyncSession, fact_ids: Sequence[int]) -> None:
+    """Deleted facts' words go from every chat they reached (security review, 2026-12-23)."""
+    texts = await _words_of(session, fact_ids)
+    await take_out(session, gone_people((), fact_ids, texts))
+
+
+async def _words_of(
+    session: AsyncSession, fact_ids: Sequence[int], person_ids: Sequence[int] = ()
+) -> list[str]:
+    """The words deleted people and facts showed with: names, other names, facts and ties as
+    sentences ("Priya is Sam's sister"). Read before the delete."""
+    names: dict[int, str] = {}
+    for person_id, name in await session.execute(select(PersonRow.id, PersonRow.name)):
+        names[person_id] = name
+    out = [names[p] for p in person_ids if p in names]
+    out += (
+        list(
+            await session.scalars(
+                select(PersonAliasRow.alias).where(PersonAliasRow.person_id.in_(person_ids))
+            )
+        )
+        if person_ids
+        else []
+    )
+    for fact in await session.scalars(
+        select(PersonFactRow).where(PersonFactRow.id.in_(fact_ids)).order_by(PersonFactRow.id)
+    ):
+        out.append(fact.text)
+        if fact.other_id is not None and fact.person_id in names and fact.other_id in names:
+            out.append(f"{names[fact.person_id]} is {names[fact.other_id]}'s {fact.text}")
+    return out
+
+
+def gone_people(
+    person_ids: Sequence[int],
+    fact_ids: Sequence[int],
+    texts: Sequence[str] = (),
+    chats: Sequence[uuid.UUID] | None = None,
+) -> Gone:
+    """Where deleted people and facts can be in a saved chat: the people part of a message,
+    the people tools' results and ``note_person``'s own arguments (ADR 0007, 0036)."""
+    starts = tuple(person_line_start(p) for p in person_ids)
+    pids, fids = set(person_ids), set(fact_ids)
+    return Gone(
+        heading=PEOPLE_HEADING,
+        marks=(*(s.removeprefix("- ") for s in starts), *(m for i in fids for m in fact_marks(i))),
+        record=lambda line: bool(starts) and line.startswith(starts),
+        inside=lambda line: _fact_on(line) in fids,
+        tools=PEOPLE_TOOLS,
+        in_result=lambda shown: _shown_gone(shown, pids, fids),
+        arguments_of=("note_person",),
+        fields=(),
+        # Only a card for that person's number: a name can be someone else's (security).
+        card=lambda args: args.get("person") in pids or args.get("fact") in fids,
+        texts=texts,
+        chats=chats,
+    )
+
+
+#: The tools whose results show people and their facts by number.
+PEOPLE_TOOLS = ("note_person", "find_people", "forget_person")
+#: The mark Enzo writes after a fact's words: its number, then where it came from, or whom a tie
+#: is on. The last such mark on a line is Enzo's own (the fact's words come before it).
+_FACT_MARK = re.compile(
+    r" \(#(\d+)(?:; (?:you said|Enzo inferred|edited by hand in People\.md|imported from )|, on )"
+)
+
+
+def _fact_on(line: str) -> int | None:
+    found = list(_FACT_MARK.finditer(line))
+    return int(found[-1].group(1)) if found else None
+
+
+def _shown_gone(
+    shown: dict[str, object], pids: set[int], fids: set[int]
+) -> dict[str, object] | None:
+    """A person or a fact as a people tool showed it, its words forgotten."""
+    if "facts" in shown and "name" in shown and shown.get("id") in pids:
+        return {
+            "id": shown["id"],
+            "name": FORGOTTEN,
+            **{k: [] for k in ("aliases", "facts", "ties", "links", "tracked") if k in shown},
+            **{k: None for k in ("relation", "birthday") if k in shown},
+        }
+    if "fact" in shown and "source" in shown and shown.get("id") in fids:
+        return {**shown, "fact": FORGOTTEN}
+    return None
+
+
+def named_in(message: Message) -> tuple[set[int], set[int]]:
+    """The people and facts a saved message shows by number: in its people part, and in the
+    people tools' results."""
+    people: set[int] = set()
+    facts: set[int] = set()
+    for part in message.parts[1:] if message.role == "user" else message.parts:
+        if isinstance(part, TextPart) and part.text.startswith(PEOPLE_HEADING):
+            for line in part.text.split("\n"):
+                if (m := _PERSON.match(line)) is not None:
+                    people.add(int(m.group(1)))
+                elif (fact := _fact_on(line)) is not None:
+                    facts.add(fact)
+        elif isinstance(part, ToolResult) and part.name in PEOPLE_TOOLS:
+            try:
+                data = json.loads(part.content)
+            except ValueError:
+                continue
+            _collect(data, people, facts)
+    return people, facts
+
+
+_PERSON = re.compile(r"^- #(\d+) ")
+
+
+def _collect(value: object, people: set[int], facts: set[int]) -> None:
+    if isinstance(value, list):
+        for v in value:
+            _collect(v, people, facts)
+    elif isinstance(value, dict):
+        if isinstance(value.get("id"), int):
+            if "facts" in value and "name" in value:
+                people.add(value["id"])
+            elif "fact" in value and "source" in value:
+                facts.add(value["id"])
+        for v in value.values():
+            _collect(v, people, facts)
 
 
 async def _forget_person(session: AsyncSession, person_id: int) -> tuple[int, ...]:
@@ -970,7 +1180,17 @@ async def _forget_person(session: AsyncSession, person_id: int) -> tuple[int, ..
     )
     for job in birthday_jobs:
         job.status, job.next_run_at = "cancelled", None
+    facts = list(  # theirs, and ties others hold to them: all go with them (foreign keys)
+        await session.scalars(
+            select(PersonFactRow.id).where(
+                or_(PersonFactRow.person_id == person_id, PersonFactRow.other_id == person_id)
+            )
+        )
+    )
+    texts = await _words_of(session, facts, (person_id,))
     await session.execute(delete(PersonRow).where(PersonRow.id == person_id))
+    # Their record, their ties shown on other people's records, and the tools' results.
+    await take_out(session, gone_people((person_id,), facts, texts))
     for job in birthday_jobs:
         log.info("reminder.cancelled", extra={"reminder": job.id, "person": person_id})
     return tuple(j.id for j in birthday_jobs)
@@ -1306,6 +1526,7 @@ class _Edit:
                 day=born.day if born else None,
                 year=born.year if born else None,
                 said_by="user",
+                safety=_safety(kind, text) or (replaces is not None and replaces.safety),
                 replaces=replaces.id if replaces is not None else None,
                 turn_id=HAND_EDIT,
             )

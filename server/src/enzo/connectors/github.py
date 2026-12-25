@@ -42,6 +42,9 @@ from enzo.connectors.mcp import (
     McpConnector,
     McpServer,
     http_transport,
+    may_be_done,
+    never_sent,
+    unreachable,
 )
 from enzo.tools.registry import Outgoing, Prepared, Tool, tool
 
@@ -90,6 +93,23 @@ ALLOWED = frozenset(
         "get_job_logs",
         "list_releases",
         "list_tags",
+    }
+)
+
+
+#: What changes something always asks, whatever GitHub marks it as.
+WRITES = frozenset(
+    {
+        "create_branch",
+        "create_or_update_file",
+        "push_files",
+        "create_repository",
+        "issue_write",
+        "add_issue_comment",
+        "create_pull_request",
+        "update_pull_request",
+        "merge_pull_request",
+        "add_reply_to_pull_request_comment",
     }
 )
 
@@ -202,6 +222,7 @@ def github_server(install_url: str | None = None) -> McpServer:
         name="github",
         label="GitHub",
         allow=ALLOWED - {"create_repository"} if install_url else ALLOWED,
+        writes=WRITES,
         prepare={"merge_pull_request": pin_merge},
         explain=partial(explain_app_refusal, install_url) if install_url else explain_refusal,
     )
@@ -248,7 +269,7 @@ async def github_tools(
         except RateLimitError as exc:
             raise ConnectorError(str(exc), stop="rate_limited", status=429, temporary=True) from exc
         except BrainError as exc:
-            msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
+            msg = f"{str(exc).rstrip('.')}. Nothing was done."  # Enzo's own words
             raise ConnectorError(msg, temporary=True) from exc
 
     auth = Bearer(require_token)
@@ -580,7 +601,8 @@ async def _json(
     try:
         response = await _request(http, key, method, path, body)
     except httpx2.HTTPError as exc:
-        msg = f"could not reach GitHub ({type(exc).__name__})"
+        lost = method != "GET" and not never_sent(exc)
+        msg = unreachable("GitHub", exc, lost=lost) or "could not reach GitHub"
         raise ConnectorError(msg) from exc
     if response.status_code == 204:
         return {}
@@ -601,6 +623,8 @@ async def _json(
         raise ConnectorError(msg)
     if response.status_code >= 400:
         msg = f"GitHub answered HTTP {response.status_code} for {method} {path}"
+        if method != "GET" and response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
+            msg = may_be_done("GitHub", msg)
         raise ConnectorError(msg)
     data = response.json()
     return data if isinstance(data, dict) else {"items": data}

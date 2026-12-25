@@ -130,3 +130,11 @@ async def test_in_the_hosted_demo_nothing_outside_the_enzo_folder_is_read(
         assert "The rent" not in outcome.result.content
     assert not (await read.prepare(read.params(path=str(folder / "Documents/mine.pdf")))).ask
     assert not (await read.prepare(read.params(path="Documents/mine.pdf"))).ask
+
+
+async def test_a_sheet_saved_as_utf_16_is_read_as_text(tmp_path: Path) -> None:
+    (tmp_path / "excel.csv").write_bytes("name;café\n".encode("utf-16"))
+    out = await ToolRegistry(document_tools(tmp_path, None)).execute(
+        call("read_document", path="excel.csv")
+    )
+    assert "name;café" in out.result.content

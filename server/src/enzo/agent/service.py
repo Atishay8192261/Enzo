@@ -1,7 +1,9 @@
 """Conversations end to end: ingest, compose, run the loop, persist (spec §3 steps 1-7).
 
-A turn runs as a background task that outlives the HTTP request: if the client disconnects, the
-agent still finishes and the turn is saved (§6.1, §9.2). Clients read events from a queue.
+Every message and job is saved in its chat's line before anything else (ADR 0117), and runs from
+there, one at a time per chat, as a background task that outlives the HTTP request: if the client
+disconnects, the agent still finishes and the turn is saved (§6.1, §9.2). Clients follow its
+events.
 """
 
 import asyncio
@@ -10,23 +12,28 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping, Sequence
+from contextvars import Context, copy_context
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from enzo import disk
 from enzo.about import About
 from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.delivery import Delivery
 from enzo.agent.grants import Grant, SessionGrants
 from enzo.agent.history import close_open_calls, open_calls, repair
+from enzo.agent.live import LiveTurn
 from enzo.agent.loop import (
     AgentEvent,
     Progress,
     SessionApproved,
     StopReason,
+    ToolFinished,
+    ToolStarted,
     TurnDone,
     TurnOutcome,
     run_turn,
@@ -42,17 +49,19 @@ from enzo.agent.prompt import (
     render_past,
 )
 from enzo.agent.temporary import TEMPORARY_NEVER, TEMPORARY_NOTE
+from enzo.agent.unfinished import Starting, Unfinished, settle, unsure_words
 from enzo.agent.used import Used, read_back
+from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
-from enzo.brain.models import ImagePart, Message, TextPart, ToolResult
+from enzo.brain.models import ImagePart, Message, TextDelta, TextPart, ToolResult
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
     BrowserInUse,
     ComputerInUse,
+    StepSays,
     conversation_var,
-    new_turn_id,
     notice_var,
     origin_var,
     request_var,
@@ -65,6 +74,7 @@ from enzo.ideas import Ideas
 from enzo.images.store import ImageStore
 from enzo.library.store import Library
 from enzo.memory import Fact, FileEdits, Memory
+from enzo.memory.always import always_note, in_note
 from enzo.people import FileEdits as PeopleEdits
 from enzo.people import People, Person, Tracked, tracked_note
 from enzo.people.recall import SHARE, people_edits_note, people_note
@@ -76,8 +86,21 @@ from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
+from enzo.spending_limit import SpendingLimit
+from enzo.steer import STEER_NOTE, last_turn
 from enzo.store.repository import ApprovalError, ConversationInfo, Recalled, Store
 from enzo.store.schema import ApprovalRow
+from enzo.store.turns import (
+    ANSWER,
+    GOES_ON,
+    RESUME,
+    Asked,
+    BusyError,
+    Ended,
+    Job,
+    TakenBackError,
+    Turns,
+)
 from enzo.today import user_today
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
@@ -93,6 +116,8 @@ DOCUMENTS = 2
 #: Device tag for one-shot script turns (`enzo ask`, ADR 0075): never inherits session grants.
 SCRIPT_DEVICE = "cli-ask"
 TITLE_CHARS = 120
+#: How often the words of a reply being written are kept, so a crash loses no more than this.
+SAID_EVERY_S = 1.0
 
 DEFAULT_SYSTEM_PROMPT = (
     resources.files("enzo.agent").joinpath("system_prompt.md").read_text(encoding="utf-8")
@@ -104,7 +129,7 @@ class ConversationNotFoundError(Exception):
 
 
 class TurnInProgressError(Exception):
-    """One turn at a time per conversation, so the transcript stays in order."""
+    """A turn runs in this chat, and what was asked for cannot wait behind it."""
 
 
 class ImageNotFoundError(Exception):
@@ -142,12 +167,85 @@ class TurnHooks(Protocol):
         """The user pressed Stop. True if something was stopped."""
 
 
-type ServiceEvent = AgentEvent | TurnFailed | BrowserInUse | ComputerInUse
+@dataclass(frozen=True, slots=True)
+class AlreadyAnswered:
+    """The message was sent again and its turn is over: the chat holds how it ended."""
+
+
+@dataclass(frozen=True, slots=True)
+class Joined:
+    """A message sent while a turn ran is in it now: ``turn`` answers it."""
+
+    message: uuid.UUID
+    turn: uuid.UUID
+    #: Its words, for a window that never saw it wait.
+    text: str
+    images: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Began:
+    """The first event of a turn that answers a new message: what was asked, for a window that
+    did not send it. (The one that did is not told: it shows the message already.)"""
+
+    turn: uuid.UUID
+    #: The messages it answers: several that waited go as one (ADR 0060).
+    messages: tuple[uuid.UUID, ...]
+    origin: str
+    text: str
+    images: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TakenBack:
+    """The user took the message back before Enzo had it."""
+
+
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """A message of the user's that waits in its chat's line."""
+
+    id: uuid.UUID
+    text: str = field(repr=False)
+    images: tuple[str, ...]
+    since: datetime
+    #: "Send later": it goes when the work that runs is over, not into it.
+    later: bool
+
+
+type ServiceEvent = (
+    AgentEvent
+    | TurnFailed
+    | AlreadyAnswered
+    | Began
+    | Joined
+    | TakenBack
+    | BrowserInUse
+    | ComputerInUse
+    | StepSays
+)
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
 #: user's own message run again after the sign-in it waited for (ADR 0088).
 type Origin = Literal["user", "schedule", "brief", "handoff", "watch", "signin"]
-_END = object()
+#: Enzo's own turns that are pointless once something else runs in the chat: helpers' reports ride
+#: with the user's message instead, and a newer message replaces the one that waited for a sign-in.
+_NEVER_WAITS: frozenset[Origin] = frozenset({"handoff", "signin"})
+#: Whose turns the user's messages join while they run (ADR 0117).
+STEERED: frozenset[Origin] = frozenset({"user", "brief", "signin"})
+#: How the row of a turn ends, by why the turn stopped (every other stop: done).
+_ENDS: Mapping[StopReason, Ended] = {"cancelled": "stopped", "brain_failure": "failed"}
+#: A turn cut off by this many crashes is not tried again: one bad turn never keeps Enzo down.
+MAX_CRASHES = 2
+#: What waited longer than this is not answered on its own: the moment has passed.
+TOO_LATE = timedelta(days=1)
+#: The brain hears how long a message waited from here on.
+LATE = timedelta(minutes=10)
+#: A turn that hears nothing for this long, with no step running (each has its own limit), is
+#: stuck: it ends, and keeps neither its chat nor Enzo busy forever.
+QUIET_S = 30 * 60.0
+#: The line is looked at again this soon when the database could not say what is next.
+RETRY_S = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,8 +256,6 @@ class TurnPlan:
     notes: tuple[str, ...] = ()
     #: Steps the turn may take; None: the service's own limit.
     max_steps: int | None = None
-    #: Save after every step, so a restart picks the turn up from its last finished step.
-    checkpoint: bool = False
     #: The reports this turn hands to the brain (helper ids), to mark as delivered once it ends.
     carrying: tuple[int, ...] = ()
     #: The only tools the turn may use (a workflow step, ADR 0032); None: every tool.
@@ -183,7 +279,7 @@ class TurnPlanner(Protocol):
         """``message``: the turn starts with a new message (else it resumes a paused one)."""
 
     async def step_saved(self, conversation_id: uuid.UUID) -> None:
-        """A planned turn saved a finished step (open apps may show it)."""
+        """A turn saved a finished step (open apps may show it)."""
 
     async def turn_done(
         self, conversation_id: uuid.UUID, plan: TurnPlan, outcome: TurnOutcome | None
@@ -199,10 +295,42 @@ class _Saved:
     calls: int = 0
     tools: int = 0
     compactions: int = 0
+    #: The chat holds the turn's message.
+    kept: bool = False
+    #: How many messages the chat held after the last save.
+    held: int = 0
     #: The new message's position in the prompt, and who wrote it, until it is saved.
     marked: tuple[int, Origin] | None = None
     #: The same for what recall put in that message's prompt (ADR 0084).
     recalled: tuple[int, Recalled] | None = None
+
+
+class _Said:
+    """The words of a reply as they stream, kept about once a second (ADR 0116)."""
+
+    def __init__(self, store: Store, conversation_id: uuid.UUID) -> None:
+        self._store = store
+        self._chat = conversation_id
+        self._words: list[str] = []
+        self._next = time.monotonic() + SAID_EVERY_S
+
+    async def more(self, text: str) -> None:
+        self._words.append(text)
+        if time.monotonic() >= self._next:
+            await self.keep()
+
+    async def keep(self) -> None:
+        if not self._words:
+            return
+        try:
+            await self._store.said_so_far(self._chat, "".join(self._words))
+        except Exception:  # the reply goes on; its end saves everything
+            log.exception("turn.said_failed")
+        self._next = time.monotonic() + SAID_EVERY_S
+
+    def saved(self) -> None:
+        """What was said so far is in a saved message now."""
+        self._words.clear()
 
 
 class ConversationService:
@@ -225,7 +353,9 @@ class ConversationService:
         discretion: Discretion | None = None,
         images: ImageStore | None = None,
         workspace: Path | None = None,
+        limit: SpendingLimit | None = None,
     ) -> None:
+        self.limit = limit
         self.store = store
         self.router = router
         self.registry = registry
@@ -263,14 +393,34 @@ class ConversationService:
         self._developer = developer
         self._max_steps = max_steps
         self._hooks = tuple(hooks)
+        #: Every message and job, saved before anything is done with it (ADR 0117).
+        self.line = Turns(store.engine)
+        #: The turns that wait or run in this process, for the windows that follow them.
+        self._turns: dict[uuid.UUID, LiveTurn[ServiceEvent]] = {}
+        #: Per chat: the task that runs its turn, how to stop it, and how many turns wait.
         self._running: dict[uuid.UUID, asyncio.Task[None]] = {}
+        #: Every such task until it is done: also one whose chat is free already, while how its
+        #: turn ended is written down (a helper's report, a scheduled run's result).
+        self._tasks: dict[asyncio.Task[None], uuid.UUID] = {}
         self._stops: dict[uuid.UUID, asyncio.Event] = {}
-        #: Chats a new turn is being set up for (claimed, not started yet).
-        self._claimed: set[uuid.UUID] = set()
-        #: Chats whose running turn Enzo started on its own (no one is waiting for its reply).
-        self._background: set[uuid.UUID] = set()
-        #: Chats where a user's message waits for such a turn to end.
+        #: The words each running turn is saying (ADR 0116).
+        self._saying: dict[uuid.UUID, _Said] = {}
+        #: Per chat: the id of the turn that runs, which is what a window follows and stops.
+        self._doing: dict[uuid.UUID, uuid.UUID] = {}
+        #: Steps running now, by chat, and the chats to stop once their running steps end.
+        self._acting: dict[uuid.UUID, int] = {}
+        self._gentle: set[uuid.UUID] = set()
         self._waiting: Counter[uuid.UUID] = Counter()
+        #: Per chat: the turn the user's answer set going, until the app follows it.
+        self._answered: dict[uuid.UUID, LiveTurn[ServiceEvent]] = {}
+        #: Chats something was added to since their line was last looked at.
+        self._added: set[uuid.UUID] = set()
+        #: Set when Enzo closes: nothing new starts, and what runs goes on at the next start.
+        self._closing = False
+        #: Told when a turn starts or ends in a chat, or what waits there changes: every open
+        #: window shows the same. Set by the gateway.
+        self.on_change: Callable[[uuid.UUID], None] | None = None
+        self._paused: list[uuid.UUID] = []
         self._note_sources: tuple[NoteSource, ...] = ()
         #: Told how each turn ended, with the user's words and who wrote them (ADR 0088).
         self._finished: tuple[TurnFinished, ...] = ()
@@ -283,6 +433,15 @@ class ConversationService:
         #: Per chat: results that may never be kept (ADR 0080), by call id, held only while
         #: their turn lasts (an approval wait included), so a resume answers with them.
         self._live: dict[uuid.UUID, dict[str, ToolResult]] = {}
+
+    async def _always_now(self) -> str | None:
+        """The facts that hold in every chat (ADR 0121): in the instructions part of every
+        request, so they are there whatever the message is about, in a helper's and a scheduled
+        run too, once however long the chat is, and gone the moment one is forgotten."""
+        facts = await self.memory.always() if self.memory else []
+        if facts:  # which ones, never their words
+            log.info("memory.always", extra={"memories": [f.id for f in facts]})
+        return always_note(facts, await self.people.safety() if self.people else ())
 
     def _developer_now(self) -> str | None:
         """Facts about this install, Enzo's persona (ADR 0081), then the user's standing
@@ -322,8 +481,8 @@ class ConversationService:
     async def used_last(self, conversation_id: uuid.UUID) -> Used | None:
         """The same for the last message the user sent: what the reply now ending used."""
         history = await self.store.history(conversation_id)
-        last = max((i for i, m in enumerate(history) if m.role == "user"), default=None)
-        recalled = (await self.store.recalls(conversation_id)).get(-1 if last is None else last)
+        # A message that joined the turn brought no memories of its own.
+        recalled = (await self.store.recalls(conversation_id)).get(last_turn(history, -1))
         return await read_back(self.store, self.memory, recalled) if recalled else None
 
     async def context(self, conversation_id: uuid.UUID) -> ContextUse | None:
@@ -333,7 +492,8 @@ class ConversationService:
         summaries = await self.store.compactions(conversation_id)
         prompt = compose_prompt(
             system=self._system,
-            developer=self._developer_now(),  # what the next message sends (``_send``)
+            # What the next message sends (``_send``).
+            developer=_joined(self._developer_now(), await self._always_now()),
             memory=(),
             history=repair(await self.store.history(conversation_id)),
             user_message=None,
@@ -373,60 +533,286 @@ class ConversationService:
         meta: TurnMeta | None = None,
         *,
         origin: Origin = "user",
-        background: bool = False,
         images: Sequence[str] = (),
+        turn: uuid.UUID | None = None,
+        later: bool = False,
     ) -> AsyncGenerator[ServiceEvent]:
-        """Start a turn for a new user message; returns its event stream.
+        """Save a new message in the chat's line, and return its turn's event stream. It runs at
+        once in a free chat. While a turn runs, the user's message joins it after its current
+        step; ``later``, or when no step is left, it is the next turn. When this returns, the
+        message outlives a crash.
 
         If an approval is still open, the user has moved on: its calls are closed as "not run" and
         the open approval is dropped, so nothing runs unasked and the history stays valid (#39).
 
-        ``background``: Enzo starts this turn on its own (a helper's work, a report arriving).
-        The user's own message is never refused because of one: it waits for it to end, then
-        goes (the chat stays free to talk, ADR 0028).
+        ``turn``: the id the app gave this message. Sent again with it, it never runs twice.
         ``images``: ids of kept images the user attached. If no brain this chat may use can see
         them, the router's ``CantSeeImagesError`` says so before anything is saved or sent.
         """
-        info = await self._claim(conversation_id, wait=origin == "user")
-        self._live.pop(conversation_id, None)  # a new turn: the last one's results go
-        try:
-            attached = self._attached(images)
-            if attached:
-                self._check_sees(info, text)
-            return await self._send(
-                info, text, meta, origin, background=background, attached=attached
-            )
-        finally:
-            self._claimed.discard(conversation_id)
+        info = await self.require(conversation_id)
+        if origin in _NEVER_WAITS and self.busy(conversation_id):
+            raise TurnInProgressError(str(conversation_id))
+        if self._attached(images):
+            self._check_sees(info, text)
+        # A temporary chat is fresh again before its reply starts, so expiry never deletes it
+        # under the reply (ADR 0065); if it expired a moment ago, it is gone.
+        if info.temporary and not await self.store.touch_temporary(conversation_id):
+            raise ConversationNotFoundError(str(conversation_id))
+        meta = meta or TurnMeta()
+        asked = Asked(text, tuple(images), meta.timezone, meta.device, meta.note, meta.received_at)
+        return await self._accept(conversation_id, turn or uuid.uuid4(), origin, asked, later=later)
 
-    async def _send(
+    async def _move_on(self, conversation_id: uuid.UUID, history: list[Message]) -> Message | None:
+        """The user wrote instead of answering a card: its calls are closed as not run."""
+        if not open_calls(history):
+            return None
+        cards = await self.store.cards(conversation_id)
+        closing = close_open_calls(history, agreed={c for c in cards if cards[c].approved})
+        if closing is not None:
+            history.append(closing)
+        dropped = await self.store.drop_pending(conversation_id)
+        log.info("moved on", extra={"conversation": str(conversation_id), "dropped": dropped})
+        return closing
+
+    async def _accept(
         self,
-        info: ConversationInfo,
-        text: str,
-        meta: TurnMeta | None,
-        origin: Origin,
+        conversation_id: uuid.UUID,
+        turn: uuid.UUID,
+        origin: str,
+        asked: Asked | None,
         *,
-        background: bool,
-        attached: Sequence[ImagePart] = (),
+        later: bool = False,
     ) -> AsyncGenerator[ServiceEvent]:
-        conversation_id = info.id
+        try:
+            job, new = await self.line.add(
+                conversation_id,
+                turn,
+                origin,
+                asked,
+                busy=conversation_id in self._running,
+                later=later,
+            )
+        except KeyError as exc:
+            raise ConversationNotFoundError(str(conversation_id)) from exc
+        if new:
+            return _answering(self._add(conversation_id, job.id))
+        live = self._turns.get(job.joined_to or job.id)
+        return _answering(live) if live is not None else _over()
+
+    def _add(self, conversation_id: uuid.UUID, turn: uuid.UUID) -> LiveTurn[ServiceEvent]:
+        """A turn was just saved in the line: it runs when it is next."""
+        live = self._turns[turn] = LiveTurn(conversation_id, copy_context())
+        self._waiting[conversation_id] += 1
+        self._added.add(conversation_id)
+        self._next(conversation_id)
+        self._changed(conversation_id)
+        return live
+
+    def _changed(self, conversation_id: uuid.UUID) -> None:
+        if self.on_change is not None:
+            self.on_change(conversation_id)
+
+    async def waiting(self, conversation_id: uuid.UUID) -> list[Waiting]:
+        """The user's messages that wait here, in the order they go."""
+        return [
+            Waiting(j.id, j.asked.text, j.asked.images, j.created_at, j.later)
+            for j in await self.line.waiting(conversation_id)
+            if j.asked is not None
+        ]
+
+    async def take_back(self, conversation_id: uuid.UUID, message: uuid.UUID) -> Waiting | None:
+        """Out of the line and back to the user; None when Enzo has it already."""
+        asked = await self.line.take_back(conversation_id, message)
+        if asked is None:
+            return None
+        self._waiting[conversation_id] -= 1
+        if (live := self._turns.pop(message, None)) is not None:
+            live.put(TakenBack())
+            live.end()
+        self._changed(conversation_id)
+        return Waiting(message, asked.text, asked.images, asked.received_at, later=False)
+
+    async def change_waiting(
+        self,
+        conversation_id: uuid.UUID,
+        message: uuid.UUID,
+        *,
+        text: str | None = None,
+        later: bool | None = None,
+    ) -> bool:
+        changed = await self.line.change(conversation_id, message, text=text, later=later)
+        if changed:
+            self._changed(conversation_id)
+        return changed
+
+    async def reorder_waiting(self, conversation_id: uuid.UUID, order: Sequence[uuid.UUID]) -> None:
+        await self.line.reorder(conversation_id, order)
+        self._changed(conversation_id)
+
+    def turn(self, conversation_id: uuid.UUID) -> uuid.UUID | None:
+        """The turn that runs here."""
+        return self._doing.get(conversation_id)
+
+    def follow(self, conversation_id: uuid.UUID, messages: int) -> AsyncGenerator[ServiceEvent]:
+        """The running turn's events for a window that has read ``messages`` of the chat: from
+        there on, then live. Nothing runs: only ``AlreadyAnswered``."""
+        turn = self._doing.get(conversation_id)
+        live = self._turns.get(turn) if turn is not None else None
+        return live.follow(messages) if live is not None else _over()
+
+    def _next(self, conversation_id: uuid.UUID) -> None:
+        """Run what waits next in this chat, unless a turn runs: its end calls this again."""
+        if self._closing or conversation_id in self._running:
+            return
+        stop = asyncio.Event()
+        # In no one's context: each turn runs in the one it was asked for in.
+        task = asyncio.create_task(self._run_next(conversation_id, stop), context=Context())
+        self._running[conversation_id] = task
+        self._tasks[task] = conversation_id
+        task.add_done_callback(lambda done: self._tasks.pop(done, None))
+        self._stops[conversation_id] = stop
+        task.add_done_callback(lambda done: self._release(conversation_id, done))
+
+    async def _run_next(self, conversation_id: uuid.UUID, stop: asyncio.Event) -> None:
+        mine = asyncio.current_task()
+        self._added.discard(conversation_id)
+        try:
+            cards = await self.pending_approvals(conversation_id)
+            card = max((c.requested_at for c in cards), default=None)
+            found = await self.line.start_next(conversation_id, card)
+            while found.job and found.job.origin == ANSWER and found.fresh:
+                history = await self.store.history(conversation_id)
+                if open_calls(history) or history[-1].role != "assistant":
+                    break
+                # A turn that ran when the last card was answered acted on that answer already.
+                await self.line.end(found.job.id, "done")
+                self._turns.pop(found.job.id).end()
+                found = await self.line.start_next(conversation_id, card)
+        except Exception:  # the database is away: what waits is still there when it is back
+            log.exception("turn.next_failed", extra={"conversation": str(conversation_id)})
+            asyncio.get_running_loop().call_later(RETRY_S, self._next, conversation_id)
+            return
+        added = conversation_id in self._added  # while the database was asked
+        self._waiting[conversation_id] = found.waiting + added
+        if found.job is None:
+            self._release(conversation_id, mine)
+            if added:
+                self._next(conversation_id)
+            elif not found.waiting:  # the chat was deleted, and what waited in it with it
+                self._drop(conversation_id)
+            return
+        live = self._turns.setdefault(found.job.id, LiveTurn(conversation_id, Context()))
+        for other in found.joined:
+            if (waited := self._turns.get(other)) is not None:
+                waited.join(live)
+        if (asked := found.job.asked) is not None:
+            ids = (found.job.id, *found.joined)
+            live.put(Began(found.job.id, ids, found.job.origin, asked.text, tuple(asked.images)))
+        self._doing[conversation_id] = found.job.id
+        self._changed(conversation_id)
+        run = self._run(found.job, live, stop, lambda: self._release(conversation_id, mine))
+        try:
+            await asyncio.get_running_loop().create_task(run, context=live.context)
+        finally:
+            live.end()  # also when it was cancelled before its first step
+            for turn in (found.job.id, *found.joined):
+                self._turns.pop(turn, None)
+            self._release(conversation_id, mine)
+            if self._waiting[conversation_id]:
+                self._next(conversation_id)
+
+    def _drop(self, conversation_id: uuid.UUID) -> None:
+        """Nothing is left of what waited here: whoever follows it hears that it is over."""
+        for turn, live in list(self._turns.items()):
+            if live.chat == conversation_id:
+                live.put(TurnFailed("This chat was deleted."))
+                live.end()
+                del self._turns[turn]
+
+    async def deleted(self, chats: Sequence[uuid.UUID]) -> None:
+        """These chats are gone for good: nothing goes on in them."""
+        for chat in chats:
+            self._waiting.pop(chat, None)
+            self._added.discard(chat)
+            self._answered.pop(chat, None)
+            await self.cancel(chat)
+            self._drop(chat)
+
+    async def _run(
+        self,
+        job: Job,
+        live: LiveTurn[ServiceEvent],
+        stop: asyncio.Event,
+        release: Callable[[], None],
+    ) -> None:
+        """One turn, from its row to its end."""
+        # Every log line of this run, and its ledger rows, carry these (#48).
+        conversation_var.set(str(job.conversation_id))
+        turn_var.set(str(job.id))
+        # Tools tell the chat what they are doing outside it (the browser sign, ADR 0027).
+        notice_var.set(live.put)
+        saved = _Saved(messages=0, kept=job.asked is None)
+        plan, done, quiet = TurnPlan(), None, None
+        try:
+            info = await self.require(job.conversation_id)
+            await self._settle_cut(info.id, goes_on=job.asked is None)
+            plan = await self._plan(info.id, message=job.asked is not None)
+            if job.asked is None:
+                prompt = await self._going_on(info, job, saved)
+            else:
+                prompt = await self._asking(info, job, job.asked, plan, saved)
+            async with asyncio.timeout(QUIET_S) as quiet:
+                done = await self._drive(info, job, prompt, saved, live, stop, plan, quiet)
+        except ConversationNotFoundError:  # deleted while it waited: its row went with it
+            log.info("turn.chat_gone")
+            live.put(TurnFailed("This chat was deleted."))
+        except Exception as exc:  # report, never leave the client hanging
+            log.exception("turn.failed")
+            why = disk.FULL if disk.is_full(exc) else f"{type(exc).__name__}: {exc}"
+            if quiet is not None and quiet.expired():
+                why = f"Nothing came for {QUIET_S / 60:.0f} minutes, so Enzo stopped this reply."
+            live.put(TurnFailed(why))
+            await self._settle_failed(job, saved)
+            raise
+        finally:
+            if done is None:  # crashed or cancelled: nothing it started may outlive it
+                await self._ended(job.conversation_id, None)
+                if self._closing:
+                    self._paused.append(job.id)
+            live.end()
+            # The chat is free before the planner hears: it may start the next turn here.
+            release()
+            if self.planner is not None:
+                try:
+                    await self.planner.turn_done(job.conversation_id, plan, done)
+                except Exception:  # a planner must never break the turn that ended
+                    log.exception("turn planner failed")
+
+    async def _moved_on(self, conversation_id: uuid.UUID) -> tuple[list[Message], Message | None]:
+        """A new message is here: what the last turn left open is over. The chat so far, and the
+        message that closed its open calls, if one did."""
+        self._live.pop(conversation_id, None)  # the last turn's results go
+        self._answered.pop(conversation_id, None)
         for hook in self._hooks:
             await hook.moved_on(conversation_id)
         history = await self.store.history(conversation_id)
-        closing = close_open_calls(history)
-        if closing is not None:
-            history.append(closing)
-            dropped = await self.store.drop_pending(conversation_id)
-            log.info("moved on", extra={"conversation": str(conversation_id), "dropped": dropped})
-        meta = meta or TurnMeta()
+        return history, await self._move_on(conversation_id, history)
+
+    async def _asking(
+        self, info: ConversationInfo, job: Job, asked: Asked, plan: TurnPlan, saved: _Saved
+    ) -> list[Message]:
+        """The prompt of a turn that answers a new message."""
+        conversation_id, text = info.id, asked.text
+        origin: Origin = job.origin  # type: ignore[assignment]
+        attached = self._attached(asked.images)
+        meta = _meta_of(asked)
+        history, closing = await self._moved_on(conversation_id)
         # "/weekly-review …" runs that playbook: its steps come with the message (ADR 0060).
         ran = playbook_run(text, self.playbooks.skills()) if self.playbooks else None
         if ran is not None and origin == "user":
             meta = replace(meta, note=" ".join(n for n in (meta.note, run_note(ran)) if n))
         user = _user_message(text, meta, attached)
-        # Spec §3 step 2: what Enzo remembers that this message is about. (The chat is set for
-        # this request too, so the recall's log line names it.)
-        conversation_var.set(str(conversation_id))
+        # Spec §3 step 2: what Enzo remembers that this message is about.
         # Tools that deal in times (reminders) read the user's zone from the turn.
         timezone_var.set(meta.timezone)
         # A helper handed work in this turn gets the user's own words with its brief.
@@ -443,15 +829,17 @@ class ConversationService:
         # The people this message names come with it too (People.md edits read first), within
         # a share of the recall budget; memories and past chats fit in what is left.
         budget = self.router.config.context.recall_tokens
-        plan = await self._plan(conversation_id, message=True)
         people_edits, named = await self._people(text, origin, plan)
         people_block = people_note(named, int(budget * SHARE)) if named else None
+        # What comes with every message is in the instructions already: not said twice.
+        always = await self._always_now()
         memory, past = fit_recall(
-            [_snippet(f, holds.get(f.id)) for f in recalled],
+            [_snippet(f, holds.get(f.id)) for f in recalled if not in_note(f, always)],
             past,
             budget - (text_tokens(people_block) if people_block else 0),
         )
-        notes = [edits_note(edits)] if edits else []
+        notes = [n for n in (_late_note(asked, job),) if n]
+        notes += [edits_note(edits)] if edits else []
         notes += [people_edits_note(people_edits)] if people_edits else []
         notes += [people_block] if people_block else []
         if self.goals:  # active goals come with every message (spec §3 step 2, §6.4)
@@ -474,27 +862,20 @@ class ConversationService:
         self._developer_at[conversation_id] = developer = self._developer_now()
         prompt = compose_prompt(
             system=self._system,
-            developer=developer,
+            developer=_joined(developer, always),
             memory=memory,
             history=repair(history),
             user_message=user,
             notes=notes,
         )
-        saved_from = len(prompt) - (2 if closing is not None else 1)
+        saved.messages = len(prompt) - (2 if closing is not None else 1)
         # A message the user did not type is marked as such: the apps show a scheduled run or a
         # helper's brief for what it is. (The brain sees a user message; its note says who wrote
         # it.)
-        marked: tuple[int, Origin] | None = (len(prompt) - 1, origin) if origin != "user" else None
+        saved.marked = (len(prompt) - 1, origin) if origin != "user" else None
         # What really went into the prompt, after the budget cut: that is what the user is shown.
-        return self._start(
-            info,
-            prompt,
-            first_new=saved_from,
-            plan=plan,
-            marked=marked,
-            background=background,
-            recalled=(len(prompt) - 1, _recalled(memory, past)),
-        )
+        saved.recalled = (len(prompt) - 1, _recalled(memory, past, recalled, always))
+        return prompt
 
     async def _read_message(
         self, info: ConversationInfo, text: str, history: list[Message], origin: Origin
@@ -580,36 +961,174 @@ class ConversationService:
             hints[h.library_id] = DocumentHint(title, h.shelf.path, h.shelf.location)
         return list(hints.values())[:DOCUMENTS]
 
-    async def resume(
-        self, conversation_id: uuid.UUID, *, background: bool = False
-    ) -> AsyncGenerator[ServiceEvent]:
-        """Continue a paused turn (after an approval decision or an interruption)."""
-        info = await self._claim(conversation_id, wait=False)
+    async def resume(self, conversation_id: uuid.UUID) -> AsyncGenerator[ServiceEvent]:
+        """Continue a paused turn (after an approval decision or an interruption). Asked for
+        twice, it is the same turn."""
+        await self.require(conversation_id)
+        if (live := self._answered.pop(conversation_id, None)) is not None:
+            return _answering(live)
         try:
-            stored = await self.store.history(conversation_id)
-            # Who wrote the message this turn answers, as when it started (ADR 0042).
-            last = max((i for i, m in enumerate(stored) if m.role == "user"), default=None)
-            origins = await self.store.origins(conversation_id)
-            origin_var.set(origins.get(last, "user") if last is not None else None)
-            # And in the user's zone, as when it started: an approved tool runs now (PR #103).
-            timezone_var.set(_zone_of(stored[last]) if last is not None else None)
-            history = repair(self._restored(conversation_id, stored))
-            # After a restart the snapshot is gone: the instructions as they read now.
-            at = self._developer_at
-            developer = at[conversation_id] if conversation_id in at else self._developer_now()
-            prompt = compose_prompt(
-                system=self._system,
-                developer=developer,
-                memory=[],
-                history=history,
-                user_message=None,
+            return await self._accept(conversation_id, uuid.uuid4(), RESUME, None)
+        except BusyError as exc:
+            raise TurnInProgressError(str(conversation_id)) from exc
+
+    async def _going_on(self, info: ConversationInfo, job: Job, saved: _Saved) -> list[Message]:
+        """The prompt of a turn that goes on from what the chat holds."""
+        conversation_id = info.id
+        stored = await self.store.history(conversation_id)
+        # Who wrote the message this turn answers, as when it started (ADR 0042).
+        last = max((i for i, m in enumerate(stored) if m.role == "user"), default=None)
+        origins = await self.store.origins(conversation_id)
+        # A helper's turn stays a helper's when the user's words joined it (ADR 0117).
+        origin_var.set(origins.get(last_turn(stored), "user") if last is not None else None)
+        # And in the user's zone, as when it started: an approved tool runs now (PR #103).
+        timezone_var.set(_zone_of(stored[last]) if last is not None else None)
+        history = repair(self._restored(conversation_id, stored))
+        # After a restart the snapshot is gone: the instructions as they read now.
+        at = self._developer_at
+        developer = at[conversation_id] if conversation_id in at else self._developer_now()
+        prompt = compose_prompt(
+            system=self._system,
+            # Never from before: a fact forgotten while the turn waited is gone.
+            developer=_joined(developer, await self._always_now()),
+            memory=[],
+            history=history,
+            user_message=None,
+        )
+        saved.messages = len(prompt)
+        return prompt
+
+    async def recover(self, picked_up: Collection[uuid.UUID] = ()) -> dict[uuid.UUID, str]:
+        """At a start: settle every turn that was going when Enzo closed (ADR 0116), before
+        anything else runs. The user's own turns are made ready to go on (``go_on`` starts
+        them). ``picked_up``: chats whose turn someone else goes on with (helpers).
+        Returns, by chat, what to tell the user of actions nobody knows the end of."""
+        going = await self._recover_line(picked_up)
+        unsure: dict[uuid.UUID, str] = {}
+        for chat in await self.store.cut_off():
+            if chat in going and going[chat] is None:
+                continue  # the user's answer to a card was about to be acted on: it still is
+            try:
+                left = await self.store.unfinished(chat)
+                goes_on = chat in picked_up or chat in going
+                job = going.get(chat)
+                if job is not None and any(not s.reads for s in left.started.values()):
+                    # Only a person can say whether a step that changes something may be done
+                    # again. One that only reads is simply done again (ADR 0116).
+                    goes_on = False
+                    await self.line.end(job.id, "failed")
+                    self._waiting[chat] -= 1
+                    del self._turns[job.id]
+                if found := await self._settle(chat, left, goes_on=goes_on):
+                    unsure[chat] = unsure_words(found)
+            except Exception:  # one chat must never keep Enzo from starting
+                log.exception("turn.recover_failed", extra={"conversation": str(chat)})
+        return unsure
+
+    async def _recover_line(self, picked_up: Collection[uuid.UUID]) -> dict[uuid.UUID, Job | None]:
+        """What waits in the line at a start and may go on. Returns the chats whose cut turn
+        does (``None``: a turn that had not started yet goes on with an answered card)."""
+        going: dict[uuid.UUID, Job | None] = {}
+        now = datetime.now(UTC)
+        for job in await self.line.recover():
+            chat = job.conversation_id
+            try:
+                if job.origin not in ("user", *GOES_ON) or (
+                    job.origin in GOES_ON and chat in picked_up
+                ):
+                    await self.line.end(job.id, "failed")  # whoever asked for it asks again
+                    continue
+                late = now - job.created_at
+                if job.crashes >= MAX_CRASHES or late > TOO_LATE:
+                    await self._give_up(job)
+                    continue
+                self._waiting[chat] += 1
+                self._turns[job.id] = LiveTurn(chat, Context())  # an app that asks again follows
+                if job.origin in GOES_ON and not job.cut and late <= LATE:
+                    going[chat] = None
+                elif job.asked is None:
+                    going[chat] = job
+            except Exception:  # one chat must never keep Enzo from starting
+                log.exception("turn.recover_failed", extra={"conversation": str(chat)})
+        return going
+
+    async def _give_up(self, job: Job) -> None:
+        """A turn that is not tried again: its message is in the chat, and the chat says so."""
+        chat = job.conversation_id
+        log.warning("turn.given_up", extra={"conversation": str(chat), "crashes": job.crashes})
+        if job.asked is not None:
+            await self.store.save_turn(
+                chat, messages=[self._typed(job.asked)], job=job.id, running=True
             )
-            plan = await self._plan(conversation_id, message=False)
-            return self._start(
-                info, prompt, first_new=len(prompt), plan=plan, background=background
-            )
-        finally:
-            self._claimed.discard(conversation_id)
+        await self._settle_cut(chat)
+        await self.line.end(job.id, "failed")
+
+    def _typed(self, asked: Asked) -> Message:
+        """``asked`` as the chat keeps it when no turn could: the words, and the pictures that
+        are still there."""
+        images = [
+            found.part()
+            for i in asked.images
+            if self.images is not None and (found := self.images.get(i)) is not None
+        ]
+        return _user_message(asked.text, _meta_of(asked), images)
+
+    def go_on(self) -> None:
+        """Start what waited when Enzo closed. Last in a start: its tools are there."""
+        for chat in [c for c, n in self._waiting.items() if n > 0]:
+            self._next(chat)
+
+    def closing(self) -> None:
+        """Enzo closes: nothing new starts, and a turn that is cut from here on goes on at the
+        next start."""
+        self._closing = True
+
+    async def _settle_cut(self, conversation_id: uuid.UUID, *, goes_on: bool = False) -> None:
+        """The same for one chat, when its last turn broke off and Enzo did not close (its save
+        failed). The chat is claimed: no turn runs here."""
+        left = await self.store.unfinished(conversation_id)
+        if left.running or left.started:
+            await self._settle(conversation_id, left, goes_on=goes_on)
+
+    async def _settle_failed(self, job: Job, saved: _Saved) -> None:
+        """The same as soon as a turn breaks off, so the chat says what is not known. A message
+        the chat does not hold yet is put there: it is never lost with the turn."""
+        chat = job.conversation_id
+        try:
+            if job.asked is not None and not saved.kept:
+                await self.store.save_turn(
+                    chat,
+                    messages=[self._typed(job.asked)],
+                    marked=(0, job.origin) if job.origin != "user" else None,
+                    job=job.id,
+                    running=True,
+                )
+            await self._settle_cut(chat)
+            await self.line.end(job.id, "failed")
+        except Exception:  # what broke the turn may be the database: the next message settles it
+            log.exception("turn.settle_failed")
+
+    async def _settle(
+        self, conversation_id: uuid.UUID, left: Unfinished, *, goes_on: bool
+    ) -> tuple[str, ...]:
+        settled = settle(
+            await self.store.history(conversation_id),
+            left,
+            await self.store.cards(conversation_id),
+            goes_on=goes_on,
+        )
+        await self.store.save_turn(
+            conversation_id, messages=settled.messages, tool_outcomes=settled.outcomes
+        )
+        log.warning(
+            "turn.cut_off",
+            extra={
+                "conversation": str(conversation_id),
+                "started": len(left.started),
+                "unsure": len(settled.unsure),
+            },
+        )
+        return settled.unsure
 
     async def fork(self, conversation_id: uuid.UUID, turns: int | None = None) -> uuid.UUID:
         """A new chat that starts as this one did up to ``turns`` turns (EZ-13, ADR 0063).
@@ -624,6 +1143,7 @@ class ConversationService:
             if outputs:
                 outputs.copy_chat(conversation_id, to, ids)
 
+        await self._settle_cut(conversation_id)
         try:
             forked = await self.store.fork(conversation_id, turns, copy=copy)
         except BaseException:  # the fork was not saved (a full disk): neither are its texts
@@ -634,14 +1154,49 @@ class ConversationService:
         log.info("chat.forked", extra={"conversation": str(conversation_id), "fork": str(forked)})
         return forked
 
-    async def stop(self, conversation_id: uuid.UUID) -> bool:
-        """Ask the running turn to stop (#46), and end what it left running (the browser).
-        What already streamed is kept. False: nothing was running."""
+    async def stop(
+        self,
+        conversation_id: uuid.UUID,
+        *,
+        turn: uuid.UUID | None = None,
+        reply_only: bool = False,
+    ) -> bool:
+        """Ask the running turn to stop (#46), and end what it left running: the browser, and
+        the helpers it handed work to. What already streamed is kept, and what waits goes next.
+        ``turn``: the one the user saw; if it is over, a late press never stops the next.
+        ``reply_only``: "Stop and send", which ends the reply and nothing else.
+        False: nothing was running."""
+        if turn is not None and self._doing.get(conversation_id) != turn:
+            return False
         stop = self._stops.get(conversation_id)
         if stop is not None:
             stop.set()
+        if reply_only:
+            return stop is not None
         stopped = [await hook.stop(conversation_id) for hook in self._hooks]
         return stop is not None or any(stopped)
+
+    def stop_between_steps(self, conversation_id: uuid.UUID) -> bool:
+        """Stop the running turn, but never in the middle of a step: a step that already started
+        (an approved action) finishes, and the turn stops before anything else starts. False:
+        nothing was running."""
+        stop = self._stops.get(conversation_id)
+        if stop is None:
+            return False
+        if self._acting.get(conversation_id):
+            self._gentle.add(conversation_id)
+        else:
+            stop.set()
+        return True
+
+    async def finished(self, conversation_id: uuid.UUID, within: float) -> bool:
+        """Whether nothing goes on in the chat, waiting up to ``within`` seconds: its turn has
+        ended, and how it ended is written down."""
+        tasks = {task for task, chat in self._tasks.items() if chat == conversation_id}
+        if not tasks:
+            return True
+        _, going_on = await asyncio.wait(tasks, timeout=within)
+        return not going_on
 
     async def cancel(self, conversation_id: uuid.UUID) -> None:
         """End a running turn on the spot, saving nothing more (the gateway is shutting down).
@@ -651,17 +1206,36 @@ class ConversationService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    async def close(self) -> None:
+        """Shutting down: turns end where they are, with every word said so far kept, and the
+        next start goes on with them (``recover``). One that had ended is written down to its
+        end. Whoever closes sets the limit: cut by it, the log names the chats it did not get
+        to."""
+        self.closing()
+        chats = set(self._tasks.values())
+        try:
+            for words in list(self._saying.values()):
+                await words.keep()
+            for chat in list(self._running):
+                await self.cancel(chat)
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+            if self._paused:
+                await self.line.pause(self._paused)
+        except asyncio.CancelledError:
+            log.error("turn.not_saved", extra={"conversations": sorted(map(str, chats))})
+            raise
+
     def running(self, conversation_id: uuid.UUID) -> bool:
-        return conversation_id in self._running or conversation_id in self._claimed
+        return conversation_id in self._running
 
     def working(self) -> int:
-        """In how many chats a turn runs (a reply, a scheduled run, a helper) or a message waits
-        to start one: while any does, it is not a time to stop."""
-        waiting = {chat for chat, n in self._waiting.items() if n > 0}
-        return len(self._running.keys() | self._claimed | waiting)
+        """In how many chats a turn runs (a reply, a scheduled run, a helper) or how it ended is
+        still being written down: while any does, it is not a time to stop. What waits behind an
+        open card is not work: it is in the saved line, and goes on at the next start."""
+        return len(self._running.keys() | set(self._tasks.values()))
 
     def busy(self, conversation_id: uuid.UUID) -> bool:
-        """A turn runs, or the user's message waits to start one: Enzo starts nothing here."""
+        """A turn runs, or one waits to start: Enzo starts nothing of its own here."""
         return self.running(conversation_id) or self._waiting[conversation_id] > 0
 
     async def pending_approvals(self, conversation_id: uuid.UUID) -> list[ApprovalRow]:
@@ -680,13 +1254,22 @@ class ConversationService:
         approved: bool,
         session: bool = False,
     ) -> Grant | None:
-        """Record the user's answer to a card. ``session``: "Approve for this session" (ADR
-        0049): the same kind of action in this chat runs without a card from now on, until
-        revoked, the chat is deleted or the gateway stops. Returns that rule.
+        """Record the user's answer to a card. After the last open one the turn goes on by
+        itself (the app may be closed by now); ``resume`` follows it.
+        ``session``: "Approve for this session" (ADR 0049): the same kind of action in this
+        chat runs without a card from now on, until revoked, the chat is deleted or the gateway
+        stops. Returns that rule.
         Raises ``ApprovalError`` for an unknown or decided card, or one that asks every time."""
-        row = await self.store.decide(
-            conversation_id, approval_id, approved=approved, scope="session" if session else "once"
+        waits = {c.id for c in open_calls(await self.store.history(conversation_id))}
+        row, turn = await self.store.decide(
+            conversation_id,
+            approval_id,
+            approved=approved,
+            scope="session" if session else "once",
+            open_calls=waits,
         )
+        if turn is not None:
+            self._answered[conversation_id] = self._add(conversation_id, turn)
         if not session or row.session is None or "key" not in row.session:
             return None
         rule = SessionRule(key=row.session["key"], words=row.session["words"])
@@ -697,182 +1280,225 @@ class ConversationService:
         if task is not None:
             await asyncio.shield(task)
 
-    async def _claim(self, conversation_id: uuid.UUID, *, wait: bool) -> ConversationInfo:
-        """Reserve the chat for one new turn, before anything else awaits: two messages sent at
-        the same moment must never both start a turn (the second gets TurnInProgressError).
-        ``wait``: a turn Enzo started on its own is waited for instead."""
-        info = await self.require(conversation_id)
-        while (
-            wait
-            and conversation_id in self._background
-            and (task := self._running.get(conversation_id)) is not None
-        ):
-            self._waiting[conversation_id] += 1
-            try:
-                await asyncio.wait({task})
-            finally:
-                self._waiting[conversation_id] -= 1
-        if self.running(conversation_id):
-            raise TurnInProgressError(str(conversation_id))
-        self._claimed.add(conversation_id)
-        # A temporary chat is fresh again before its reply starts, so expiry never deletes it
-        # under the reply (ADR 0065); if it expired a moment ago, it is gone. Whatever stops
-        # this (gone, a database error, a cancel) frees the chat again.
-        try:
-            if info.temporary and not await self.store.touch_temporary(conversation_id):
-                raise ConversationNotFoundError(str(conversation_id))
-        except BaseException:
-            self._claimed.discard(conversation_id)
-            raise
-        return info
-
     async def _plan(self, conversation_id: uuid.UUID, *, message: bool) -> TurnPlan:
         if self.planner is None:
             return TurnPlan()
         return await self.planner.plan(conversation_id, message=message)
 
-    def _start(
-        self,
-        info: ConversationInfo,
-        prompt: list[Message],
-        *,
-        first_new: int,
-        plan: TurnPlan,
-        marked: tuple[int, Origin] | None = None,
-        background: bool = False,
-        recalled: tuple[int, Recalled] | None = None,
-    ) -> AsyncGenerator[ServiceEvent]:
-        queue: asyncio.Queue[ServiceEvent | object] = asyncio.Queue()
-        stop = asyncio.Event()
-        saved = _Saved(messages=first_new, marked=marked, recalled=recalled)
-        task = asyncio.create_task(self._drive(info, prompt, saved, queue, stop, plan))
-        self._running[info.id] = task
-        self._stops[info.id] = stop
-        if background:
-            self._background.add(info.id)
-        task.add_done_callback(lambda done: self._release(info.id, done))
-        return _drain(queue)
+    def _acted(self, conversation_id: uuid.UUID, event: object) -> None:
+        """Count the steps running now; a gentle stop waits for the last to finish."""
+        if isinstance(event, ToolStarted):
+            self._acting[conversation_id] = self._acting.get(conversation_id, 0) + 1
+        elif isinstance(event, ToolFinished):
+            left = max(self._acting.get(conversation_id, 0) - 1, 0)
+            self._acting[conversation_id] = left
+            if (
+                not left
+                and conversation_id in self._gentle
+                and (stop := self._stops.get(conversation_id))
+            ):
+                stop.set()
 
     def _release(self, conversation_id: uuid.UUID, task: "asyncio.Task[Any] | None") -> None:
         """The turn is over: the chat is free (a newer turn's entry is never touched)."""
         if task is not None and self._running.get(conversation_id) is task:
             self._running.pop(conversation_id, None)
             self._stops.pop(conversation_id, None)
-            self._background.discard(conversation_id)
+            self._saying.pop(conversation_id, None)
+            if self._doing.pop(conversation_id, None) is not None:
+                self._changed(conversation_id)
+            self._acting.pop(conversation_id, None)
+            self._gentle.discard(conversation_id)
 
-    async def _drive(
+    async def _drive(  # noqa: PLR0913, PLR0917 - one turn's parts
         self,
         info: ConversationInfo,
+        job: Job,
         prompt: list[Message],
         saved: _Saved,
-        queue: asyncio.Queue[ServiceEvent | object],
+        live: LiveTurn[ServiceEvent],
         stop: asyncio.Event,
         plan: TurnPlan,
-    ) -> None:
-        # Every log line of this run, and its ledger rows, carry these (#48).
-        turn_id = new_turn_id()
-        conversation_var.set(str(info.id))
-        turn_var.set(turn_id)
+        quiet: asyncio.Timeout,
+    ) -> TurnOutcome | None:
+        """Run the loop over ``prompt``, saving as it goes; how the turn ended. ``quiet``: when
+        it ends for want of any news; every event moves it."""
+        steps = 0  # that run now
+        # What the user sends joins work they asked for, not Enzo's own in their chat.
+        steers = origin_var.get() in STEERED
         # A discretion rule is saved only from the user's own words in this message (ADR 0029).
-        said = list(user_words(prompt))
-        said_var.set(said[-1] if said else None)
-        # Tools tell the chat what they are doing outside it (the browser sign, ADR 0027).
-        notice_var.set(queue.put_nowait)
+        said = next(reversed(list(user_words(prompt))), None)
+        said_var.set(said)
         began = time.perf_counter()
-        ended: StopReason | None = None
         done: TurnOutcome | None = None
-        resume = saved.messages == len(prompt)
-        try:
-            decisions = await self.store.decisions(info.id)
-            declined = await self.store.declined_calls(info.id)
-            summaries = await self.store.compactions(info.id)
-            window = ContextWindow(
-                self.router,
-                self.counter,
-                record=summaries[-1] if summaries else None,
-                store=self.outputs,
-                tools=self.registry.all(),
-            )
-            task, why = classify(self.router.config, prompt)
-            log.info(
-                "turn.start",
-                extra={"task": task, "why": why, "messages": len(prompt), "resume": resume},
-            )
-            if plan.checkpoint and not resume:  # its message is kept before any work starts
-                await self._save(info.id, saved, prompt, turn_id=turn_id)
+        window = await self._window(info.id)
+        task = self._classified(prompt, resume=saved.messages == len(prompt))
+        # The message is kept before any work starts (ADR 0116).
+        await self._save(info.id, saved, prompt, job=job.id, running=True)
+        words = self._saying[info.id] = _Said(self.store, info.id)
 
-            async def checkpoint(progress: Progress) -> None:
-                """A step finished: keep it, so a restart goes on from here (ADR 0028)."""
-                try:
-                    await self._save(
-                        info.id,
-                        saved,
-                        progress.messages,
-                        calls=progress.brain_calls,
-                        tools=progress.tool_outcomes,
-                        compactions=window.made,
-                        turn_id=turn_id,
-                    )
-                    if self.planner is not None:
-                        await self.planner.step_saved(info.id)
-                except Exception:  # the turn goes on; its end saves everything
-                    log.exception("turn.checkpoint_failed")
+        async def keep(progress: Progress, starting: Sequence[Starting] = ()) -> None:
+            await self._save(
+                info.id,
+                saved,
+                progress.messages,
+                calls=progress.brain_calls,
+                tools=progress.tool_outcomes,
+                compactions=window.made,
+                job=job.id,
+                starting=starting,
+                running=True,
+            )
+            words.saved()
 
-            async for event in run_turn(
-                self.router,
-                self._tools_for(plan, info),
-                prompt,
-                task=task,
-                decisions=decisions,
-                override=info.brain,
-                affinity=info.routes_as,
-                max_steps=plan.max_steps or self._max_steps,
-                max_output_tokens=self.router.config.context.reply_tokens,
-                stop=stop,
-                window=window,
-                privacy=self.discretion,
-                declined=declined,
-                checkpoint=checkpoint if plan.checkpoint else None,
-                granted=None
-                if _turn_device(prompt) == SCRIPT_DEVICE
-                else self.grants.keys(info.id),
+        async def checkpoint(progress: Progress) -> None:
+            """A step finished: keep it, so a crash loses no more than the next one."""
+            try:
+                await keep(progress)
+                if self.planner is not None:
+                    await self.planner.step_saved(info.id)
+            except Exception:  # the turn goes on; its end saves everything
+                log.exception("turn.checkpoint_failed")
+
+        async def steer(progress: Progress) -> Sequence[Message]:
+            """What the user sent since the last step: saved as this turn's, then used."""
+            try:
+                came = await self._meanwhile(info, prompt)
+                if not came:
+                    return ()
+                messages = [self._steered(asked) for _, asked in came]
+                await self._save(
+                    info.id,
+                    saved,
+                    [*progress.messages, *messages],
+                    calls=progress.brain_calls,
+                    tools=progress.tool_outcomes,
+                    compactions=window.made,
+                    job=job.id,
+                    running=True,
+                    taken=[turn for turn, _ in came],
+                )
+            except TakenBackError:  # the user took one back just now: look again
+                return await steer(progress)
+            except Exception:  # it waits on, and is the next turn
+                log.exception("turn.steer_failed")
+                return ()
+            _heard([asked.text for _, asked in came])
+            self._joined(live, job.id, came)
+            live.saved(saved.held)  # a window that read them in the chat goes on after them
+            return messages
+
+        async for event in run_turn(
+            self.router,
+            self._tools_for(plan, info),
+            prompt,
+            task=task,
+            decisions=await self.store.decisions(info.id),
+            override=info.brain,
+            affinity=info.routes_as,
+            max_steps=plan.max_steps or self._max_steps,
+            max_output_tokens=self.router.config.context.reply_tokens,
+            stop=stop,
+            window=window,
+            privacy=self.discretion,
+            declined=await self.store.declined_calls(info.id),
+            checkpoint=checkpoint,
+            before_calls=keep,  # if it fails, nothing runs
+            steer=steer if steers else None,
+            limit=self.limit,
+            granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
+        ):
+            await self._on_record(info.id, event)  # a call a session rule lets through
+            if isinstance(event, TextDelta):
+                await words.more(event.text)
+            if isinstance(event, TurnDone):
+                # Persist, and end what the turn had running, before telling the client.
+                o = event.outcome
+                await self._save(
+                    info.id,
+                    saved,
+                    o.messages,
+                    calls=o.brain_calls,
+                    tools=o.tool_outcomes,
+                    compactions=window.made,
+                    pending=o.pending,
+                    job=job.id,
+                    ends=_ENDS.get(o.stop, "done"),
+                )
+                _log_end(o, began)
+                done = o
+                await self._ended(info.id, o.stop, o, said or "")
+            live.put(event)
+            if isinstance(event, ToolFinished):  # told after the save that put it in the chat
+                live.saved(saved.held)
+            steps += isinstance(event, ToolStarted) - isinstance(event, ToolFinished)
+            quiet.reschedule(None if steps else asyncio.get_running_loop().time() + QUIET_S)
+        return done
+
+    async def _meanwhile(
+        self, info: ConversationInfo, prompt: Sequence[Message]
+    ) -> list[tuple[uuid.UUID, Asked]]:
+        """The messages that join the running turn now, in order. One that cannot holds back
+        those after it: a playbook is a job of its own, a script's message never joins a
+        person's turn (ADR 0075), and a picture needs a model that sees."""
+        script = _turn_device(prompt) == SCRIPT_DEVICE
+        came = []
+        for job in await self.line.sent_meanwhile(info.id):
+            asked = job.asked
+            if asked is None or (asked.device == SCRIPT_DEVICE) != script:
+                break
+            if self.playbooks and playbook_run(asked.text, self.playbooks.skills()):
+                break
+            if asked.images and not self.router.can_see(
+                "streaming", override=info.brain, affinity=info.routes_as
             ):
-                await self._on_record(info.id, event)  # a call a session rule lets through
-                if isinstance(event, TurnDone):
-                    # Persist, and end what the turn had running, before telling the client.
-                    o = event.outcome
-                    await self._save(
-                        info.id,
-                        saved,
-                        o.messages,
-                        calls=o.brain_calls,
-                        tools=o.tool_outcomes,
-                        compactions=window.made,
-                        pending=o.pending,
-                        turn_id=turn_id,
-                    )
-                    _log_end(o, began)
-                    ended, done = o.stop, o
-                    await self._ended(info.id, ended, o, said[-1] if said else "")
-                queue.put_nowait(event)
-        except Exception as exc:  # report, never leave the client hanging
-            log.exception("turn.failed", extra={"ms": round((time.perf_counter() - began) * 1000)})
-            queue.put_nowait(TurnFailed(f"{type(exc).__name__}: {exc}"))
-            raise
-        finally:
-            if ended is None:  # crashed or cancelled: nothing it started may outlive it
-                await self._ended(info.id, None)
-            queue.put_nowait(_END)
-            # The chat is free before the planner hears: it may start the next turn here.
-            self._release(info.id, asyncio.current_task())
-            if self.planner is not None:
-                try:
-                    await self.planner.turn_done(info.id, plan, done)
-                except Exception:  # a planner must never break the turn that ended
-                    log.exception("turn planner failed")
+                break
+            came.append((job.id, asked))
+        return came
+
+    def _joined(
+        self,
+        live: LiveTurn[ServiceEvent],
+        turn: uuid.UUID,
+        messages: Sequence[tuple[uuid.UUID, Asked]],
+    ) -> None:
+        """Say so where the turn is followed, and to whoever waited with the message itself."""
+        self._waiting[live.chat] -= len(messages)
+        for message, asked in messages:
+            waited = self._turns.pop(message, None)
+            for window in (live, waited):
+                if window is not None:
+                    window.put(Joined(message, turn, asked.text, tuple(asked.images)))
+            if waited is not None:
+                waited.end()
+        self._changed(live.chat)
+
+    def _steered(self, asked: Asked) -> Message:
+        note = " ".join(n for n in (asked.note, STEER_NOTE) if n)
+        return self._typed(replace(asked, note=note))
+
+    def _classified(self, prompt: list[Message], *, resume: bool) -> TaskKind:
+        task, why = classify(self.router.config, prompt)
+        log.info(
+            "turn.start",
+            extra={"task": task, "why": why, "messages": len(prompt), "resume": resume},
+        )
+        return task
+
+    async def _window(self, conversation_id: uuid.UUID) -> ContextWindow:
+        summaries = await self.store.compactions(conversation_id)
+        return ContextWindow(
+            self.router,
+            self.counter,
+            record=summaries[-1] if summaries else None,
+            store=self.outputs,
+            tools=self.registry.all(),
+        )
 
     async def _on_record(self, conversation_id: uuid.UUID, event: AgentEvent) -> None:
-        """A call the user's session rule lets through is on record before it runs (ADR 0049)."""
+        """A call the user's session rule lets through is on record before it runs (ADR 0049).
+        Every event also counts the steps running now (``stop_between_steps``)."""
+        self._acted(conversation_id, event)
         if not isinstance(event, SessionApproved):
             return
         request = event.request
@@ -929,25 +1555,42 @@ class ConversationService:
         tools: Sequence[ToolOutcome] = (),
         compactions: Sequence[Compaction] = (),
         pending: Sequence[ApprovalRequest] = (),
-        turn_id: str,
+        starting: Sequence[Starting] = (),
+        running: bool = False,
+        job: uuid.UUID,
+        ends: Ended | None = None,
+        taken: Collection[uuid.UUID] = (),
     ) -> None:
-        """Save what is new since this turn's last save (all of it, for most turns)."""
+        """Save what is new since this turn's last save. ``running``: the turn goes on;
+        ``ends``: how it ended, saved with its last words."""
         marked, used = saved.marked, saved.recalled
-        await self.store.save_turn(
+        new = len(messages) - saved.messages
+        held = await self.store.save_turn(
             conversation_id,
             messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
             brain_calls=calls[saved.calls :],
             tool_outcomes=[self._kept_outcome(o) for o in tools[saved.tools :]],
             pending=pending,
-            turn_id=turn_id,
+            job=job,
+            ends=ends,
+            taken=taken,
             # Which saved message someone other than the user wrote (counted within this save).
             marked=None if marked is None else (marked[0] - saved.messages, marked[1]),
             recalled=None if used is None else (used[0] - saved.messages, used[1]),
             compactions=compactions[saved.compactions :],
+            starting=starting,
+            running=running,
         )
         saved.messages, saved.calls, saved.tools = len(messages), len(calls), len(tools)
         saved.compactions, saved.marked, saved.recalled = len(compactions), None, None
-        if self.index is not None:  # the new turn becomes searchable in the background
+        saved.kept, saved.held = True, held
+        if (live := self._turns.get(job)) is not None:
+            live.saved(held)
+        if self.memory is not None:  # a memory forgotten while this turn ran leaves its save
+            await self.memory.tidy(conversation_id, new)
+        if self.people is not None:  # and so does a person or fact forgotten meanwhile
+            await self.people.tidy(conversation_id, new)
+        if self.index is not None and not running:  # searchable once it is whole
             self.index.wake()
 
     def unstored(self) -> Mapping[str, str]:
@@ -1014,9 +1657,31 @@ def _log_end(outcome: TurnOutcome, began: float) -> None:
     )
 
 
-async def _drain(queue: "asyncio.Queue[ServiceEvent | object]") -> AsyncGenerator[ServiceEvent]:
-    while (item := await queue.get()) is not _END:
-        yield item  # type: ignore[misc]  # everything but the sentinel is a ServiceEvent
+async def _answering(live: LiveTurn[ServiceEvent]) -> AsyncGenerator[ServiceEvent]:
+    """A turn's events for the one that asked for it."""
+    async for event in live.follow():
+        if not isinstance(event, Began):
+            yield event
+
+
+async def _over() -> AsyncGenerator[ServiceEvent]:
+    yield AlreadyAnswered()
+
+
+def _meta_of(asked: Asked) -> TurnMeta:
+    return TurnMeta(asked.timezone, asked.device, asked.received_at, asked.note)
+
+
+def _late_note(asked: Asked, job: Job) -> str | None:
+    """What the brain hears of a message that waited long (Enzo was off, or busy)."""
+    now = datetime.now(UTC)
+    if now - job.created_at < LATE:
+        return None
+    here = now.astimezone(zone(asked.timezone)).isoformat(timespec="minutes")
+    return (
+        f"Enzo could start on this message only now, at {here}: it waited while Enzo was off or "
+        "busy. Go by the time now, and say so if the wait changes the answer."
+    )
 
 
 def edits_note(edits: FileEdits) -> str:
@@ -1037,10 +1702,21 @@ def edits_note(edits: FileEdits) -> str:
     return note
 
 
-def _recalled(memory: Sequence[MemorySnippet], past: Sequence[PastExcerpt]) -> Recalled:
-    """The memories and chats left in the prompt, by id (ADR 0084)."""
+def _joined(*parts: str | None) -> str | None:
+    return "\n\n".join(p for p in parts if p) or None
+
+
+def _recalled(
+    memory: Sequence[MemorySnippet],
+    past: Sequence[PastExcerpt],
+    about: Sequence[Fact] = (),
+    always: str | None = None,
+) -> Recalled:
+    """The memories and chats left in the prompt, by id (ADR 0084): also those the message was
+    ``about`` that come with every message anyway."""
+    standing = [f.id for f in about if in_note(f, always)]
     return Recalled(
-        tuple(m.id for m in memory if m.id is not None),
+        (*standing, *(m.id for m in memory if m.id is not None)),
         tuple(dict.fromkeys(e.conversation_id for e in past if e.conversation_id)),
     )
 
@@ -1103,6 +1779,14 @@ def _turn_device(prompt: Sequence[Message]) -> str | None:
 def _safe_meta(value: str | None) -> str:
     cleaned = re.sub(r"[;\[\]]", " ", value).strip() if value else ""
     return cleaned or "unknown"
+
+
+def _heard(new: Sequence[str]) -> None:
+    """The steps from here on know the words that joined their turn, and so does work they
+    hand on."""
+    said_var.set("\n\n".join(filter(None, [said_var.get(), *new])))
+    if request := request_var.get():
+        request_var.set("\n\n".join([request, *new]))
 
 
 def _user_message(text: str, meta: TurnMeta, images: Sequence[ImagePart] = ()) -> Message:

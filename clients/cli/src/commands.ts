@@ -11,6 +11,7 @@ import {
   commandWords,
   contextLines,
   DEFAULT_NAME,
+  dailyLimitWords,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -60,6 +61,7 @@ import {
   TAVILY_MANUAL,
   type TrashClient,
   toolsWord,
+  typedLimit,
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -195,8 +197,8 @@ export interface CommandContext {
   signInWithTavily(): Promise<Reply>;
   /** Ask for the user's own Google client at the hidden prompt, then sign in with it. */
   ownGoogleSetup(): Reply;
-  /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
-  signInWithGitHub(): Promise<Reply>;
+  /** Sign in with GitHub in the browser. Shows the link itself, or the code to type. */
+  signInWithGitHub(code?: boolean): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
   pick(kind: PickerKind): void;
   /** Copy the last reply, or its last code block, to the clipboard. */
@@ -433,6 +435,7 @@ export function trashReply(chats: readonly { title: string | null }[]): Reply {
     ...lines,
     "Bring one back with /trash restore <number>.",
     "Delete one for good with /trash delete <number>, or all of them with /trash empty.",
+    "Deleting for good also removes the helpers and workflow runs that chat started.",
     "What Enzo made from a chat stays (memories, goals, tasks, Library files), as do backups.",
   ].join("\n");
 }
@@ -493,7 +496,15 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read", "google own", "google enzo", "github token", "tavily key"],
+    also: [
+      "chatgpt new",
+      "google read",
+      "google own",
+      "google enzo",
+      "github code",
+      "github token",
+      "tavily key",
+    ],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -515,15 +526,15 @@ export const COMMANDS: Record<string, Command> = {
         return ctx.signInWithGoogle("full");
       }
       const connections = await ctx.client.connections();
-      if (provider === "github" || provider === "github token") {
+      if (provider === "github" || provider === "github code" || provider === "github token") {
         const github = connections.find((c) => c.provider === "github");
         if (!github) {
           return error(
             `Unknown provider: github. Providers: ${connections.map((c) => c.provider).join(", ")}`,
           );
         }
-        if (provider === "github" && github.methods.includes("github")) {
-          return ctx.signInWithGitHub();
+        if (provider !== "github token" && github.methods.includes("github")) {
+          return ctx.signInWithGitHub(provider === "github code");
         }
         ctx.startLogin("github");
         const oauth = github.methods.includes("github")
@@ -718,9 +729,9 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/memory": {
-    usage: "/memory [import | sensitive [on|off] | quiet <n> | unquiet <n>]",
+    usage: "/memory [import | sensitive [on|off] | quiet <n> | unquiet <n> | always <n> [off]]",
     summary:
-      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out; quiet: keep one but never bring it up)",
+      "what Enzo remembers about you (import: bring it over from ChatGPT, Claude or Gemini; sensitive: keep health, beliefs and the like out; quiet: keep one but never bring it up; always: keep one in mind in every chat)",
     args: 1,
     optional: true,
     rest: true,
@@ -748,6 +759,18 @@ export const COMMANDS: Record<string, Command> = {
         return verb === "quiet"
           ? `Memory #${number} is quiet: Enzo keeps it but will not bring it up. /memory unquiet ${number} undoes it.`
           : `Memory #${number} is not quiet: Enzo may bring it up again.`;
+      }
+      const always = /^always(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(arg);
+      if (always) {
+        const [, number, off] = always;
+        if (!number || !/^\d+$/.test(number) || Number(number) < 1 || (off && off !== "off")) {
+          return error("Usage: /memory always <number>, or /memory always <number> off");
+        }
+        // The user's own choice (ADR 0121): Enzo can add one itself, never take one off.
+        await ctx.client.setMemoryAlways(Number(number), !off);
+        return off
+          ? `Memory #${number} now comes along only when you talk about it. /memory always ${number} undoes it.`
+          : `Enzo keeps memory #${number} in mind in every chat. /memory always ${number} off undoes it.`;
       }
       const found = /^import(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/.exec(arg);
       if (!found) return error(`Usage: ${COMMANDS["/memory"]?.usage}`);
@@ -1061,10 +1084,20 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/usage": {
-    usage: "/usage",
-    summary: "what Enzo spent on models: today, this week, by model and chat",
-    args: 0,
-    async run(ctx) {
+    usage: "/usage [limit <dollars>|off]",
+    summary: "what Enzo spent on models, and the daily limit where it pauses and asks",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [word, amount, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      if (word) {
+        const to = word === "limit" && !extra.length ? typedLimit(amount ?? "") : undefined;
+        if (to === undefined)
+          return error("Usage: /usage limit <dollars> (0 to 1000), or /usage limit off");
+        const set = await ctx.client.setDailyLimit?.(to);
+        return set ? dailyLimitWords(set) : error("This Enzo has no daily limit yet.");
+      }
       return spendingReply(await ctx.client.spending(localZone() ?? "UTC"));
     },
   },
@@ -1611,6 +1644,14 @@ export function finishWords(name: string, url: string): string {
   return `Finish signing in with ${name} in your browser (Esc cancels). If no page opened, go to:\n${url}`;
 }
 
+/** GitHub's own page, and the way on when this computer has no browser that can come back. */
+export function gitHubWords(url: string): string {
+  return `${finishWords("GitHub", url)}\nNo browser on this computer? Press Esc, then: /login github code`;
+}
+
+/** Whether the terminal is on another computer than the user's browser: GitHub can't come back. */
+export const farFromBrowser = (): boolean => Boolean(process.env.SSH_CONNECTION);
+
 /** GitHub's code and link while the user signs in, each on a line of its own. */
 export function codeWords(code: string, url: string): string {
   return `Enter this code on GitHub (Esc cancels):\n${code}\nAt:\n${url}\nIf your browser did not open, go to the link above.`;
@@ -1695,6 +1736,10 @@ export const MEMORY_KINDS: [Remembered["kind"], string][] = [
 /** A memory as one line: "Priya: Sister, lives in Austin." */
 export const memoryLine = (m: Remembered) => (m.about ? `${m.about}: ${m.text}` : m.text);
 
+/** Where it came from, and how Enzo uses it: "  you said, 20 Nov 2026 · always in mind · #3". */
+const memoryFrom = (m: Remembered) =>
+  `  ${m.source}${m.quiet ? " · quiet" : ""}${m.always ? " · always in mind" : ""} · #${m.id}`;
+
 /** What /memory shows: each memory under its kind, with where it came from (spec §15.2). */
 export function memoryReply({ memories, file, search }: MemoryList): Reply {
   // The path on a line of its own: a terminal wraps it at a "/" otherwise (#56).
@@ -1714,13 +1759,16 @@ export function memoryReply({ memories, file, search }: MemoryList): Reply {
     if (lines.length > 0) lines.push("");
     lines.push(heading);
     for (const m of group) {
-      lines.push(`• ${memoryLine(m)}`, `  ${m.source}${m.quiet ? " · quiet" : ""} · #${m.id}`);
+      lines.push(`• ${memoryLine(m)}`, memoryFrom(m));
     }
   }
   lines.push(
     "",
     "To change one, just tell Enzo. /forget removes one.",
     "/memory quiet <number> keeps one but never brings it up; /memory unquiet <number> undoes it.",
+    ...(memories.some((m) => m.always)
+      ? ["“Always in mind” goes with every message: /memory always <number> off stops it."]
+      : []),
     ...copy,
     ...meaning,
   );

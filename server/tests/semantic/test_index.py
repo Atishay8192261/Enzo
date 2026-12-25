@@ -22,7 +22,7 @@ from enzo.semantic.index import SOURCES, fuse
 from enzo.store.repository import Store
 from enzo.store.schema import ChunkRow
 from enzo.tools.stored import OutputStore
-from tests.semantic.embedders import ConceptEmbedder
+from tests.semantic.embedders import TUNING, ConceptEmbedder
 
 
 @pytest.fixture
@@ -92,6 +92,28 @@ async def test_a_similar_but_different_topic_is_not_confused(memory: Memory) -> 
     # The brain's own search is broader, and still puts the right one first.
     both = await memory.search("Book me a plane ticket, where do I like to sit?")
     assert [f.id for f in both] == [plane.id, stage.id]
+
+
+async def test_a_message_about_the_users_own_life_reaches_further(memory: Memory) -> None:
+    """An everyday ask rarely names the memory it needs ("what should I cook when my sister
+    visits?" never says peanuts): a looser match comes with it when the message speaks of the
+    user, and only then."""
+    peanuts = await memory.remember(
+        "Peanuts make Ana ill; she drives a car, likes the theatre and wears a jacket.",
+        kind="person",
+    )
+    asked = "What should I cook when my sister visits on Sunday?"
+    (hit,) = await _near(memory, asked)
+    assert TUNING.search_floor <= hit < TUNING.memory_floor  # the case the test is about
+    assert [f.id for f in await memory.recall(asked)] == [peanuts.id]
+    assert await memory.recall("What do people cook when a sister visits on Sunday?") == []
+
+
+async def _near(memory: Memory, asked: str) -> list[float]:
+    index = memory._index
+    assert index is not None
+    hits = await index.find(asked, sources={"memory"}, limit=5, mode="search")
+    return [h.similarity for h in hits if h.similarity is not None]
 
 
 async def test_an_unrelated_message_recalls_nothing(memory: Memory) -> None:
@@ -539,3 +561,15 @@ async def test_a_turn_chunk_that_no_longer_matches_its_chat_is_dropped(
     async with store.engine.begin() as conn:  # the index says something the chat never did
         await conn.execute(text("UPDATE chunks SET text = 'User: Find me ramen\nEnzo: Nothing.'"))
     assert await index.find("ramen noodles", sources={"turn"}, limit=3, mode="search") == []
+
+
+async def test_a_turn_still_running_is_not_indexed_yet(store: Store, index: SemanticIndex) -> None:
+    """Its message is saved before the model is asked (ADR 0116): a search the model makes in
+    that turn would find the question itself."""
+    chat = await store.create_conversation()
+    await store.save_turn(chat, messages=[Message.user("a hotel in Rome")], running=True)
+    await index.sync()
+    assert await chunks(store) == []
+    await store.save_turn(chat, messages=[Message.assistant("Here is one.")])
+    await index.sync()
+    assert len(await chunks(store)) == 1

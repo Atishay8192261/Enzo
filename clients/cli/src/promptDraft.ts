@@ -57,7 +57,7 @@ export function restoreDraft(input: TextareaRenderable, waiting: Queued) {
   const pastes: Paste[] = [];
   const images: Attachment[] = [];
   for (const part of waiting) {
-    if (!part.text) continue;
+    if (!part.text && part.images.length === 0) continue;
     if (text) text += "\n\n";
     const from: typeof marks = [
       ...part.chosen.map(({ at, path }) => ({ at, mark: { kind: "file" as const, path } })),
@@ -66,18 +66,21 @@ export function restoreDraft(input: TextareaRenderable, waiting: Queued) {
         mark: { kind: "paste" as const, tag, text },
       })),
     ];
-    for (const { image, placeholder } of part.images) {
-      if (placeholder) {
-        from.push({
-          at: placeholder.at,
-          mark: { kind: "image", tag: placeholder.tag, image },
-        });
+    let words = part.text;
+    for (const [n, { image, placeholder }] of part.images.entries()) {
+      // Written in another window, a message knows its images only by their order.
+      const tag = placeholder?.tag ?? `[Image ${n + 1}]`;
+      let at = placeholder?.at ?? words.indexOf(tag);
+      if (at < 0) {
+        words += words ? ` ${tag}` : tag;
+        at = words.length - tag.length;
       }
+      from.push({ at, mark: { kind: "image", tag, image } });
     }
     from.sort((a, b) => a.at - b.at);
     let end = 0;
     for (const { at, mark } of from) {
-      text += part.text.slice(end, at);
+      text += words.slice(end, at);
       end = at + token(mark).length;
       if (mark.kind === "image") {
         mark.tag = nextTag(images);
@@ -89,7 +92,7 @@ export function restoreDraft(input: TextareaRenderable, waiting: Queued) {
       marks.push({ at: text.length, mark });
       text += token(mark);
     }
-    text += part.text.slice(end);
+    text += words.slice(end);
   }
   input.setText(text);
   for (const { at, mark } of marks) markAt(input, at, mark);

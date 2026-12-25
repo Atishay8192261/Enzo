@@ -57,8 +57,8 @@ class Briefs:
 
     async def settle(self) -> None:
         """Wait for the briefs started so far (tests)."""
-        while self._runs:
-            await asyncio.gather(*list(self._runs), return_exceptions=True)
+        while self._runs:  # wait, not gather: that never yields once all are done, and spins
+            await asyncio.wait(self._runs)
 
     async def stop(self) -> None:
         for run in list(self._runs):

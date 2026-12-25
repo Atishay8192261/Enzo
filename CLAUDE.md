@@ -259,7 +259,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   framing rides in `TurnMeta.note` (context part), so clients show only the instruction. `job_var` tells
   `finish_task` which task is running. A task is claimed only while `running_since` is null.
 - Bun's default 5 s test timeout kills a slow test but leaves it running, which breaks the tests after it:
-  `clients/cli/bunfig.toml` sets 20 s. Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
+  the `test` script passes
+  `--timeout 20000` (Bun 1.4 ignores a `timeout` in `bunfig.toml`). Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
 - React reuses a component at the same spot: dialogs get `key={kind}`, or a typed filter carries over.
 - Tree-sitter code highlighting fails inside `bun test` (it warns and falls back) but works from source and
   in compiled binaries.
@@ -317,6 +318,16 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   "stopped". `service.stop` is async; `ConversationService` hooks (`turn_ended`, `moved_on`, `stop`) end what a turn
   left running. Browser tests use a real Chrome/Edge/Chromium (or `ENZO_BROWSER_PATH`) and `tests/browser/shop.py`;
   with `CI` set and no browser they fail, never skip.
+- At most once (ADR 0116, migration 0044): a call is on record (`started_calls`) before it runs; cut off, it is `unknown` and
+  never repeated by Enzo unless its tool is marked `reads=True`. A new tool that only looks something up gets that mark, one
+  that changes anything does not. `enzo.agent.unfinished.settle` closes a cut turn; `service.recover()` runs first at a start.
+  A test that leaves a rig working ends with `idle()`; closing waits for turns to be written down (`service.close`).
+- The saved line (ADR 0117, migration 0045, `enzo.store.turns`): every message and job is a row in `turns` before anything is
+  done with it; `turns.id` is the turn id everywhere. `service.send` never refuses a second message, it waits. The answer to
+  the last open card starts its turn on the server. At a start `recover()` settles, then `go_on()` runs what waited, last.
+  The user's message joins a running turn after its step (`enzo.steer`): a turn starts at `turn_starts`, not at each user message.
+  Apps: `LiveChat` (`clients/chat/src/live.ts`) keeps a window in step (one stream on screen, `chat` events, messages kept until
+  the 200); tests play Enzo with `FakeLine` (`@enzo/chat/testing`).
 - Tools that send text to third parties declare `outbound` (Outgoing: message/field/search/address); MCP servers use `McpServer.outbound` and `Ready(sends=…)` for text outside the arguments; the loop checks them in `_gate`. Privacy tests share one database: the `rules` fixture in `tests/privacy/conftest.py` clears rules; avoid names other tests remember.
 - Tests set `ENZO_EMBEDDINGS=off` (conftest) so no gateway downloads the model; real-model tests need `ENZO_TEST_MODEL_DIR`. pgvector here is 0.6.0, bundled 0.8.7: use only the `vector` type and exact `<=>`. onnxruntime has no type information (mypy override). Dev Postgres needs `postgresql-16-pgvector`.
 - `ConceptEmbedder` splits words at digits and hashes unknown ones onto 64 spare dimensions: a random test word
@@ -354,6 +365,15 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   a test checks only its own (record what `harness.throwaway_database` yields).
 - Files a turn makes go with its reply (ADR 0038): `Tool.delivers`; `enzo.agent.delivery` reads them from the transcript;
   `done.files` is empty while waiting for approval; `GET /files/{path}` serves only the Enzo folder, as an attachment.
+- Boxes (`enzo.boxes`, ADR 0118): every command runs boxed (Landlock + seccomp by ctypes, Seatbelt), one folder per box under
+  `<state>/boxes`. `reach.py` says what a command may touch (hidden files are closed by themselves: a new tool folder goes in
+  `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
+  Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
+  Tests that must reach something real pass `Space(..., outside_sandbox=True)`.
+- The line for commands (`boxes/line.py`, ADR 0118): `Tool.line` waits for a place before the tool's time limit starts; the step's
+  own words change with a `tool_label` event (`StepSays`). `boxes/limits.py` stops a command that takes too much memory or disk.
+  On macOS never call psutil's `memory_full_info` on another program: the call can hang for good. Use `proc_pid_rusage`.
+  A tool that runs the user's commands needs `line=boxes.line.place`. One command of a turn runs at a time: a test that needs two sets `turn_var`.
 - `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or
   keys); under a keeper (`enzo.boxes.keeper`, stdlib only) that stops all it started at the end, on timeout or stop, and when
   Enzo dies (its lifeline pipe closes). Its result starts with `made` (files new or changed
@@ -799,8 +819,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   target) and Enzo's suggestions with why (the coach's playbooks), open until started (a new chat with it in the box) or
   dismissed (never suggested again); one main chat (`/main`, `/pin`, web "Main"), first in `/chats`; fresh starts stay.
 - [x] Features from other agents (Atishay 2026-12-05, `docs/research/agent-features-2026-12.md`, ADR 0060): `/name words`
-  runs a playbook (its steps sent with the message), and a message sent while Enzo works waits and goes next (↑/Edit
-  takes it back, Esc/Send now stops and sends).
+  runs a playbook (its steps sent with the message), and a message sent while Enzo works is never lost (now ADR 0117:
+  Enter adds it to the job, Send later/ctrl+s waits; the waiting list is edited, moved and removed from any window).
 - [x] About you (EZ-04, ADR 0061): standing instructions in `~/.config/enzo/about.md` (`/about`, web Settings → About you),
   sent with every message in the developer message, never lifting approvals; secrets refused. Claude builds EZ-01, 07, 13, 09
   next.
@@ -891,7 +911,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   Connect pill that signs in to the service's own server (ADR 0098) and shows the usual preview before Add. Slack,
   Asana and Home Assistant wait for hand-registered clients or client id documents.
 - [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
-  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_session` cookie (a 30-day session, never
+  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_session_<port>` cookie (the port in the name, #434) (a 30-day session, never
   the token: decision 7). Enzo's own programs read it
   (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
   (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server` requires it too (`scripts/dev.sh` passes it on); tests: no token.

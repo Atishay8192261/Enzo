@@ -28,9 +28,16 @@ Enzo remembers what you tell it about yourself so it can help, including persona
 beliefs or money you owe. The first time it keeps one of those, it tells you. These memories stay on the computer
 that runs Enzo, and Enzo never puts them in an email, form, post or search unless you ask it to. You can see every
 memory with `/memory` or in the web app under Settings, Memories. Delete any memory in Settings > Memories, or
-with `/forget`. Chats where you said it still show your words until you delete them, and backups made before still
-hold it. Chats where Enzo used it may also still hold its words. The database keeps deleted text on disk until it
-reuses the space. `/memory sensitive on` stops Enzo keeping these topics at all.
+with `/forget`. Deleting a memory also takes its words out of every chat where Enzo used it: the memory note sent
+with your message and the results of Enzo's memory tools. What you typed yourself stays until you delete the chat,
+and Enzo's own replies, its summaries of long chats and chat search keep what they already said. Backups made
+before still hold it. That includes the ones Enzo makes by itself once a day, in `~/Enzo-backups/automatic`: three
+newer ones replace them, or delete them yourself. The database keeps deleted text on disk until it reuses the space.
+Forgetting a person, or one fact about them, works the same way. `/memory sensitive on` stops Enzo keeping these topics at all.
+
+What could hurt you if Enzo forgot it (an allergy, a medical need, what you never eat), and the same for people you told
+it about, goes to the AI model you chose with every message, so it is never missed. The list in Settings, Memories marks
+your own facts "always in mind", and "Not always" there stops it for one.
 
 What you give Enzo (what you type, upload or let it read) is yours to decide. Enzo does not scan your pictures or
 files for private details before using them.
@@ -80,7 +87,15 @@ notification relay, never the content of your email, events or chats.
 - `/logout google` (or Accounts, Google, Disconnect or Sign out in the web app) removes Enzo's Google tokens and asks
   Google to end Enzo's access. You can also remove Enzo at <https://myaccount.google.com/connections>.
 - What Enzo read from Google for an answer stays with that chat, on your computer. Deleting a chat moves it to Enzo's
-  trash; its text stays in the database until you delete Enzo's folders.
+  trash, where you can bring it back. Delete forever (Settings > Deleted chats in the web app, or `/trash delete` and
+  `/trash empty`) then removes for good: the chat's messages, its steps and approvals, its summaries, what Enzo kept
+  from it to search, its long texts on disk, pictures no other chat shows, the prompts of pictures Enzo made in it,
+  and the helpers and workflow runs that only that chat started, with their own chats. A helper or run still working
+  stops first, after any step it already began.
+- What stays after Delete forever: memories, people, goals, scheduled tasks, watches, ideas, tracked items, Home
+  panels, Library files, privacy rules you set in it for every chat, what Enzo spent, a workflow run that a
+  scheduled task started, a helper that another chat still uses, and pictures that anything that stays still names.
+  Backups made before still hold the chat, and the database keeps deleted text on disk until it reuses the space.
 - `/memory`, `/people` and the web app let you see and delete what Enzo remembers.
 - Uninstalling Enzo and deleting its folders (`~/.local/share/enzo`, `~/.local/state/enzo`, `~/.config/enzo` and your
   files in `~/Enzo`) removes everything it stored.

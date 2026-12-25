@@ -26,27 +26,27 @@ async def _helpers_end_with_their_test(store: Store) -> AsyncIterator[None]:
 
 async def test_a_reply_counts_until_it_is_saved(store: Store, tmp_path: Path) -> None:
     r = Rig(store, tmp_path)
-    service = r.helpers.service
+    held = asyncio.create_task(asyncio.sleep(60))
     chat = await store.create_conversation()
     async with r.client() as client:
         assert (await client.get("/working")).json() == {"jobs": 0}
-        service._claimed.add(chat)  # a turn is being set up
+        r.helpers.service._running[chat] = held  # a turn is being set up
         assert (await client.get("/working")).json() == {"jobs": 1}
+    held.cancel()
 
 
 async def test_the_users_message_that_waits_for_a_turn_counts_too(store: Store) -> None:
     r = rig(store, {"REVIEW": [Message.assistant("Reviewed."), Message.assistant("And yours.")]})
     held = r.brain.hold("REVIEW", 1)
     chat = await store.create_conversation()
-    await r.service.send(chat, "REVIEW", background=True)
+    await r.service.send(chat, "REVIEW", origin="schedule")
     await r.until(lambda: r.brain.asked["REVIEW"] == 1)
     waits = asyncio.create_task(r.service.send(chat, "mine"))
     await r.until(lambda: r.service._waiting[chat] == 1)
     assert r.service.working() == 1  # one chat is at work
     held.set()
     await waits
-    await r.service.wait_idle(chat)
-    assert r.service.working() == 0
+    await r.until(lambda: r.service.working() == 0)
 
 
 class NothingDue(Schedule):

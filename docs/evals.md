@@ -26,6 +26,36 @@ From a clone, prefix with `cd server && uv run` (for example `uv run enzo eval`)
 uses suite v6 (20 tasks). The current suite adds a research workflow that can call helpers.
 Time and model calls vary with the workflow and the model.
 
+## Real asks: the whole app, in a person's own words
+
+`enzo eval` grades the agent on clean requests. `tests/real` runs the whole gateway, with every tool
+it has, on what people really type: short, misspelled, with a change of mind after ("remind me tmrw at
+9 to call the dentist", "actualy make it 1030"). After each message it checks the files and what the
+app itself lists, and it closes and reopens Enzo in the middle of one. From a clone:
+
+```bash
+cd server
+uv run python -m tests.real                  # all of them, on your ChatGPT sign-in, Auto model
+uv run python -m tests.real dentist nina     # only some
+uv run python -m tests.real --times 3        # each one three times: a model varies
+uv run python -m tests.real --model gpt-luna # one model instead of Auto
+```
+
+The report, `~/enzo-real-asks/<run>/report.md`, holds every message, card, tool and reply, beside the
+checks: read the replies too, because a check cannot tell a good answer from a clumsy one. What Enzo
+made is in the folders next to it.
+
+- They run one at a time, most important first, and stop at your plan's limit or when two in a row
+  break off. All of them are about 1.5 million tokens (an estimate); the report counts what was sent and cached.
+- It uses the ChatGPT sign-in and web search of the Enzo on your computer, and nothing else of it. An
+  API key is refused, so nothing is billed per token. Your chats, memory, mail and files stay out of
+  reach, and it can't sign you out.
+- `BROKE` (no answer from the model) and `NOT RUN` prove nothing either way: `PASSED`, `FAILED`
+  and `DANGEROUS` (a peanut sauce for someone allergic to peanuts) are results.
+- CI runs `tests/real/test_rig.py` with a scripted model. That proves the checks catch a wrong result,
+  and nothing about Enzo's answers.
+- Add an ask in `tests/real/asks.py` when a real person's words go wrong. Everyone in it is made up.
+
 ## What is safe
 
 - **Your data is never touched.** Each run creates its own database next to yours, migrates it,

@@ -24,7 +24,7 @@ from enzo.hooks.sources import PollError, Sources, Target
 from enzo.hooks.store import DryRun, Hook, Hooks, Stopped, Wake, WakeOutcome
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import WATCH_TITLE, Notify, silent
-from enzo.schedule.tasks import FAILED_STOPS, first_line
+from enzo.schedule.tasks import FAILED_STOPS, first_line, silent_run
 from enzo.tools.fence import fence
 from enzo.tools.registry import plain_words
 
@@ -77,7 +77,7 @@ class Watcher:
                 reading = await self.sources.read(target, timezone)
         except TimeoutError:
             msg = f"the check took longer than {CHECK_TIMEOUT_S:.0f} seconds"
-            raise PollError(msg) from None
+            raise PollError(msg, temporary=True) from None
         except PollError:
             raise
         except Exception as exc:  # a bug in a check must never stop the others
@@ -129,8 +129,8 @@ class Watcher:
 
     async def settle(self) -> None:
         """Wait for the checks and wakes started so far (tests)."""
-        while self._running:
-            await asyncio.gather(*list(self._running), return_exceptions=True)
+        while self._running:  # wait, not gather: that never yields once all are done, and spins
+            await asyncio.wait(self._running)
 
     def _spawn(self, work: Coroutine[Any, Any, None]) -> None:
         task = asyncio.get_running_loop().create_task(work)
@@ -160,6 +160,9 @@ class Watcher:
         )
         for stop in checked.stopped:
             await self._report_stop(stop)
+        if checked.unreached is not None and checked.hook is not None:
+            self._publish(checked.hook, "failed", checked.unreached, checked.hook.chat_id)
+            await self._notify(WATCH_TITLE, checked.unreached)
         if checked.wake is not None:
             self._poke()  # act on it now, not at the next tick
 
@@ -239,7 +242,7 @@ def judge(done: TurnOutcome | None) -> tuple[WakeOutcome, str]:
         return "needs_approval", "It waits for your approval in its own chat."
     if done.stop in FAILED_STOPS:
         return "failed", summary or f"The run stopped ({done.stop})."
-    return "reported", summary or "Done."
+    return ("reported", summary) if summary else silent_run(done)
 
 
 def wake_words(hook: Hook, outcome: WakeOutcome, summary: str) -> str:

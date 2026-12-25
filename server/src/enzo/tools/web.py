@@ -66,8 +66,10 @@ type AccountSearch = Callable[["SearchParams"], Awaitable["SearchResults | None"
 class WebToolError(Exception):
     """A plain-language failure the brain can relay. Never claims the site itself is down."""
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
+    def __init__(self, message: str, *, status: int | None = None, unreached: bool = False) -> None:
         super().__init__(message)
+        #: Nobody answered (no internet, no such host, a timeout): it says nothing about the page.
+        self.unreached = unreached
         #: The site's HTTP status when it answered with an error (a watch stops on 429, §8.3).
         self.status = status
 
@@ -153,6 +155,7 @@ def web_tools(
         # The query leaves the computer: private details in it ask first (§12.5, ADR 0029).
         summary=lambda p: f"Search the web for “{plain_words(p.query, 160)}”",
         outbound=lambda p: [Outgoing(p.query, "search")],
+        reads=True,
     )
     async def web_search(params: SearchParams) -> SearchResults:
         account = tavily_account()
@@ -173,6 +176,7 @@ def web_tools(
         summary=lambda p: f"Open {plain_words(p.url, 200)} to read it",
         outbound=lambda p: [Outgoing(address_words(p.url), "address")],
         address=lambda p: p.url,
+        reads=True,
     )
     async def read_page(params: ReadParams) -> Page:
         return await fetch_page(params, http=http)
@@ -299,7 +303,7 @@ async def fetch_body(
                 raise WebToolError(msg) from exc
             reason = type(exc).__name__
             msg = f"could not fetch {url} ({reason}); this fetch failed, the site may be fine"
-            raise WebToolError(msg) from exc
+            raise WebToolError(msg, unreached=True) from exc
         try:
             if response.is_redirect and "location" in response.headers:
                 url = urljoin(url, response.headers["location"])
@@ -343,7 +347,7 @@ async def check_public(url: str) -> None:
         if _proxied(host):
             return  # the proxy resolves it (see docstring)
         msg = f"could not find the address of {host}; this fetch failed"
-        raise WebToolError(msg)
+        raise WebToolError(msg, unreached=True)
     if private:
         where = ", ".join(private)
         msg = f"{host} points inside a private network ({where}); Enzo does not read those"

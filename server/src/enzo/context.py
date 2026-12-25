@@ -34,10 +34,6 @@ approved_var: ContextVar[bool | None] = ContextVar("enzo_approved", default=None
 outside_var: ContextVar[bool] = ContextVar("enzo_outside", default=False)
 
 
-def new_turn_id() -> str:
-    return f"t_{uuid.uuid4().hex[:12]}"
-
-
 def current_conversation() -> uuid.UUID | None:
     value = conversation_var.get()
     return uuid.UUID(value) if value else None
@@ -57,7 +53,15 @@ class ComputerInUse:
     app: str | None
 
 
-type Notice = BrowserInUse | ComputerInUse
+@dataclass(frozen=True, slots=True)
+class StepSays:
+    """A running step's line in the chat now reads ``label`` (it waits in line, ADR 0118)."""
+
+    call_id: str
+    label: str
+
+
+type Notice = BrowserInUse | ComputerInUse | StepSays
 
 #: Sends a live notice to the chat whose run this is, beside the turn's own events (the "Enzo is
 #: using your browser" sign). Set per run by the conversation service; None outside a run.
