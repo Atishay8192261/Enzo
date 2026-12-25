@@ -99,6 +99,7 @@ def idea_tools(ideas: Ideas) -> list[Tool]:  # type: ignore[type-arg]
         name="list_ideas",
         description="List the user's open ideas with their numbers (and, if asked, closed ones).",
         activity=lambda _p: "Looking at your ideas",
+        reads=True,
     )
     async def list_ideas(p: ListParams) -> IdeaList:
         found = await ideas.open()

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import text
 
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, RateLimitError, ToolCall
@@ -112,6 +113,33 @@ async def test_a_run_cut_short_by_a_restart_is_recorded_and_the_next_runs(
     assert (ended.job.id, ended.outcome) == (tid, "failed")
     (again,) = await restarted.claim_tasks(la(21, 9))
     assert again.run == 2
+
+
+async def test_a_run_cut_short_says_what_is_not_known(schedule: Schedule, store: Store) -> None:
+    tid = await task(schedule)
+    chat = await store.create_conversation()
+    await schedule.set_chat(tid, chat)
+    await schedule.claim_tasks(la(21, 8))
+    words = "Enzo was cut off while it was doing this: “Send it”."
+    (ended,) = await Schedule(store.engine).recover(la(21, 8, 30), {chat: words})
+    async with store.engine.connect() as conn:
+        said = await conn.scalar(
+            text("SELECT text FROM job_runs WHERE id = :i"), {"i": ended.run_id}
+        )
+    assert said == words
+
+
+async def test_a_last_run_cut_short_does_not_promise_another(
+    schedule: Schedule, store: Store
+) -> None:
+    await task(schedule)
+    await schedule.claim_tasks(la(21, 8))
+    (ended,) = await Schedule(store.engine).recover(la(21, 8, 30))
+    async with store.engine.connect() as conn:
+        said = await conn.scalar(
+            text("SELECT text FROM job_runs WHERE id = :i"), {"i": ended.run_id}
+        )
+    assert said == "Enzo stopped while this run was going, and it was the last one."
 
 
 # Judging a run, and what the brain is told.
