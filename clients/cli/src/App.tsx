@@ -37,6 +37,7 @@ import {
   type PlaybooksClient,
   type PrivacyClient,
   type ProjectsClient,
+  popular,
   type QuietClient,
   queuedText,
   type RunningLine,
@@ -1356,14 +1357,17 @@ export function App({
   /** Sign in to a server the user is adding (ADR 0098), then show its tools like a key would. */
   const signInConnector = async (spec: ConnectorSpec, card: CardHandle): Promise<Reply> => {
     card.show(`Opening your browser to sign in to ${spec.name}…`);
+    // A service Enzo offers is added once signed in (ADR 0120); any other shows its tools first.
+    const offered = popular(spec.name)?.url === spec.url;
     const result = await cancellable((signal) =>
-      signInToConnector(client, () => client.startConnectorSignIn(spec), {
+      signInToConnector(client, () => client.startConnectorSignIn(spec, { add: offered }), {
         signal,
         open: openUrl,
         waiting: (url) => card.show(signInWords(spec.name, url, tipFor(spec.url))),
       }),
     );
     if (!result.ok) return notSignedIn(result);
+    if (result.added) return result.added.text;
     if (!result.preview) return { text: "The server did not list its tools.", error: true };
     const about = previewReply(result.preview);
     adding.current = {

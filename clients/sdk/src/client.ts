@@ -851,6 +851,8 @@ export interface ConnectorSignInStatus {
   message: string | null;
   /** Once connected (a new server): its tools, for the user to confirm the reads. */
   preview: ConnectorPreview | null;
+  /** The connector, when it was added at once: a service Enzo offers (ADR 0120). */
+  added?: Connector | null;
 }
 
 /** One of a server's tools, as the user is shown it. */
@@ -2113,9 +2115,19 @@ export class GatewayClient {
     return this.#json("POST", `/connectors/${enc(name)}/check`) as Promise<Connector>;
   }
 
-  /** Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. */
-  startConnectorSignIn(spec: ConnectorSpec): Promise<ConnectorSignInStart> {
-    return this.#json("POST", "/connectors/sign-in", spec) as Promise<ConnectorSignInStart>;
+  /**
+   * Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. `add`:
+   * Connect was pressed for a service Enzo offers, so it is added once signed in (ADR 0120).
+   */
+  startConnectorSignIn(
+    spec: ConnectorSpec,
+    { add = false }: { add?: boolean } = {},
+  ): Promise<ConnectorSignInStart> {
+    return this.#json(
+      "POST",
+      "/connectors/sign-in",
+      add ? { ...spec, add } : spec,
+    ) as Promise<ConnectorSignInStart>;
   }
 
   /** Sign in again to a saved server whose sign-in ran out (what `/connectors check` does). */
