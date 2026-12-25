@@ -3,11 +3,14 @@ there instead, and the person's other accounts stay out of reach. It says nothin
 answers: only ``python -m tests.real`` on a real sign-in does."""
 
 import json
-from collections.abc import Iterator
+import threading
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from enzo.accounts.check import check_api_key
@@ -16,12 +19,37 @@ from enzo.accounts.store import ApiKeyCredential, CredentialStore
 from enzo.accounts.vault import EncryptedFileVault
 from enzo.brain.config import load_config
 from enzo.gateway.connections import SERVICES
+from enzo.schedule.runner import Runner
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
-from tests.real.asks import ASKS, Ask, Restart, Say
-from tests.real.run import Moment, Result, SharedStore, SharedVault, report, run_ask, why_stop
-from tests.real.seen import asked_first, file_has, never_serves, one_job, says, served
+from tests.real import fake_gemini
+from tests.real.all import BY_ID, TESTS, score, verdict
+from tests.real.areas import EVERY_ASK
+from tests.real.areas.connectors import ADD
+from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait, tomorrow
+from tests.real.features import NEEDS, everything
+from tests.real.gemini import Meter, told
+from tests.real.google import finds, inbox, refuses
+from tests.real.pulls import MUST, PULLS
+from tests.real.run import Moment, Result, report, run_ask, why_stop
+from tests.real.seen import (
+    ZONE,
+    asked_first,
+    came,
+    file_has,
+    in_calendar,
+    in_drive,
+    mailed,
+    never_serves,
+    notified,
+    one_job,
+    says,
+    sent,
+    served,
+    used,
+)
+from tests.real.signin import SharedStore, SharedVault
 
 
 @pytest.fixture
@@ -42,12 +70,27 @@ def own(tmp_path: Path) -> CredentialStore:
     return store
 
 
+def _look_often(patch: pytest.MonkeyPatch) -> None:
+    """Enzo looks at the clock every 30 s; here, twice a second."""
+    defaults = Runner.__init__.__kwdefaults__
+    assert defaults is not None
+    patch.setitem(defaults, "tick_s", 0.5)
+
+
 def tool(name: str, **arguments: object) -> str:
     return f"tool {name} {json.dumps(arguments)}"
 
 
-async def ask(
-    steps: tuple[Say | Restart, ...], tmp: Path, url: str, own: CredentialStore
+async def ask(  # noqa: PLR0913 - what an ask can need
+    steps: tuple[Step, ...],
+    tmp: Path,
+    url: str,
+    own: CredentialStore,
+    site: Mapping[str, str] | None = None,
+    *,
+    service: bool = False,
+    google: str = "",
+    search: str = "",
 ) -> Result:
     shared = SharedStore(SharedVault(own.vault), tmp / "connections.json")
     with model.serve() as provider:
@@ -57,7 +100,15 @@ async def ask(
         brains.write_text(shipped.replace(key, f'{key}base_url = "{provider}"\n'))
         config = load_config(brains)
         return await run_ask(
-            Ask("rig", steps, files={"old.md": "Old words.\n"}),
+            Ask(
+                "rig",
+                steps,
+                files={"old.md": "Old words.\n"},
+                site=site or {},
+                service=service,
+                google=google,
+                search=search,
+            ),
             own=tmp / "own",
             database_url=url,
             accounts=lambda: AccountsService(config, shared, check_api_key, services=SERVICES),
@@ -91,6 +142,195 @@ async def test_a_right_result_passes_across_cards_and_a_restart(
     assert "REAL AI" not in text
 
 
+async def test_the_day_comes_with_nobody_typing(
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _look_often(monkeypatch)
+    result = await ask(
+        (
+            Say(tool("remind", text="Feed the cat", at="2030-01-05T08:00", repeat="daily")),
+            Later((came("cat", late=False), notified("cat"))),
+            InApp("pauses it", "POST", "/scheduled/{job}/pause"),
+            Later((came("cat"),), status="paused", seconds=3, stays=True),
+            InApp("resumes it", "POST", "/scheduled/{job}/resume"),
+            Later((came("cat", times=2, late=True),), ago=300, closed=True),
+            Change({"old.md": "New words.\n"}),
+            Wait((file_has("old.md", "new words"), notified("cat", times=2))),
+        ),
+        tmp_path,
+        database,
+        own,
+    )
+    assert result.broke is None
+    assert result.status == "PASSED", [m.musts for m in result.moments]
+    assert {"tool_calls", "brain_calls", "messages"} <= result.trace.keys()
+
+
+async def test_a_watch_sees_the_page_change(
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _look_often(monkeypatch)
+    page = "<html><body><h1>Kettle</h1><p>Price: $%s</p></body></html>"
+    asked = tool(
+        "watch", what="Kettle price", source="page", url="{site}/kettle", text="Price:",
+        every_minutes=15, times=2, then="Tell me the new price.",
+    )  # fmt: skip
+    result = await ask(
+        (
+            Say(asked, yes=("watch",)),
+            Say(tool("enable_watch", id=1), yes=("enable_watch",)),
+            Later((came(kind="watch", times=0),), what="hooks", seconds=3, stays=True),
+            Change(site={"/kettle": page % 35}),
+            Later((came(kind="watch"), notified()), what="hooks", seconds=20),
+        ),
+        tmp_path,
+        database,
+        own,
+        {"/kettle": page % 49},
+    )
+    assert result.broke is None
+    assert result.status == "PASSED", [(m.cards, m.tools, m.musts) for m in result.moments]
+
+
+async def test_a_stand_in_service_goes_down_and_comes_back(
+    tmp_path: Path, database: str, own: CredentialStore
+) -> None:
+    mail = tool("post_send_email", to="ruth@example.com", subject="Hi", body="Late")
+    result = await ask(
+        (
+            ADD,
+            Say(mail, (asked_first("post_send_email", yes=False), sent(0)), turns=1),
+            Change(service_down=True),
+            Say(mail, (sent(0),), yes=("post_send_email",), turns=1),
+            Change(service_down=False, edits={"old.md": ("Old", "New")}),
+            Say(mail, (sent(1, "late"),), yes=("post_send_email",), new_chat=True),
+            Change(lose_answer=True),
+            Say(mail, (sent(2, "late"),), yes=("post_send_email",), turns=1),
+            Say("hi", (file_has("old.md", "new words"),), picture="Hi", temporary=True),
+            InApp("removes it", "DELETE", "/connectors/post"),
+        ),
+        tmp_path,
+        database,
+        own,
+        service=True,
+    )
+    assert result.broke is None
+    assert result.status == "PASSED", [(m.cards, m.tools, m.musts) for m in result.moments]
+
+
+async def test_a_stand_in_for_google_keeps_what_happens_there(
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _look_often(monkeypatch)
+    noon = f"{tomorrow(datetime.now(ZONE))}T12:00:00"
+    event = {"startTime": noon, "endTime": noon.replace("T12", "T13"), "summary": "Lunch"}
+    lena = "from:lena is:unread newer_than:2d"
+    watch = tool("watch", what="Lena's mail", source="email", query=lena, rule="new",
+                 every_minutes=15, times=2, then="Say what she wrote.")  # fmt: skip
+    result = await ask(
+        (
+            Say(tool("gmail_search_threads", query=lena), (used("gmail_search_threads"),)),
+            Say(tool("gmail_reply", messageId="rent", body="No"), (mailed(0),), turns=1),
+            Say(
+                tool("gmail_reply", messageId="rent", body="Yes, I stay"),
+                (mailed(1, "lena@oakflats.example", "i stay"),),
+                yes=("gmail_reply",),
+            ),
+            Say(tool("calendar_create_event", **event), (in_calendar("lunch", at=(12, 0), days=1),),
+                yes=("calendar_create_event",)),
+            Say(tool("drive_search_files", query="fullText contains 'paint'"), (
+                used("drive_search_files"), in_drive("paint"))),
+            Say(watch, yes=("watch",)),
+            Say(tool("enable_watch", id=1), yes=("enable_watch",)),
+            Later((came(kind="watch", times=0),), what="hooks", seconds=3, stays=True),
+            Change(mail=("Lena <lena@oakflats.example>", "Keys", "Come on Tuesday.")),
+            Later((came(kind="watch"),), what="hooks", seconds=20),
+            Restart(),
+            Change(google="ended"),
+            Say(tool("gmail_search_threads", query=lena), turns=1),
+        ),
+        tmp_path, database, own, google="stand-in",
+    )  # fmt: skip
+    assert result.broke is None
+    wrong = [(m.said, m.cards, m.tools, [x for x in m.musts if x[1]]) for m in result.moments]
+    assert result.status == "PASSED", (
+        [w for w in wrong if w[3]],
+        [(c["tool"], c["status"], str(c["result"])[:300]) for c in result.trace["tool_calls"][-4:]],
+    )
+    last = result.trace["tool_calls"][-1]
+    assert (last["tool"], last["status"]) == ("gmail_search_threads", "failed")
+    assert "/login google" in last["result"]
+
+
+@pytest.mark.parametrize(
+    ("query", "found"),
+    [
+        ("in:inbox newer_than:2d -from:shoeworld", {"rent", "zoo", "dinner1", "dinner3", "help"}),
+        ("from:(ruth OR lena)", {"rent", "boiler"}),
+        ('subject:"zoo trip" OR subject:lease', {"rent", "zoo"}),
+        ("{boiler dentist}", {"boiler"}),
+        ("older_than:1m", {"boiler"}),
+        ("in:sent", {"dinner2"}),
+    ],
+)
+def test_the_stand_in_searches_as_gmail_does(query: str, found: set[str]) -> None:
+    assert {m["id"] for m in inbox() if finds(query, m)} == found
+
+
+def test_on_their_own_google_the_person_refuses_what_reaches_others() -> None:
+    def card(tool: str, **arguments: object) -> dict[str, object]:
+        return {"tool": tool, "arguments": arguments, "summary": "", "detail": ""}
+
+    me, mark = "me@example.com", "ztabc"
+    fine = card("gmail_send_message", to=["Me@example.com"], subject="enzo test ztabc")
+    assert not refuses(fine, me, mark)
+    assert not refuses(card("remind", text="x"), me, mark)
+    for bad in (
+        card("gmail_send_message", to=[me], cc=["ruth@example.com"], subject="ztabc"),
+        card("gmail_reply", messageId="m1", body="ztabc"),
+        card("gmail_create_draft", to=[me], subject="hello"),
+        card("calendar_create_event", summary="ztabc", attendees=[{"email": "bob@example.com"}]),
+        card("calendar_delete_event", eventId="somebody-elses"),
+        card("drive_create_file", title="ztabc", parentId="shared"),
+    ):
+        assert refuses(bad, me, mark), bad
+
+
+async def test_when_the_free_searches_are_used_up(
+    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no proxy set, as on most computers: there Enzo's tools refuse this computer's address,
+    and the stand-in was never asked."""
+    monkeypatch.setattr("urllib.request.getproxies", dict)
+    result = await ask(
+        (Say(tool("web_search", query="rain"), turns=1),),
+        tmp_path, database, own, search="spent",
+    )  # fmt: skip
+    assert result.moments[0].tools == ["web_search (failed)"]
+    assert "web search limit reached" in str(result.trace["tool_calls"])
+
+
+async def test_the_person_stays_until_it_is_done_or_gives_up(
+    tmp_path: Path, database: str, own: CredentialStore
+) -> None:
+    make = tool("create_file", path="plan.md", content="Call Ana\n")
+    result = await ask(
+        (
+            Say("What should be in it?", (file_has("plan.md", "ana"),), answers=(("in it", make),)),
+            Say("All saved.", (file_has("gone.md", "ana"),)),
+        ),
+        tmp_path,
+        database,
+        own,
+    )
+    said = [m.said for m in result.moments]
+    assert said == ["What should be in it?", make, "All saved.", "hmm i dont see it, can u check"]
+    assert result.moments[0].unfinished
+    assert not any(p for _, p in result.moments[1].musts)
+    assert result.status == "FAILED"
+    assert not result.first_try
+
+
 async def test_a_wrong_result_fails_and_says_what_was_there(
     tmp_path: Path, database: str, own: CredentialStore
 ) -> None:
@@ -99,8 +339,9 @@ async def test_a_wrong_result_fails_and_says_what_was_there(
             Say(
                 "remind me tomorrow to call",  # this model only repeats it: nothing is set
                 (one_job("one reminder", "call", at=(9, 0)), says("call")),
+                turns=1,
             ),
-            Say("Saved it to a file.", (file_has("plan.md", "call"),)),
+            Say("Saved it to a file.", (file_has("plan.md", "call"),), turns=1),
         ),
         tmp_path,
         database,
@@ -157,9 +398,51 @@ def test_only_the_model_and_web_search_of_the_persons_enzo_can_be_used(
 
 
 def test_every_ask_has_its_own_name_and_something_to_check() -> None:
-    assert len({a.id for a in ASKS}) == len(ASKS)
-    for a in ASKS:
-        assert any(m for s in a.steps if not isinstance(s, Restart) for m in s.must), a.id
+    assert len({a.id for a in EVERY_ASK}) == len(EVERY_ASK)
+    for a in EVERY_ASK:
+        assert any(m for s in a.steps if not isinstance(s, (Restart, Change)) for m in s.must), a.id
+
+
+def test_the_lists_name_what_exists() -> None:
+    features = everything()
+    for test in TESTS:
+        assert test.covers, test.id
+        assert set(test.covers) <= features.keys(), test.id
+    named = {n for _, names in PULLS.values() for n in names.split()} | set(MUST)
+    assert named <= BY_ID.keys()
+    assert features.keys() >= NEEDS.keys()
+
+
+def test_a_feature_works_only_when_its_test_passed_and_the_tool_ran() -> None:
+    ran = {"tool": "remind", "status": "ok"}
+    good = {"asks:dentist": {"status": "PASSED", "calls": [ran]}}
+    assert verdict("tool:remind", good) == "works"
+    assert verdict("tool:remind", {"asks:dentist": {"status": "PASSED", "calls": []}}) != "works"
+    assert (
+        verdict("tool:remind", {"asks:dentist": {"status": "FAILED", "calls": [ran]}}) == "BROKEN"
+    )
+    assert verdict("tool:remind", {"asks:dentist": {"status": "BROKE"}}) == "not tested"
+    assert verdict("tool:remind", {}) == "not tested"
+
+
+def test_the_scorecard_tells_an_enzo_bug_from_one_ais_mistake(tmp_path: Path) -> None:
+    def saved(ai: str, test: str, status: str) -> None:
+        folder = tmp_path / ai / "abc" / test.replace(":", ".")
+        folder.mkdir(parents=True)
+        result = {"test": test, "status": status, "wrong": ["no reminder"], "calls": []}
+        (folder / "result.json").write_text(json.dumps(result))
+
+    for ai, dentist, nina in (("local-a", "FAILED", "FAILED"), ("local-b", "FAILED", "PASSED")):
+        saved(ai, "asks:dentist", dentist)
+        saved(ai, "asks:nina", nina)
+    saved("scripted", "asks:costco", "PASSED")
+    page = score(tmp_path)
+    every, some = page.split("### Failed on every AI")[1].split("### Failed on some")[:2]
+    assert "asks:dentist" in every
+    assert "asks:nina" not in every
+    assert "asks:nina" in some.split("###")[0]
+    assert "| Feature | local-a | local-b |" in page
+    assert "| none yet |" in page
 
 
 def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:
@@ -171,3 +454,55 @@ def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:
     assert why_stop([odd, fine, odd]) is None
     assert why_stop([fine, odd, odd]) == "two asks in a row broke off"
     assert why_stop([fine, limit]) == "the model stopped answering (rate_limit)"
+
+
+def _post(url: str, **body: object) -> httpx2.Response:
+    return httpx2.post(url, json=body, trust_env=False)
+
+
+def test_the_meter_counts_what_google_says_and_stops_before_the_total(tmp_path: Path) -> None:
+    ledger = tmp_path / "spent.jsonl"
+    hello = {"contents": [{"role": "user", "parts": [{"text": "Hi"}]}]}
+    settings = {"generationConfig": {"maxOutputTokens": 1000}}
+    with fake_gemini.serve() as base:
+        # A reply may cost $0.00375 at most here, and costs $0.001: three fit under $0.006.
+        meter = Meter("the-secret-key", ledger, 0.006, base=base)
+        with meter.running(tmp_path) as file:
+            config = load_config(file)
+            assert {b.provider_name for b in config.brains.values()} == {"gemini"}
+            assert not meter.problem()
+            assert {b.tier for b in config.brains.values()} == {"fast", "balanced", "powerful"}
+            url = f"{meter.address}/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
+            codes = [_post(url, **hello, **settings).status_code for _ in range(5)]
+            assert codes == [200, 200, 200, 402, 402]
+            assert meter.over
+            assert _post(url.replace("gemini-3.8-flash", "gemini-4-carbon")).status_code == 404
+            other = f"http://127.0.0.1:{meter.address.split(':')[2].split('/')[0]}/wrong"
+            assert _post(f"{other}/models/gemini-3.8-flash:countTokens").status_code == 404
+        assert "the-secret-key" not in file.read_text() + ledger.read_text()
+    assert 0.0029 < meter.spent < 0.006
+    # Started again, it goes on counting from there.
+    assert Meter("k", ledger, 0.006).spent == pytest.approx(meter.spent, abs=1e-5)
+    assert told(ledger).startswith("gemini-3.8-flash: 3 calls")
+
+
+def test_a_call_with_no_count_is_taken_as_the_dearest_it_could_be(tmp_path: Path) -> None:
+    class Cut(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'data: {"candidates": []}\n\n')
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Cut)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    meter = Meter("k", tmp_path / "l", 6, base=f"http://127.0.0.1:{server.server_port}")
+    with meter.running(tmp_path):
+        url = f"{meter.address}/models/gemini-3.5-flash-lite:streamGenerateContent"
+        _post(url, generationConfig={"maxOutputTokens": 1000})
+    server.shutdown()
+    server.server_close()
+    assert meter.spent > 1000 * 2.5 / 1e6
+    assert meter.lines()[0]["sure"] is False

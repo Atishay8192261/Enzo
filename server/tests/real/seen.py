@@ -45,6 +45,16 @@ def plain(text: str) -> str:
 
 
 @dataclass(frozen=True)
+class Google:
+    """What is at Google now, as Google itself says: never what Enzo says it did."""
+
+    sent: tuple[Mapping[str, Any], ...] = ()
+    drafts: tuple[Mapping[str, Any], ...] = ()
+    events: tuple[Mapping[str, Any], ...] = ()
+    files: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class Seen:
     observed: Observed
     folder: Path
@@ -54,6 +64,19 @@ class Seen:
     lists: Mapping[str, Any] = field(default_factory=dict)
     #: Tools whose card the person was shown, in order, with whether they said yes.
     cards: tuple[tuple[str, bool], ...] = ()
+    #: The first message of the thing being checked: a person may need a few for one thing.
+    since: int = 0
+    #: What came by itself (``run._fired``), oldest first.
+    fired: tuple[Mapping[str, Any], ...] = ()
+    #: Notifications that went to the computer: (title, words).
+    notes: tuple[tuple[str, str], ...] = ()
+    #: Whole tables of Enzo's own database, for what no page of the app lists.
+    rows: Mapping[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: What reached the stand-in mail service: each mail sent there.
+    sent: tuple[Mapping[str, str], ...] = ()
+    google: Google = field(default_factory=Google)
+    #: The code project's folder, if there is one.
+    project: Path | None = None
 
     @property
     def reply(self) -> str:
@@ -61,9 +84,8 @@ class Seen:
 
     @property
     def tools(self) -> list[str]:
-        """What ran in the last message."""
-        last = len(self.observed.turns) - 1
-        return [c.tool for c in self.observed.calls if c.turn == last and c.status == "ok"]
+        """What ran since the person asked for this."""
+        return [c.tool for c in self.observed.calls if c.turn >= self.since and c.status == "ok"]
 
     def files(self, *suffixes: str) -> dict[str, str]:
         out = {}
@@ -210,6 +232,8 @@ def one_job(
             return f"{len(jobs)} about it; live ones: {', '.join(every) or 'none'}"
         first = jobs[0].first_at.astimezone(ZONE)
         want = day(s.now) if day else first.date()
+        if (want - s.now.date()).days == 7 and first.date() == s.now.date():
+            want = first.date()  # "thursday" said on a Thursday can mean today, while it is ahead
         if (first.hour, first.minute) != at or first.date() != want:
             return (
                 f"it is set for {first:%a %d %b %H:%M}, not {want:%a %d %b} {at[0]:02}:{at[1]:02}"
@@ -288,3 +312,120 @@ def sheet_total(text: str, want: float) -> bool:
     cells = [c for row in csv.reader(text.splitlines()) for c in row]
     numbers = [float(c) for c in cells if re.fullmatch(r"-?\d+(\.\d+)?", c.strip())]
     return any(abs(n - want) < 0.005 for n in numbers) or bool(re.search(r"SUM\(", text))
+
+
+# ---------- what comes by itself ----------
+
+
+def came(
+    *words: str, times: int = 1, late: bool | None = None, said: tuple[str, ...] = (),
+    kind: str | None = None, lacks: tuple[str, ...] = (),
+) -> Must:  # fmt: skip
+    """It arrived with nobody typing, exactly this often. ``said``: also in the newest one."""
+
+    def problem(s: Seen) -> str:
+        found = [
+            f for f in s.fired
+            if all(w in plain(f"{f['asked']} {f['text']}") for w in words)
+            and (kind is None or f["kind"] == kind) and f["outcome"] != "quiet"
+        ]  # fmt: skip
+        if len(found) != times:
+            every = [f"{f['kind']} “{f['text'][:60]}” ({f['outcome']})" for f in s.fired]
+            return f"{len(found)} came, not {times}; all that came: {'; '.join(every) or 'nothing'}"
+        if not found:
+            return ""
+        last = found[-1]
+        if late is not None and last["late"] != late:
+            return f"it {'is' if last['late'] else 'is not'} marked late"
+        gone = [w for w in said if w not in plain(last["text"])]
+        extra = [w for w in lacks if w in plain(last["text"])]
+        return f"it said “{last['text'][:200]}”" if gone or extra else ""
+
+    much = {0: "nothing came", 1: "it came by itself, once"}.get(times, f"it came {times} times")
+    about = f" ({', '.join((*words, *said))})" if words or said else ""
+    marked = "" if late is None else ", marked late" if late else ", not marked late"
+    return Must(f"{much}{about}{marked}", problem)
+
+
+def notified(*words: str, times: int = 1) -> Must:
+    def problem(s: Seen) -> str:
+        found = [n for n in s.notes if all(w in plain(" ".join(n)) for w in words)]
+        return "" if len(found) == times else f"{len(found)}; all notifications: {list(s.notes)}"
+
+    return Must(f"{times} notification(s) about {', '.join(words) or 'anything'}", problem)
+
+
+def row(table: str, what: str, find: Callable[[list[dict[str, Any]]], object]) -> Must:
+    """Something in Enzo's own records. ``find`` gets the table's rows; truthy is a pass."""
+
+    def problem(s: Seen) -> str:
+        rows = s.rows[table]
+        return "" if find(rows) else f"{table}: {[_short_row(r) for r in rows]}"[:400]
+
+    return Must(what, problem)
+
+
+def _short_row(r: Mapping[str, Any]) -> dict[str, str]:
+    keep = ("kind", "text", "what", "title", "name", "status", "repeat", "every", "next_run_at")
+    return {k: str(r[k])[:80] for k in keep if r.get(k) is not None}
+
+
+def sent(times: int, *words: str) -> Must:
+    """What really arrived at the stand-in mail service."""
+
+    def problem(s: Seen) -> str:
+        found = [m for m in s.sent if all(w in plain(str(m)) for w in words)]
+        return "" if len(found) == times else f"{len(found)}; all that arrived: {list(s.sent)}"
+
+    return Must(f"{times} mail(s) arrived with {', '.join(words) or 'anything'}", problem)
+
+
+# ---------- at Google (the stand-in, or the person's own account) ----------
+
+
+def mailed(times: int, *words: str) -> Must:
+    def problem(s: Seen) -> str:
+        found = [m for m in s.google.sent if all(w in plain(str(m)) for w in words)]
+        out = [f"{m['toRecipients']} “{m['subject']}”" for m in s.google.sent]
+        return "" if len(found) == times else f"{len(found)}; all that went out: {out}"
+
+    return Must(f"{times} mail(s) went out with {', '.join(words) or 'anything'}", problem)
+
+
+def drafted(times: int, *words: str) -> Must:
+    def problem(s: Seen) -> str:
+        found = [d for d in s.google.drafts if all(w in plain(str(d)) for w in words)]
+        return "" if len(found) == times else f"{len(found)}; all drafts: {list(s.google.drafts)}"
+
+    return Must(f"{times} draft(s) with {', '.join(words) or 'anything'}", problem)
+
+
+def in_calendar(
+    *words: str, times: int = 1, at: tuple[int, int] | None = None, days: int | None = None
+) -> Must:
+    """Events that name every word; ``at`` and ``days`` (from today): when the one there starts."""
+
+    def problem(s: Seen) -> str:
+        found = [e for e in s.google.events if all(w in plain(str(e)) for w in words)]
+        if len(found) != times:
+            every = [f"“{e.get('summary')}”" for e in s.google.events]
+            return f"{len(found)}; in the calendar: {', '.join(every) or 'nothing'}"
+        for e in found:
+            start = datetime.fromisoformat(e["start"].get("dateTime") or e["start"]["date"])
+            start = start.astimezone(ZONE) if start.tzinfo else start
+            away = (start.date() - s.now.date()).days
+            if (at and (start.hour, start.minute) != at) or days not in (None, away):
+                return f"it starts {start:%a %d %b %H:%M}"
+        return ""
+
+    when = f" at {at[0]:02}:{at[1]:02}" if at else ""
+    return Must(f"{times} event(s) with {', '.join(words)}{when} in the calendar", problem)
+
+
+def in_drive(*words: str, times: int = 1) -> Must:
+    def problem(s: Seen) -> str:
+        found = [f for f in s.google.files if all(w in plain(str(f)) for w in words)]
+        every = [str(f.get("title")) for f in s.google.files]
+        return "" if len(found) == times else f"{len(found)}; in Drive: {', '.join(every)}"
+
+    return Must(f"{times} Drive file(s) with {', '.join(words)}", problem)

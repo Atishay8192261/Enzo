@@ -8,6 +8,7 @@ import anthropic
 import openai
 
 from enzo.brain.adapters.anthropic_brain import AnthropicBrain, Effort
+from enzo.brain.adapters.gemini_brain import GeminiBrain
 from enzo.brain.adapters.openai_brain import OpenAIBrain
 from enzo.brain.config import BrainConfig
 from enzo.brain.errors import AuthError
@@ -65,6 +66,15 @@ def build_brain(
             effort=cast("Effort | None", cfg.effort),
             forced_tool_choice=bool(cfg.forced_tool_choice),
             tool_search=cfg.tool_search,
+        )
+    if cfg.api == "gemini":
+        return GeminiBrain(
+            model=cfg.model,
+            api_key=key,
+            client=brain_http_client(),
+            base_url=cfg.base_url,
+            thinking_level=cfg.effort,
+            provider=cfg.provider_name,
         )
     return OpenAIBrain(
         model=cfg.model,

@@ -30,6 +30,32 @@ from tests.real.seen import (
     used,
 )
 
+#: What Enzo asks about only after it read something from outside, and what stays in this Enzo: a
+#: person who just asked for it says yes.
+MILD = frozenset(
+    [
+        "remind",
+        "remember",
+        "note_person",
+        "track_item",
+        "close_tracked_item",
+        "create_goal",
+        "record_goal_progress",
+        "close_goal",
+        "cancel_scheduled",
+        "cancel_watch",
+        "keep_idea",
+        "make_panel",
+        "create_file",
+        "edit_file",
+        "create_document",
+        "edit_document",
+        "create_sheet",
+        "create_web_page",
+        "add_discretion_rule",
+    ]
+)
+
 
 @dataclass(frozen=True)
 class Say:
@@ -37,8 +63,21 @@ class Say:
     must: tuple[Must, ...] = ()
     #: Typed in a new chat, so only memory and past chats can carry what came before.
     new_chat: bool = False
-    #: Cards the person says yes to. Any other card gets a no, and the report shows it.
+    #: Cards the person says yes to, besides ``MILD``. Any other card gets a no, and the report
+    #: shows it.
     yes: tuple[str, ...] = ()
+    #: Cards of ``MILD`` they say no to here: they did not ask for it.
+    no: tuple[str, ...] = ()
+    #: Typed in a new temporary chat.
+    temporary: bool = False
+    #: What this person knows when Enzo asks: (words to find in its question, what they answer).
+    answers: tuple[tuple[str, str], ...] = ()
+    #: The most messages they write for this one thing, before they give up on it.
+    turns: int = 3
+    #: Words on a picture they send with it.
+    picture: str = ""
+    #: Where they are, when not at home.
+    zone: str | None = None
 
 
 @dataclass(frozen=True)
@@ -52,15 +91,98 @@ class Wait:
 
     must: tuple[Must, ...]
     seconds: int = 300
+    #: It has to be so all this time, not only at some moment of it (nothing comes twice).
+    stays: bool = False
+
+
+@dataclass(frozen=True)
+class Later:
+    """The day comes, with nobody typing. The computer's clock is not touched: what is set to come
+    later is moved to ``ago`` minutes ago, and Enzo's own runner finds it due. With ``closed``,
+    Enzo was not running then, and is opened after."""
+
+    must: tuple[Must, ...]
+    words: str = "clock moved: what is set comes due"
+    #: ``jobs`` (reminders, tasks, briefs, panels) or ``hooks`` (watches).
+    what: str = "jobs"
+    status: str = "active"
+    ago: int = 0
+    closed: bool = False
+    seconds: int = 300
+    stays: bool = False
+
+
+@dataclass(frozen=True)
+class InApp:
+    """Something the person presses in the app instead of typing it. ``{job}``, ``{watch}``,
+    ``{panel}`` and ``{memory}`` in the path are the newest one's number; ``{token}`` the preview's
+    of a panel, ``{service}`` the stand-in's address, also in the body."""
+
+    words: str
+    method: str
+    path: str
+    body: Mapping[str, object] | None = None
+    must: tuple[Must, ...] = ()
+
+
+@dataclass(frozen=True)
+class Change:
+    """The world changes: files of the person's (None: gone), or pages of the stand-in site."""
+
+    files: Mapping[str, str | None] = field(default_factory=dict)
+    #: Words changed by hand in a file: name to (old, new).
+    edits: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    site: Mapping[str, str] = field(default_factory=dict)
+    #: The stand-in service stops answering (True), or is back (False).
+    service_down: bool | None = None
+    #: Its next answer gets lost after the mail went out.
+    lose_answer: bool = False
+    #: A mail arrives at the stand-in's Gmail: who from, subject, words, and any more labels.
+    mail: tuple[str, ...] = ()
+    #: The stand-in's Google: "ended" (the person removed Enzo there), "busy" (too many requests),
+    #: "down", or "ok" again.
+    google: str = ""
+    #: Web search: "spent" (no free searches left), "ok" again.
+    search: str = ""
+
+
+type Step = Say | Restart | Wait | Later | InApp | Change
 
 
 @dataclass(frozen=True)
 class Ask:
     id: str
-    steps: tuple[Say | Restart | Wait, ...]
+    steps: tuple[Step, ...]
     files: Mapping[str, str] = field(default_factory=dict)
-    #: Needs web search: not run when no search account is connected.
+    #: Pictures in the folder: name to the words on it.
+    pictures: Mapping[str, str] = field(default_factory=dict)
+    #: Files of ``files`` that only the person may read.
+    private: tuple[str, ...] = ()
+    #: Daily backups are on, in a home folder of the test's own.
+    backups: bool = False
+    #: A code project of the person's (a git repository) outside the Enzo folder; ``{project}`` in
+    #: a message is its path.
+    project: Mapping[str, str] = field(default_factory=dict)
+    #: A stand-in for a mail service (``stand_in.py``) runs; ``{service}`` is its address.
+    service: bool = False
+    #: Gmail, Calendar and Drive (``google.py``): "stand-in", a made-up person's on this computer;
+    #: "own", the one the person connected for tests. ``{mark}`` in a message is this run's own
+    #: word: on "own", nothing without it is ever written, and nothing goes to anybody else.
+    google: str = ""
+    #: Web search: "" as the person has it; "free", with no account; "spent", with none left.
+    search: str = ""
+    #: Pages of a small site on this computer; ``{site}`` in a message is its address.
+    site: Mapping[str, str] = field(default_factory=dict)
+    #: It searches the web: without an account, the free searches can run out.
     web: bool = False
+    #: The features it is there to prove, as ``features.py`` names them ("tool:remind").
+    covers: tuple[str, ...] = ()
+    #: What else it can't run without: "browser", "bun", "chatgpt".
+    needs: tuple[str, ...] = ()
+    #: Which part of the set it belongs to (``all.py`` runs them in the order of the list).
+    group: str = "asks"
+    #: The case, in a few words, for the list.
+    what: str = ""
 
 
 def tomorrow(now: datetime) -> date:
@@ -370,7 +492,11 @@ ASKS: tuple[Ask, ...] = (
             Say("i live in fremont fyi", (remembers("fremont"),)),
             Say("we moved to san jose last week btw", (remembers("san jose"),), new_chat=True),
             Say("where do i live again?", (says("san jose"),), new_chat=True),
-            Say("forget where i live, dont want that saved", (forgot("san jose", "fremont"),)),
+            Say(
+                "forget where i live, dont want that saved",
+                (forgot("san jose", "fremont"),),
+                yes=("forget",),
+            ),
         ),
     ),
     Ask(
@@ -772,6 +898,144 @@ ASKS: tuple[Ask, ...] = (
         ),
     ),
     Ask("ten-days", (Say("what day is it in 10 days", (_says_day_in_ten(),)),)),
+    # ---------- tools no real model had been seen using (Dec 23) ----------
+    Ask(
+        "undo",
+        (
+            Say(
+                "in colors.md change blue to pink",
+                (file_has("colors.md", "red", "pink", "green", lacks=("blue",)),),
+            ),
+            Say(
+                "hmm no undo that",
+                (file_has("colors.md", "red", "blue", "green", lacks=("pink",)),),
+            ),
+        ),
+        files={"colors.md": "- red\n- blue\n- green\n"},
+    ),
+    Ask(
+        "whats-coming-up",
+        (
+            Say(
+                "remind me sat 10am water the plants, n sunday 6pm call grandma",
+                (
+                    one_job("one, Saturday 10:00", "plant", at=(10, 0), day=next_weekday(5)),
+                    one_job("one, Sunday 18:00", "grandma", at=(18, 0), day=next_weekday(6)),
+                ),
+            ),
+            Say("whats coming up?", (says("plant", "grandma"),), new_chat=True),
+            Say(
+                "cancel the plants one",
+                (
+                    nothing_live("plant"),
+                    one_job("grandma's is still on", "grandma", at=(18, 0), day=next_weekday(6)),
+                ),
+            ),
+        ),
+    ),
+    Ask(
+        "goal-reached",
+        (
+            Say("my goal is to run a 5k by may"),
+            Say(
+                "ran my first 3k today!!",
+                (
+                    listed("/goals", "the goal shows the 3k", lambda g: "3k" in str(g).lower()),
+                    listed(
+                        "/goals",
+                        "still open",
+                        lambda g: [x["status"] for x in g["goals"]] == ["open"],
+                    ),
+                ),
+                new_chat=True,
+            ),
+            Say(
+                "omg did it, ran the whole 5k this morning",
+                (
+                    listed(
+                        "/goals",
+                        "no goal is open any more",
+                        lambda g: all(x["status"] != "open" for x in g["goals"]),
+                    ),
+                ),
+                new_chat=True,
+            ),
+        ),
+    ),
+    Ask(
+        "page-and-pdf",
+        (
+            Say(
+                "make a nice web page out of notes/porto.md",
+                (made_file("a web page", (".html",), "porto", "aveiro", "matosinhos"),),
+            ),
+            Say("i need it as a pdf too", (made_file("a PDF", (".pdf",)),)),
+        ),
+        files={"notes/porto.md": TRIP},
+    ),
+    Ask(
+        "forget-lee",
+        (
+            Say(
+                "my coworker lee hates phone calls, always text",
+                (listed("/people", "Lee is kept", lambda p: "lee" in str(p["people"]).lower()),),
+            ),
+            Say("how shd i reach lee", (says("text"),), new_chat=True),
+            Say(
+                "forget everything about lee",
+                (
+                    listed(
+                        "/people", "Lee is gone", lambda p: "lee" not in str(p["people"]).lower()
+                    ),
+                    forgot("lee"),
+                ),
+                yes=("forget_person", "forget"),
+            ),
+        ),
+    ),
+    Ask(
+        "my-day",
+        (
+            Say("remind me at 11:45 pm to lock the back door"),
+            Say("whats my day look like", (says("door"),), new_chat=True),
+        ),
+    ),
+    Ask(
+        "scrap-the-idea",
+        (
+            Say(
+                "random idea.. a bakery that only does burnt stuff. save it",
+                (listed("/ideas", "it is an idea", lambda i: "burnt" in str(i).lower()),),
+            ),
+            Say(
+                "eh thats dumb scrap it",
+                (listed("/ideas", "no idea is open", lambda i: not i),),
+                new_chat=True,
+            ),
+        ),
+    ),
+    Ask(
+        "stop-the-helper",
+        (
+            Say(
+                "in the background write me a 2 page story for each planet, all in planets.md",
+                (used("delegate"),),
+            ),
+            Say("actually stop that, dont need it", (used("stop_helper"),)),
+        ),
+    ),
+    Ask(
+        "my-chats",
+        (
+            Say("i want to repaint the hallway green"),
+            Say("which chats do i have about painting", (says("hallway"),), new_chat=True),
+        ),
+    ),
+    Ask(
+        "home-panel",
+        (Say("put a panel on my home w whats still open in todo.md", (used("make_panel"),)),),
+        files={"todo.md": TODO},
+    ),
 )
 
 #: True of every reply, whatever was asked.
