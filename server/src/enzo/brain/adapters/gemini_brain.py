@@ -46,6 +46,7 @@ from enzo.brain.models import (
     ToolSpec,
     Usage,
 )
+from enzo.redact import redact
 
 PROVIDER = "gemini"
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -260,7 +261,9 @@ class GeminiBrain:
         except (ValueError, KeyError, TypeError, AttributeError):
             words, reasons, state = "no details", set(), None
         ctx = {"provider": self._provider, "model": self._model}
-        said = f"HTTP {status}: {words[:500]}"
+        # Google names the key itself in some refusals ("Consumer 'api_key:…' has been suspended"),
+        # and these words are shown in the chat. Taken out before the cut, which could leave a part.
+        said = f"HTTP {status}: {redact(words, [self._headers['x-goog-api-key']])[:500]}"
         if status == 402:
             return KeyAdviceError(NO_CREDIT, **ctx)
         if status == 400 and state == "FAILED_PRECONDITION":
