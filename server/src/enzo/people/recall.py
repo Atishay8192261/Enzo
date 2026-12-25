@@ -24,7 +24,7 @@ HEAD = (
 def person_block(person: Person, facts: int = FACTS_IN_PROMPT) -> str:
     also = f" (also {', '.join(f'“{a}”' for a in person.aliases)})" if person.aliases else ""
     lines = [f"- #{person.id} {person.name}{also}"]
-    own = list(person.facts)
+    own = sorted(person.facts, key=lambda f: not f.safety)  # what could hurt them comes first
     for fact in own[:facts]:
         lines.append(f"  {fact.line()} (#{fact.id}; {provenance(fact)})")
     if len(own) > facts:

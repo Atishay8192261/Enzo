@@ -32,6 +32,10 @@ with `/forget`. Chats where you said it still show your words until you delete t
 hold it. Chats where Enzo used it may also still hold its words. The database keeps deleted text on disk until it
 reuses the space. `/memory sensitive on` stops Enzo keeping these topics at all.
 
+What could hurt you if Enzo forgot it (an allergy, a medical need, what you never eat), and the same for people you told
+it about, goes to the AI model you chose with every message, so it is never missed. The list in Settings, Memories marks
+your own facts "always in mind", and "Not always" there stops it for one.
+
 What you give Enzo (what you type, upload or let it read) is yours to decide. Enzo does not scan your pictures or
 files for private details before using them.
 

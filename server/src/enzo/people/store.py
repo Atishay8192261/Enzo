@@ -19,6 +19,7 @@
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import os
 import re
@@ -33,6 +34,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from enzo.context import current_conversation, turn_var
+from enzo.memory.always import OfSomeone, always_of
 from enzo.memory.facts import same_key
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import before_ends
@@ -97,6 +99,8 @@ class NewFact:
     happened_on: date | None = None
     #: What the brain says it is about, when sensitive (ADR 0089); never stored.
     topic: Topic | None = None
+    #: The brain says it is about safety: food, medicine, a medical or access need (ADR 0121).
+    safety: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,6 +378,20 @@ class People:
             out.setdefault(p.id, p)
         return list(out.values())[:limit]
 
+    async def safety(self) -> list[OfSomeone]:
+        """What the people in the user's life cannot eat or take, and what they need: with every
+        message, since "dinner with the team" names nobody (ADR 0121)."""
+        await self._read_for_later()
+        async with self._sessions() as session:
+            everyone = await _load(session)
+        out = []
+        for p in everyone:
+            who = f"{p.name} ({p.relation})" if p.relation else p.name
+            out += [
+                OfSomeone(f.id, who, f.line(), f.said_by == "inferred") for f in p.facts if f.safety
+            ]
+        return out
+
     async def recall(self, message: str, *, names_only: bool = False) -> list[Person]:
         """Who a new message is about: named (or called by relation), then by meaning.
         ``names_only``: only the people it names (a helper's brief, ADR 0040)."""
@@ -412,6 +430,16 @@ class People:
             if waiting is not None:
                 found.notes = waiting.notes + found.notes
             return found
+
+    async def _read_for_later(self) -> None:
+        """Read hand edits where no one hears what they did: it waits for the next message."""
+        if self.file is None:
+            return
+        async with self._lock:
+            found = await self._read_back()
+            if found is not None and self._waiting is not None:
+                found.notes = self._waiting.notes + found.notes
+            self._waiting = found or self._waiting
 
     async def renew_file(self) -> None:
         """At the gateway's start: a copy from before Enzo wrote a last line is written once more
@@ -631,7 +659,12 @@ def _fact(row: PersonFactRow, chat: str | None, names: dict[int, str]) -> Person
         other_name=names.get(row.other_id) if row.other_id is not None else None,
         holder_name=names.get(row.person_id),
         birthday=birthday,
+        safety=row.safety,
     )
+
+
+def _safety(kind: str, text: str) -> bool:
+    return kind in ("food", "other", "likes") and always_of(text) is not None
 
 
 def _resolve(ref: int | str, everyone: Sequence[Person]) -> Person:
@@ -870,6 +903,8 @@ class _Note:
             return
         if old is not None:
             await self._retire(old)
+        if old is not None and old.safety:  # a newer version keeps it
+            fact = dataclasses.replace(fact, safety=True)
         self._add(person_id, fact, replaces=old.id if old else None)
         await self.session.flush()
 
@@ -935,6 +970,7 @@ class _Note:
             said_by=self.said_by,
             happened_on=fact.happened_on,
             imported_from=self.imported_from,
+            safety=fact.safety or _safety(fact.kind, fact.text),
             replaces=replaces,
             conversation_id=current_conversation(),
             turn_id=turn_var.get(),
@@ -1306,6 +1342,7 @@ class _Edit:
                 day=born.day if born else None,
                 year=born.year if born else None,
                 said_by="user",
+                safety=_safety(kind, text) or (replaces is not None and replaces.safety),
                 replaces=replaces.id if replaces is not None else None,
                 turn_id=HAND_EDIT,
             )
