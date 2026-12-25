@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol
 import httpx2
 
 from enzo.semantic.model import MINILM, ModelError, ModelSpec, Tuning, fetch, folder_for, verify
+from enzo.semantic.wordpiece import WordPiece
 
 log = logging.getLogger("enzo.semantic")
 
@@ -92,7 +93,7 @@ class LocalEmbedder:
         self._http = http
         self._runtime = runtime
         self._session: Any = None
-        self._tokenizer: Any = None
+        self._tokenizer: WordPiece | None = None
         self._state: State = "preparing"
         self.problem: str | None = None
         self._lock = asyncio.Lock()
@@ -160,11 +161,9 @@ class LocalEmbedder:
                 with httpx2.Client(timeout=httpx2.Timeout(60.0, connect=15.0)) as http:
                     fetch(self.models, self.spec, http)
             verify(self.models, self.spec)
-        from tokenizers import Tokenizer  # noqa: PLC0415 - only once the model is used
-
-        tokenizer = Tokenizer.from_file(str(self.folder / "tokenizer.json"))
-        tokenizer.enable_truncation(max_length=self.spec.max_tokens)
-        tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")  # noqa: S106 - a token name
+        tokenizer = WordPiece.from_file(
+            self.folder / "tokenizer.json", max_tokens=self.spec.max_tokens
+        )
         options = runtime.SessionOptions()
         options.intra_op_num_threads = 1  # one core per call: the laptop stays responsive
         options.inter_op_num_threads = 1
@@ -178,9 +177,11 @@ class LocalEmbedder:
     def _run(self, texts: list[str]) -> list[list[float]]:
         import numpy as np  # noqa: PLC0415 - comes with onnxruntime
 
-        encoded = self._tokenizer.encode_batch(texts)
-        ids = np.array([e.ids for e in encoded], dtype=np.int64)
-        mask = np.array([e.attention_mask for e in encoded], dtype=np.int64)
+        if self._tokenizer is None:
+            raise EmbedderNotReadyError(self.id)
+        numbers, real = self._tokenizer.encode_batch(texts)
+        ids = np.array(numbers, dtype=np.int64)
+        mask = np.array(real, dtype=np.int64)
         (hidden, *_rest) = self._session.run(
             None, {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
         )
