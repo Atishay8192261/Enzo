@@ -600,12 +600,18 @@ export function HomeBoard({
     onPointerCancel: () => press.current && clearTimeout(press.current),
   });
 
-  const brief = home.today && briefBody(home.today);
   const setup = home.setup;
   const first = setup?.step && setup.text && !askedInChat ? setup : null;
   // The calendar and inbox ask for Google themselves, right where the mail or the events will be.
   const panelAsks = onHome.some((p) => p.asks === "google");
   const connect = (setup?.connect ?? []).filter((c) => c.service !== "google" || !panelAsks);
+  const brief = home.today && briefBody(home.today);
+  /** What the brief left out, unless a card or a widget on Home has the button for it already. */
+  const briefAsks = (brief?.connect ?? []).filter(
+    (service) =>
+      !(service === "google" && (panelAsks || first?.step === "google")) &&
+      !connect.some((c) => c.service === service),
+  );
   return (
     <>
       {error && (
@@ -692,7 +698,7 @@ export function HomeBoard({
               <TodayLine text={home.today.headline} />
             </h3>
             <Markdown text={brief.text} />
-            {brief.connect.map((service) => (
+            {briefAsks.map((service) => (
               <ConnectHere key={service} {...signIn} to={service} className="wide-cell">
                 Connect {service === "google" ? "Google" : "GitHub"}
               </ConnectHere>
