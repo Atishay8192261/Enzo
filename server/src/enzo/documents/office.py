@@ -397,7 +397,7 @@ class Documents:
         make = word if kind == "Word" else pdf
         data = make(content, self._image_bytes, paper=paper)
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write(path, data, 0o644)
+        _write(path, data, _mode(path))
         record = _Source(
             content=content, paper=paper, sha256=_digest(data), written=datetime.now(UTC)
         )
@@ -445,7 +445,7 @@ class Documents:
         check_deck(deck)
         data = pptx(deck, self._image_bytes)
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write(path, data, 0o644)
+        _write(path, data, _mode(path))
         record = _DeckSource(deck=deck, sha256=_digest(data), written=datetime.now(UTC))
         meta = self._meta(path)
         meta.parent.mkdir(parents=True, exist_ok=True)
@@ -505,7 +505,7 @@ class Documents:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         backup = root / HIDDEN / "history" / inside.parent / f"{inside.name}.{stamp}"
         backup.parent.mkdir(parents=True, exist_ok=True)
-        _write(backup, path.read_bytes(), 0o644)
+        _write(backup, path.read_bytes(), _mode(path))
 
     def _show(self, path: Path) -> str:
         return path.relative_to(self.workspace.resolve(".", folder_ok=True)).as_posix()
@@ -594,6 +594,11 @@ def _plain(exc: ValidationError, what: str = "document") -> str:
     first = exc.errors()[0]
     where = ".".join(str(p) for p in first["loc"])
     return f"the changed {what} is not valid ({where}: {first['msg']})"
+
+
+def _mode(path: Path) -> int:
+    """Who may read the document: as it was, so a private one stays private when edited."""
+    return path.stat().st_mode & 0o777 if path.exists() else 0o644
 
 
 def _write(path: Path, data: bytes, mode: int) -> None:

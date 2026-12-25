@@ -304,6 +304,19 @@ def test_edit_by_number_keeps_the_previous_version(docs: Documents, tmp_path: Pa
     assert [p.text for p in docx.Document(str(history[0])).paragraphs] == ["one", "two", "three"]
 
 
+@pytest.mark.parametrize("name", ["r.docx", "r.pdf"])
+def test_a_private_document_stays_private_when_edited(
+    docs: Documents, tmp_path: Path, name: str
+) -> None:
+    docs.create(name, Content(blocks=blocks(para("one"))), "a4")
+    file = tmp_path / "Enzo" / name
+    file.chmod(0o600)
+    docs.edit(name, [Edit(action="replace", block=1, blocks=blocks(para("ONE")))], None)
+    assert file.stat().st_mode & 0o777 == 0o600
+    (previous,) = (tmp_path / "Enzo/.enzo/history").glob(f"{name}.*")
+    assert previous.stat().st_mode & 0o777 == 0o600
+
+
 def test_edit_refuses_a_document_changed_outside_enzo(docs: Documents, tmp_path: Path) -> None:
     docs.create("r.pdf", Content(blocks=blocks(para("one"))), "letter")
     path = tmp_path / "Enzo/r.pdf"
