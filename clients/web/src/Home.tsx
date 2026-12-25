@@ -11,14 +11,18 @@ export function briefBody(brief: { headline: string; text: string }): {
     ? brief.text.slice(brief.headline.length).trimStart()
     : brief.text;
   const connect = new Set<"google" | "github">();
-  // Only the gateway's own hint lines (enzo.hooks.sources): an email subject or a reminder that
-  // happens to say "/login google" is the user's text and stays as it is.
-  const text = body.replace(
-    /^- ([^:\n]+): [^:\n]+ is not connected \(or this access was not granted\): \/login (google|github)$/gm,
-    (_m, part: string, service: "google" | "github") => {
-      connect.add(service);
-      return `- ${part}`;
-    },
-  );
-  return { text, connect: [...connect] };
+  // Only the gateway's own hint lines (enzo.hooks.sources), all in its last section: an email's
+  // subject, an invite's title or a reminder that says the same is not Enzo's, and stays as it is.
+  const found = body.search(/^Not included$/m); // every other line that isn't Enzo's starts "- "
+  const own = found < 0 ? body.length : found;
+  const text = body
+    .slice(own)
+    .replace(
+      /^- ([^:\n]+): [^:\n]+ is not connected \(or this access was not granted\): \/login (google|github)$/gm,
+      (_m, part: string, service: "google" | "github") => {
+        connect.add(service);
+        return `- ${part}`;
+      },
+    );
+  return { text: body.slice(0, own) + text, connect: [...connect] };
 }
