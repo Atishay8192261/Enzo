@@ -80,6 +80,8 @@ def test_ctrl_c_stops_enzo_serve_with_one_line(
 ) -> None:
     monkeypatch.setenv("ENZO_DATABASE_URL", "postgresql+asyncpg://nobody@127.0.0.1:1/none")
     monkeypatch.setattr("enzo.store.migrate.upgrade", lambda _url: None)
+    # No database here: the backup a new version makes before migrating reads it first.
+    monkeypatch.setattr("enzo.backup.before_update", lambda *_a, **_k: None)
     monkeypatch.setattr(
         "enzo.gateway.app.create_app", lambda *_a, **_k: SimpleNamespace(state=SimpleNamespace())
     )
