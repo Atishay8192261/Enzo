@@ -1,5 +1,5 @@
 """An in-process fake of GitHub's OAuth: its sign-in page with PKCE, the device flow, rotating
-refresh, and GET /user."""
+refresh, ending an app's access, and GET /user."""
 
 import base64
 import hashlib
@@ -71,6 +71,10 @@ class FakeGitHubOAuth:
         self.codes: dict[str, WebCode] = {}
         #: The answer to a code from the sign-in page, instead of the real one.
         self.exchange_error: tuple[int, dict[str, object]] | None = None
+        #: The answers to ending the app's access, one a try, before the real one ("offline": none).
+        self.end_answers: list[int | Literal["offline"]] = []
+        #: What GitHub says about a token that no longer works (its page names only 204 and 422).
+        self.end_dead = 404
         self._seq = 0
         self._on_token_poll: object = None
 
@@ -134,12 +138,15 @@ class FakeGitHubOAuth:
             return self._device_code(form)
         if request.method == "POST" and path == "/login/oauth/access_token":
             return self._access_token(form)
+        if request.method == "DELETE" and path == f"/applications/{self.client_id}/grant":
+            return self._end_access(request)
         if request.method == "GET" and path == "/user":
             return self._user(request)
         if request.method == "GET" and path == "/user/installations":
-            if self.installations is None:
-                return httpx2.Response(502)
-            return httpx2.Response(200, json={"total_count": self.installations})
+            known = self.installations is not None
+            return httpx2.Response(
+                200 if known else 502, json={"total_count": self.installations} if known else {}
+            )
         return httpx2.Response(404, json={"message": "Not Found"})
 
     def _device_code(self, form: dict[str, str]) -> httpx2.Response:
@@ -250,6 +257,24 @@ class FakeGitHubOAuth:
         rotated = self._new_grant(grant.scope)
         rotated.web = grant.web
         return httpx2.Response(200, json=self._token_payload(rotated))
+
+    def _end_access(self, request: httpx2.Request) -> httpx2.Response:
+        """ "Delete an app authorization": every token this app has for the user ends."""
+        if self.end_answers:
+            answer = self.end_answers.pop(0)
+            if answer == "offline":
+                raise httpx2.ConnectError("offline", request=request)
+            return httpx2.Response(answer)
+        basic = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()
+        if self.client_secret is None or auth_header_of(request) != f"Basic {basic}":
+            return httpx2.Response(401, json={"message": "Bad credentials"})
+        token = json.loads(request.content)["access_token"]
+        if not any(
+            g.access_token == token and not g.revoked and not g.expired_access for g in self.grants
+        ):
+            return httpx2.Response(self.end_dead, json={"message": "Not Found"})
+        self.revoke_all()
+        return httpx2.Response(204)
 
     def _new_grant(self, scope: str) -> IssuedGrant:
         self._seq += 1
