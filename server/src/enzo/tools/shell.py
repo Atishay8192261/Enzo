@@ -399,7 +399,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
         timed_out = True
     finally:  # also when the turn was stopped: nothing it started keeps running
         lifeline.close()
-        await asyncio.shield(_ended(proc, exited, reader, told, mark))
+        await asyncio.shield(_ended(transport, proc, exited, reader, told, mark))
     code = proc.returncode
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
@@ -419,6 +419,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
 
 
 async def _ended(
+    transport: asyncio.SubprocessTransport,
     proc: asyncio.subprocess.Process,
     exited: asyncio.Event,
     reader: asyncio.Task[None],
@@ -445,6 +446,7 @@ async def _ended(
                 os.kill(pid, signal.SIGKILL)
     if not (await asyncio.wait({reader}, timeout=1))[0]:
         reader.cancel()
+    transport.close()  # a program still alive may hold the output: Enzo lets go of its own end
 
 
 def strays(mark: str) -> list[int]:
