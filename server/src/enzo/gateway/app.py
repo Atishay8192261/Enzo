@@ -38,6 +38,7 @@ from enzo.brain.router import Router
 from enzo.brief import Brief, Briefs, brief_tools
 from enzo.brief.drafts import DraftReplies, after_brief, draft_tools, finisher
 from enzo.browser.held import HeldSignIns
+from enzo.browser.reader import PageRenderer
 from enzo.browser.session import Browsers, has_display
 from enzo.browser.tools import browser_tools
 from enzo.bundled_db import Watch
@@ -416,6 +417,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             on_set=runner.poke,
             index=index,
             private=(cfg.config_dir,),
+            render=PageRenderer(web, executable=cfg.browser_path).render,
         ),
         *stored_tools(outputs),
         *image_tools(images),
