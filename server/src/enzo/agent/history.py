@@ -11,7 +11,7 @@ open, and it broke the chat for good.
 """
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 
 from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.tools.registry import ToolError
@@ -21,6 +21,12 @@ MOVED_ON = (
     "Ask again if it is still needed."
 )
 NEVER_ANSWERED = "Not run: this action was never answered, so it did not happen."
+#: For a call that was running when Enzo stopped (#433): never "not run", it may be done.
+INTERRUPTED = (
+    "Enzo stopped while this was running, so it may have happened, fully or in part. "
+    "Check whether it did before doing it again, and ask the user if you cannot tell."
+)
+NOT_STARTED = "Not run: it was declined, or had not started when Enzo stopped."
 
 
 def open_calls(messages: Sequence[Message]) -> tuple[ToolCall, ...]:
@@ -112,12 +118,17 @@ def _error(content: str) -> ToolError | None:
         return None
 
 
-def close_open_calls(messages: Sequence[Message], why: str = MOVED_ON) -> Message | None:
-    """The results that close the calls left open at the end, or None when there are none."""
+def close_open_calls(
+    messages: Sequence[Message], why: str = MOVED_ON, *, started: Collection[str] = ()
+) -> Message | None:
+    """The results that close the calls left open at the end, or None when there are none.
+    ``started``: the calls that were running when Enzo stopped; they may have happened (#433)."""
     calls = open_calls(messages)
     if not calls:
         return None
-    return Message.tool(*(_not_run(c, why) for c in calls))
+    if any(c.id in started for c in calls):
+        why = NOT_STARTED
+    return Message.tool(*(_interrupted(c) if c.id in started else _not_run(c, why) for c in calls))
 
 
 def repair(messages: Sequence[Message]) -> list[Message]:
@@ -155,6 +166,11 @@ def not_run(why: str) -> str:
     """A closed call's result: the error shape every tool returns, kind ``not_run``, so a reopened
     chat shows the step as not run (like a declined one), never as failed."""
     return ToolError(error="not_run", message=why).model_dump_json()
+
+
+def _interrupted(call: ToolCall) -> ToolResult:
+    content = ToolError(error="stopped", message=INTERRUPTED).model_dump_json()
+    return ToolResult(call_id=call.id, name=call.name, content=content, is_error=True)
 
 
 def _not_run(call: ToolCall, why: str) -> ToolResult:

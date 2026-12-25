@@ -332,7 +332,7 @@ class Subagents:
     # The brain's view of each turn (TurnPlanner).
 
     async def plan(self, conversation_id: uuid.UUID, *, message: bool) -> TurnPlan:
-        """A helper's chat works with the helpers' step limit and saves every step. A new
+        """A helper's chat works with the helpers' step limit. A new
         message in any chat carries the reports that came back for it, and which helpers are
         still at work."""
         helper = await self.store.by_chat(conversation_id)
@@ -356,7 +356,6 @@ class Subagents:
         return TurnPlan(
             notes=tuple(notes),
             max_steps=((fixed and fixed.max_steps) or self._steps) if own else None,
-            checkpoint=own,
             carrying=carrying,
             # A workflow step uses only its own tools, with its own approvals (ADR 0032).
             tools=fixed.tools if fixed else None,
