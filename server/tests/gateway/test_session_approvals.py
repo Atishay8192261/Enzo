@@ -5,12 +5,15 @@ command (git push) still asks and cannot be approved for the session; a revoke m
 again; each call the rule lets through is on record, naming the card that made the rule.
 """
 
+import asyncio
 import json
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from enzo.agent.service import ConversationService
@@ -20,7 +23,7 @@ from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
 from enzo.store.repository import Store
 from enzo.store.schema import ApprovalRow
-from enzo.tools import ToolRegistry
+from enzo.tools import SessionRule, Tool, ToolRegistry
 from enzo.tools.shell import shell_tools
 from tests.agent.strict import StrictBrain
 from tests.gateway.test_api import client, config, events, new_conversation
@@ -200,3 +203,91 @@ async def test_a_rule_decides_the_other_card_of_the_same_reply(
         True,
         rows["b1"].id,
     )
+
+
+class Note(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+
+
+class Saved(BaseModel):
+    done: bool
+
+
+@pytest.mark.parametrize("covered", [True, False], ids=["a session rule", "a connector"])
+async def test_a_step_that_may_have_gone_through_asks_again_even_in_an_approved_session(
+    store: Store, covered: bool
+) -> None:
+    """ "It may have gone through" is not the user's yes to a second try (PR 459)."""
+    slow = True
+    saved: list[str] = []
+
+    async def save(params: Note) -> Saved:
+        saved.append(params.text)
+        if slow:
+            await asyncio.sleep(5)
+        return Saved(done=True)
+
+    keep = Tool(
+        "keep_note",
+        "Keep a note.",
+        Note,
+        Saved,
+        save,
+        requires_approval=True,
+        timeout_s=0.05,
+        always_asks=None if covered else "it changes something in your account",
+        session=(lambda _p: SessionRule("notes", "keeping notes")) if covered else None,
+    )
+
+    def note(cid: str, text: str) -> Message:
+        args = json.dumps({"text": text})
+        return Message.assistant(
+            tool_calls=(ToolCall(id=cid, name="keep_note", arguments_json=args),)
+        )
+
+    brain = StrictBrain(
+        [
+            note("n1", "rent"),
+            note("n2", "rent"),  # at once, on its own
+            Message.assistant("it may be there"),
+            note("n3", "the rent"),  # a turn later, in other words
+            Message.assistant("kept"),
+            note("n4", "milk"),
+            Message.assistant("kept that too"),
+        ]
+    )
+    router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
+    svc = ConversationService(store, router, ToolRegistry([keep]))
+    async with client(svc) as c:
+        cid = await new_conversation(c)
+
+        async def turn(path: str, **body: Any) -> list[dict[str, Any]]:
+            got = events((await c.post(f"/conversations/{cid}/{path}", **body)).text)
+            return [d for k, d in got if k == "approval_needed"]
+
+        async def answer(card: dict[str, Any], **said: Any) -> None:
+            r = await c.post(f"/conversations/{cid}/approvals/{card['id']}", json=said)
+            assert r.status_code == 204
+
+        (first,) = await turn("turns", json={"message": "keep it"})
+        scope = {"scope": "session"} if covered else {}
+        await answer(first, approved=True, **scope)
+
+        (again,) = await turn("resume")
+        assert saved == ["rent"]  # not a second time without a yes
+        assert again["session"] is None
+        await answer(again, approved=False)
+        assert await turn("resume") == []
+
+        (later,) = await turn("turns", json={"message": "well?"})
+        assert saved == ["rent"]
+        slow = False
+        await answer(later, approved=True)
+        assert await turn("resume") == []
+        assert saved == ["rent", "the rent"]
+
+        # It worked: the session's rule holds again. A connector's change always asks.
+        cards = await turn("turns", json={"message": "and milk"})
+        assert len(cards) == (0 if covered else 1)
