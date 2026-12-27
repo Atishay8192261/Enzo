@@ -1,0 +1,190 @@
+"""GitHub through the ``gh`` command already on this computer (ADR 0132).
+
+When no GitHub account is connected in Enzo, the "github" toolbox holds one tool that looks things
+up with ``gh``, as whoever is signed in there. Looking needs no card, like a connected account's
+reads, so only what cannot change anything runs here: a fixed list of ``gh`` commands, started
+without a shell, never a page in a browser, never a wait, and never another address than GitHub's.
+A change (an issue, a push, a pull request) is a ``run_command``, which asks with its exact text."""
+
+import re
+import shlex
+import shutil
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from enzo.tools.focus import NOT_CONNECTED
+from enzo.tools.registry import Outgoing, Tool, tool
+from enzo.tools.shell import run
+
+LOOK = "look_on_github"
+#: Where installers put it, for a gateway started without the user's own PATH (a login item).
+_USUAL = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/home/linuxbrew/.linuxbrew/bin/gh")
+#: ``gh`` commands that only read.
+READS = {
+    "issue": frozenset({"list", "view", "status"}),
+    "label": frozenset({"list"}),
+    "pr": frozenset({"list", "view", "status", "diff", "checks"}),
+    "release": frozenset({"list", "view"}),
+    "repo": frozenset({"list", "view"}),
+    "run": frozenset({"list", "view"}),
+    "search": frozenset({"code", "commits", "issues", "prs", "repos"}),
+    "workflow": frozenset({"list", "view"}),
+}
+#: ``gh api`` reads one address under ``repos/``: any flag but these could send or change.
+_API_PATH = re.compile(r"/?repos/[A-Za-z0-9-]+/[\w.-]+(/[\w./-]*)?(\?[\w=&%.:+-]*)?", re.ASCII)
+_API_FLAGS = {"--jq": 1, "-q": 1, "--paginate": 0}
+#: Opens a browser, or waits.
+_NOT_HERE = frozenset({"-w", "--web", "--watch"})
+#: A short flag stands alone, so nothing hides behind another one (``-cw``, ``-cRevil.com/a/b``).
+_SHORT = re.compile(r"-[A-Za-z]|-L\d+", re.ASCII)
+#: A repository on github.com: a name with another computer in front would be asked there.
+_REPO = re.compile(r"(?:(?:https://)?github\.com/)?(?:[A-Za-z0-9-]+/)?[\w.-]+", re.ASCII)
+_NEEDS_SIGN_IN = 4
+_TIMEOUT_S = 60
+#: ``gh`` has no command that lists commits, and 30 of them are 110,000 characters of raw JSON,
+#: which a small model reads until it gives up (measured, ADR 0132): one line each instead, with the
+#: day it landed, which is what ``since`` goes by.
+_COMMITS = re.compile(r"/?repos/[^/?]+/[^/?]+/commits/?(\?.*)?")
+_ONE_LINE = '.[] | [.sha[0:7], .commit.committer.date, (.commit.message | split("\\n")[0])] | @tsv'
+#: Any other ``gh api`` answer longer than this, without ``--jq``, is refused.
+_MOST_UNFILTERED = 12_000
+
+
+class LookParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    args: list[str] = Field(
+        min_length=2,
+        max_length=40,
+        description='The words after gh, each its own item: ["issue", "list", "-R", "owner/name"].',
+    )
+
+
+class Looked(BaseModel):
+    exit_code: int | None
+    output: str
+    timed_out: bool
+
+
+class NotALookError(ValueError):
+    """A ``gh`` command this tool does not run."""
+
+
+def tidy(args: list[str]) -> list[str]:
+    """``args`` with a ``gh api`` address given in pieces (``repos``, ``o/r/commits``, ``?since=…``)
+    put together, and a list of commits kept to one line each."""
+    if args[0] != "api":
+        return args
+    flags = next((i for i, word in enumerate(args) if word[:1] == "-"), len(args))
+    address = "/".join(args[1:flags]).replace("/?", "?")
+    rest = args[flags:]
+    if _COMMITS.fullmatch(address) and not {"--jq", "-q"} & set(rest):
+        rest = [*rest, "--jq", _ONE_LINE]
+    return ["api", address, *rest]
+
+
+def check(args: list[str]) -> None:
+    """Refuses anything but a look on GitHub itself."""
+    if args[0] == "api":
+        _check_api(args[1:])
+        return
+    if args[1] not in READS.get(args[0], ()):
+        known = "; ".join(f"{group} {'/'.join(sorted(names))}" for group, names in READS.items())
+        msg = (
+            f"gh {args[0]} {args[1]} is not one of the commands that only look: {known}; "
+            "api repos/owner/name/... (commits: api repos/owner/name/commits). To change "
+            "something, use run_command: the user approves it there."
+        )
+        raise NotALookError(msg)
+    # --repo=owner/name reads as --repo owner/name.
+    words = [part for w in args[2:] for part in (w.split("=", 1) if w[:2] == "--" else [w])]
+    for before, word in zip(["", *words], words, strict=False):
+        if word in _NOT_HERE:
+            msg = f"{word} is not possible here: nothing opens or waits. Leave it out."
+            raise NotALookError(msg)
+        if word[:1] == "-" and word[:2] != "--" and not _SHORT.fullmatch(word):
+            msg = f"write the flag and the value of {word} apart"
+            raise NotALookError(msg)
+        names_repo = before in {"-R", "--repo"} or (
+            args[:2] == ["repo", "view"] and "-" not in (word[:1], before[:1])
+        )
+        if names_repo and not _REPO.fullmatch(word):
+            msg = f"{word} is not a repository on GitHub: write owner/name"
+            raise NotALookError(msg)
+        # A search's words are only words; anywhere else, an address is where gh asks.
+        if args[0] != "search" and "://" in word and not word.startswith("https://github.com/"):
+            msg = "only addresses on https://github.com/ are looked up"
+            raise NotALookError(msg)
+
+
+def _check_api(args: list[str]) -> None:
+    if not _API_PATH.fullmatch(args[0]) or ".." in args[0]:
+        msg = "gh api only reads one address here, as one item: repos/owner/name/commits"
+        raise NotALookError(msg)
+    rest = args[1:]
+    while rest:
+        takes = _API_FLAGS.get(rest[0])
+        if takes is None:
+            msg = f"gh api only takes --jq and --paginate here, not {rest[0]}"
+            raise NotALookError(msg)
+        rest = rest[1 + takes :]
+
+
+def installed() -> str | None:
+    """Where ``gh`` is on this computer, if it is."""
+    return shutil.which("gh") or next((p for p in _USUAL if shutil.which(p)), None)
+
+
+def _activity(p: LookParams) -> str:
+    return f"Looking on GitHub: {' '.join(p.args[:2])}"
+
+
+def _outbound(p: LookParams) -> list[Outgoing]:
+    return [Outgoing(text=" ".join(p.args), channel="search")]
+
+
+def gh_tools() -> list[Tool[Any, Any]]:
+    """The one tool. Whether ``gh`` is installed and signed in shows when it is used: both can
+    change at any time, and without the tool a brain searches the web for a private repository."""
+
+    @tool(
+        name=LOOK,
+        description=(
+            "Look something up on GitHub with the gh command, signed in as the user: repositories "
+            "(private ones too, which the web and pages never show), issues, pull requests, "
+            "checks, commits, releases. "
+            "It only reads and needs no approval. Name the repository with -R owner/name; when "
+            "the user gave only its name, find the owner with repo list first. Examples: "
+            "issue list -R o/r; pr view 12 -R o/r --comments; pr checks 12 -R o/r; "
+            "run list -R o/r -L 5, then run view ID -R o/r --log-failed for why one failed; "
+            "api repos/o/r/commits?since=2026-01-31T00:00:00Z for what changed since a day. "
+            "The time in an issue or pull request list is its last change, not when it was opened. "
+            "To change something (open an issue, clone, commit, push, open a pull request), use "
+            "run_command (files toolbox) with gh or git: the user approves each one."
+        ),
+        timeout_s=_TIMEOUT_S + 30,
+        untrusted_output=True,
+        activity=_activity,
+        outbound=_outbound,
+    )
+    async def look_on_github(p: LookParams) -> Looked:
+        args = tidy(p.args)
+        check(args)
+        program = installed()
+        if program is None:
+            raise ValueError(NOT_CONNECTED["github"])
+        done = await run(shlex.join([program, *args]), Path.home(), _TIMEOUT_S)
+        if done.exit_code == _NEEDS_SIGN_IN or (done.exit_code and "gh auth login" in done.output):
+            raise ValueError(NOT_CONNECTED["github"])
+        filtered = {"--jq", "-q"} & set(args)
+        if args[0] == "api" and not filtered and len(done.output) > _MOST_UNFILTERED:
+            msg = (
+                f"The answer is {len(done.output):,} characters. Ask again with --jq for only what "
+                "you need, for example --jq '.[] | [.name, .state] | @tsv'"
+            )
+            raise ValueError(msg)
+        return Looked(exit_code=done.exit_code, output=done.output, timed_out=done.timed_out)
+
+    return [look_on_github]
