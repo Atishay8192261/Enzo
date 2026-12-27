@@ -259,7 +259,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   framing rides in `TurnMeta.note` (context part), so clients show only the instruction. `job_var` tells
   `finish_task` which task is running. A task is claimed only while `running_since` is null.
 - Bun's default 5 s test timeout kills a slow test but leaves it running, which breaks the tests after it:
-  `clients/cli/bunfig.toml` sets 20 s. Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
+  the `test` script passes
+  `--timeout 20000` (Bun 1.4 ignores a `timeout` in `bunfig.toml`). Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
 - React reuses a component at the same spot: dialogs get `key={kind}`, or a typed filter carries over.
 - Tree-sitter code highlighting fails inside `bun test` (it warns and falls back) but works from source and
   in compiled binaries.
