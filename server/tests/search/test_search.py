@@ -27,6 +27,7 @@ from enzo.search.sources import (
     Found,
     Gdelt,
     GitHub,
+    OpenMeteo,
     PublicSource,
     Site,
     SourceError,
@@ -397,10 +398,66 @@ async def test_a_dated_search_that_finds_nothing_that_fits_looks_at_pages_of_any
     assert out.note
 
 
+async def test_a_flooded_news_page_does_not_hold_up_enzo() -> None:
+    """Anybody can edit it. Reading this one took seconds, with every chat waiting."""
+    leaf = '<li>War <a class="external" href="https://a.example/x">(S)</a></li>'
+    long = f"<li><a>{'&lt;' * 100_000}</a><ul>{leaf * 600}</ul></li>"
+    web = Web(**{"current events": {"parse": {"text": f'<div class="vevent">{long}</div>'}}})
+    began = time.monotonic()
+    async with web.client() as http:
+        assert await CurrentEvents().find(Ask("war", ("war",), "news"), http)
+    assert time.monotonic() - began < 3
+
+
 async def test_a_dated_search_that_found_what_it_should_stays_dated() -> None:
     web = Web()
     out = await search(web, topic="news", time_range="year")
     assert out.note is None
+
+
+@pytest.mark.parametrize(
+    ("query", "more", "place"),
+    [
+        ("Lisbon weather right now", {}, "Lisbon"),
+        ("weather Lisbon", {"time_range": "day"}, "Lisbon"),
+        ("Lisboa", {"topic": "weather"}, "Lisboa"),
+        ("weather in San Jose, California today", {}, "San Jose, California"),
+    ],
+)
+async def test_the_weather_of_a_place(query: str, more: dict[str, str], place: str) -> None:
+    web = Web()
+    out = await search(web, query, **more)
+    assert web.query("geocoding-api.open-meteo.com", "name") == place  # and nothing else is told
+    now = next(r for r in out.results if "open-meteo.com" in r.url)
+    assert now.title == "Weather in Lisbon, Lisbon District, Portugal"
+    assert "14°C (58°F), feels like 13°C (55°F), Light rain" in now.snippet
+    assert "Thu Dec 31: Clear, 9°C (48°F) to 16°C (61°F)" in now.snippet
+    assert "Open-Meteo" in now.snippet  # its licence: named wherever its data is shown
+
+
+async def test_a_state_without_its_comma_is_still_found() -> None:
+    web = Web()
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        said = web(request)
+        unknown = request.url.host.startswith("geo") and "," not in request.url.params["name"]
+        return httpx2.Response(200, json={}) if unknown else said
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http:
+        ask = Ask("San Jose California weather", ("San", "Jose", "California", "weather"))
+        assert await OpenMeteo().find(ask, http)
+
+
+async def test_no_such_place_is_nothing_found_and_a_broken_answer_is_no_answer() -> None:
+    async with Web(**{"geocoding-api.open-meteo.com": {}}).client() as http:
+        assert await OpenMeteo().find(Ask("Xyzzy weather", ("Xyzzy", "weather")), http) == []
+    out = await search(Web(**{"api.open-meteo.com": {"current": {}}}), "Lisbon weather")
+    assert out.no_answer == ["Open-Meteo"]
+
+
+def test_only_a_search_for_the_weather_asks_for_it() -> None:
+    assert not OpenMeteo().suits(Ask("Lisbon", ("Lisbon",)))
+    assert not OpenMeteo().suits(Ask("weather app", ("weather", "app"), "code"))
 
 
 @pytest.mark.parametrize("topic", ["shopping", "places"])
