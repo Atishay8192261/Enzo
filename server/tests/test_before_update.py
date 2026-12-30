@@ -179,6 +179,31 @@ def test_an_older_enzo_says_a_newer_one_changed_the_database_and_where_the_copy_
     assert version(old_database) == "9999"
 
 
+def test_the_copy_made_before_an_update_comes_back_on_the_older_enzo(
+    old_database: Db, folders: backup.Folders, home: Path
+) -> None:
+    """Going back a version: the older Enzo puts the copy over what the newer one changed."""
+    copy = backup.before_update(old_database.url, folders)
+    assert copy is not None
+    run(old_database.plain, "UPDATE alembic_version SET version_num = '9999'")  # a newer Enzo's
+    run(old_database.plain, "CREATE TABLE from_a_newer_enzo (id int)")
+    run(old_database.plain, "UPDATE conversations SET title = 'Changed since'")
+
+    with pytest.raises(backup.BackupError, match="--replace"):
+        backup.restore(copy.path, old_database.url, folders, ports=[])
+    assert version(old_database) == "9999"
+
+    done = backup.restore(copy.path, old_database.url, folders, replace=True, ports=[])
+
+    assert run(old_database.plain, "SELECT title FROM conversations") == "Trip to Lisbon"
+    assert run(old_database.plain, "SELECT to_regclass('from_a_newer_enzo')") is None
+    assert (
+        version(old_database)
+        == ScriptDirectory.from_config(alembic_config(old_database.url)).get_current_head()
+    )
+    assert done.safety is not None  # what the newer Enzo had is kept too
+
+
 class _StopError(Exception):
     pass
 
