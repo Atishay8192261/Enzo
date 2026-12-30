@@ -54,7 +54,9 @@ def brains_file(meter: str) -> str:
     shipped = (resources.files("enzo") / "brain" / "brains.toml").read_text(encoding="utf-8")
     first, last = shipped.index("# ---------- Anthropic"), shipped.index("# ---------- Routing")
     ours = (Path(__file__).parent / "gemini.toml").read_text(encoding="utf-8")
-    return shipped[:first] + ours.replace("{meter}", meter) + "\n" + shipped[last:]
+    # None of Gemini's is made for one task: each goes by its tier.
+    routing = re.sub(r"^\[routing\.made_for\].*?(?=^\[)", "", shipped[last:], flags=re.M | re.S)
+    return shipped[:first] + ours.replace("{meter}", meter) + "\n" + routing
 
 
 class Meter:

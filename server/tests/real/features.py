@@ -150,6 +150,7 @@ NEEDS = {
     "tool:generate_image": "a paid key",
     "tool:generate_video": "a paid key",
     "tool:transcribe_recording": "a paid key",
+    "tool:look_on_github": "`gh` signed in to a GitHub account",
     "job:voice": "a paid key",
     "job:second-provider": "a second provider's key",
     "screen:web-phone": "a real phone",

@@ -156,7 +156,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | stop_workflow | none | first:stop-both, tools:stop-a-workflow |
 | browser_ask_control | Dec 23, 0.4.0: worked | **none yet** |
 | browser_ask_sign_in | Dec 23, 0.4.0: worked | tools:browser-login |
-| look_on_github | none | **none yet** |
+| look_on_github | none | left out: needs `gh` signed in to a GitHub account |
 | view_image | none | tools:receipt-in-the-folder |
 | spend_more_today | Dec 29, #479 (gpt-6-luna): worked | repeats:limit |
 | show_card | Dec 23, 5aaa8f4b: worked | tools:compare-in-a-card |
