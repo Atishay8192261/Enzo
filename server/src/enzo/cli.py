@@ -509,7 +509,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     import uvicorn  # noqa: PLC0415 - only the gateway process needs the server stack
 
     from enzo import bundled_db  # noqa: PLC0415
-    from enzo.deploy.service import terminal_env  # noqa: PLC0415
+    from enzo.deploy.service import recorded_port, terminal_env  # noqa: PLC0415
     from enzo.gateway.app import create_app  # noqa: PLC0415
     from enzo.store.migrate import upgrade  # noqa: PLC0415
 
@@ -518,6 +518,10 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     # normally instead, so they run. Set first: a stop can come while the database starts.
     signal.signal(signal.SIGTERM, _exit_normally)
     kept = terminal_env() if service else None
+    if service and (port := recorded_port()) is not None:
+        os.environ["ENZO_PORT"] = str(port)
+        if launcher.health(port) is not None:
+            return 0  # one Enzo runs already: never two on one database
     if kept is not None:
         os.environ.update(kept)
     # An installed gateway (started by the apps) writes only its log file (#48); `enzo serve`
@@ -585,7 +589,8 @@ def _restart_on_new_code(log: logging.Logger) -> None:
     atexit.unregister(launcher.forget_own_pid)
     log.info("gateway.restart", extra={"version": __version__})
     atexit._run_exitfuncs()  # what a normal exit runs (logging's flush last), before the exec
-    again = [sys.executable, "-P", "-m", "enzo.cli", *sys.argv[1:]]  # -P: not from its folder
+    alone = "-I" if sys.flags.isolated else "-P"  # -P: not from its folder
+    again = [sys.executable, alone, "-m", "enzo.cli", *sys.argv[1:]]
     os.execv(sys.executable, again)  # noqa: S606
 
 
@@ -1189,13 +1194,13 @@ def _bring_up(port: int) -> None:
     found = launcher.health(port)
     if found is not None and (found.get("version") == __version__ or not service.here()):
         return
+    print("Starting Enzo…" if found is None else f"Restarting Enzo for version {__version__}…")
+    up = False
     if found is None:
-        print("Starting Enzo…")
-        up = service.start()
-    else:
-        print(f"Restarting Enzo for version {__version__}…")
-        done = service.install(service.this_enzo(), port, terminal=os.environ, boot=False)
-        up = done.ok
+        with contextlib.suppress(service.ServiceError):
+            up = service.start()
+    if not up and service.here():  # another version, or a part of the service is gone
+        up = service.install(service.this_enzo(), port, terminal=os.environ, boot=False).ok
     if not up:
         msg = "Enzo doesn't start here. See why: enzo service status"
         raise launcher.LauncherError(msg)

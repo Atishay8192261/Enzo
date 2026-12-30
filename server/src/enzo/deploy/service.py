@@ -35,6 +35,7 @@ import httpx2
 from enzo import __version__, launcher, logs
 from enzo.accounts.vault import VaultUnavailableError, create_key_file, read_key_file
 from enzo.config import Settings
+from enzo.deploy import mac_app
 from enzo.paths import data_dir, private_dir, state_dir
 
 #: Not the local default (8787): the user's computer may run its own Enzo while it reaches this
@@ -192,12 +193,21 @@ WantedBy=default.target
 """
 
 
-def launchd_plist(exe: Path, port: int, log: Path) -> bytes:
+def launchd_plist(exe: Path, port: int, log: Path, app: Path | None = None) -> bytes:
+    """``app``: what starts Enzo on a user's Mac; it knows what to start (``mac_app``), and Enzo
+    then reads its port from its own record."""
+    start: dict[str, object] = (
+        {"ProgramArguments": [str(app)], "AssociatedBundleIdentifiers": [mac_app.BUNDLE_ID]}
+        if app is not None
+        else {
+            "ProgramArguments": [str(exe), "serve", "--service"],
+            "EnvironmentVariables": {"ENZO_PORT": str(port)},
+        }
+    )
     return plistlib.dumps(
         {
             "Label": LABEL,
-            "ProgramArguments": [str(exe), "serve", "--service"],
-            "EnvironmentVariables": {"ENZO_PORT": str(port)},
+            **start,
             "RunAtLoad": True,
             # Restart when it fails (not after `enzo service stop`, which unloads it).
             "KeepAlive": {"SuccessfulExit": False},
@@ -355,7 +365,7 @@ class Launchd:
     name = "launchd"
 
     def __init__(self, home: Path | None = None) -> None:
-        home = home or _home()
+        self.home = home = home or _home()
         self.plist_path = home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
         self.domain = f"gui/{os.getuid()}"
         self.target = f"{self.domain}/{LABEL}"
@@ -374,7 +384,7 @@ class Launchd:
     def install(self, exe: Path, port: int) -> None:
         log = private_dir(logs.log_dir(state_dir())) / "service.log"
         self.plist_path.parent.mkdir(parents=True, exist_ok=True)
-        self.plist_path.write_bytes(launchd_plist(exe, port, log))
+        self.plist_path.write_bytes(launchd_plist(exe, port, log, mac_app.ready(exe, self.home)))
         run(["launchctl", "bootout", self.target])  # an older copy, if loaded
         _wait_until(lambda: not self._loaded(), 10)
         self._must("enable", self.target)
@@ -395,6 +405,7 @@ class Launchd:
         run(["launchctl", "bootout", self.target])
         run(["launchctl", "enable", self.target])  # forget the "disabled" mark
         self.plist_path.unlink(missing_ok=True)
+        mac_app.remove(self.home)
 
     def forget(self) -> None:
         self.plist_path.unlink(missing_ok=True)  # read at login only: the loaded one runs on
