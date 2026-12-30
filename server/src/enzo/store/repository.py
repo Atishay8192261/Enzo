@@ -1453,17 +1453,14 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
 
 
 async def _companies(session: AsyncSession, chat: uuid.UUID) -> list[str]:
-    """Whose models answered in ``chat``, the last one first. A stand-in for one that was down
-    does not count."""
+    """Whose models answered in ``chat``, the last one first. Those that only stood in for one that
+    was down come after: Auto goes back to the other, but a local one still counts (ADR 0137)."""
+    at = func.max(BrainCallRow.started_at)
     found = await session.scalars(
         select(BrainCallRow.provider)
-        .where(
-            BrainCallRow.conversation_id == chat,
-            BrainCallRow.outcome == "ok",
-            BrainCallRow.fallback_from.is_(None),
-        )
+        .where(BrainCallRow.conversation_id == chat, BrainCallRow.outcome == "ok")
         .group_by(BrainCallRow.provider)
-        .order_by(func.max(BrainCallRow.started_at).desc())
+        .order_by(at.filter(BrainCallRow.fallback_from.is_(None)).desc().nulls_last(), at.desc())
     )
     return list(found)
 
