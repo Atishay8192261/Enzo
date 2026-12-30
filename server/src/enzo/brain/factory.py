@@ -77,6 +77,7 @@ def build_brain(
         provider=cfg.provider_name,
         cache_off=cfg.cache_off,
         tool_search=cfg.tool_search,
+        late_tools=cfg.late_tools,
     )
 
 

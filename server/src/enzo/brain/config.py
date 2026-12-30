@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from enzo.brain.pricing import Pricing
 
-type TaskKind = Literal["light", "hard", "streaming", "computer"]
+type TaskKind = Literal["light", "reading", "hard", "streaming", "computer"]
 type Tier = Literal["fast", "balanced", "powerful"]
 TIERS: tuple[Tier, ...] = ("fast", "balanced", "powerful")
 type Api = Literal["anthropic", "openai-responses"]
@@ -84,11 +84,18 @@ class BrainConfig(_Strict):
     #: references; OpenAI, GPT-5.4 and later: client-run ``tool_search``; ADR 0040 #7), so a
     #: load never rewrites the prompt cache. Off until checked live.
     tool_search: bool = False
+    #: Toolbox tools are added to the chat where they were loaded (OpenAI's ``additional_tools``,
+    #: also on a ChatGPT plan), not to the list the prompt starts with, so a load never rewrites
+    #: the prompt cache (ADR 0134). If OpenAI refuses it, Enzo goes on with the list.
+    late_tools: bool = False
 
     @model_validator(mode="after")
     def _tool_search_is_claude(self) -> Self:
         if self.tool_search and self.provider_name not in {"anthropic", "openai"}:
             msg = "tool_search is only for Claude and OpenAI's own GPT models"
+            raise ValueError(msg)
+        if self.late_tools and self.provider_name != "openai":
+            msg = "late_tools is only for OpenAI's own GPT models"
             raise ValueError(msg)
         return self
 
@@ -114,8 +121,9 @@ class BrainConfig(_Strict):
 class ClassifyConfig(_Strict):
     """Rules that pick a turn's task before any brain is called: explicit, logged, free."""
 
-    #: A new message longer than this (a pasted document) is a hard task: long-document reasoning.
-    long_message_chars: int = Field(default=20_000, gt=0)
+    #: A new message longer than this (a pasted document) is a hard task. None: length says
+    #: nothing about how hard it is.
+    long_message_chars: int | None = Field(default=None, gt=0)
 
 
 class ContextConfig(_Strict):

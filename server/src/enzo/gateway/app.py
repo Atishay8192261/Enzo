@@ -144,7 +144,7 @@ from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
 from enzo.store.repository import Store
-from enzo.subagents import HelperStore, Subagents, subagent_tools
+from enzo.subagents import HelperStore, Subagents, reading_tool, subagent_tools
 from enzo.tools.cards import card_tools
 from enzo.tools.chats import chat_tools
 from enzo.tools.focus import in_toolbox
@@ -769,7 +769,7 @@ def _helpers(cfg: Settings, service: ConversationService, bus: Bus, notify: Noti
         tokens=cfg.helper_tokens or None,
         notify=notify,
     )
-    for t in in_toolbox("helpers", subagent_tools(helpers)):
+    for t in (*in_toolbox("helpers", subagent_tools(helpers)), reading_tool(helpers)):
         service.registry.register(t)
     return helpers
 

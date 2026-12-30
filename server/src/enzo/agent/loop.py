@@ -235,6 +235,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     before_calls: BeforeCalls | None = None,
     granted: Container[str] | None = (),
     steer: Steer | None = None,
+    cards: bool = True,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -256,6 +257,8 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     None disables both applying and offering session approvals for a script's turn.
     ``steer``: what the user sent while this turn ran joins it after the step that ran then,
     before the brain is asked what is next (ADR 0117).
+    ``cards``: False for a helper the chat waits for: a call that needs the user's yes does not
+    run, and the helper is told so (ADR 0134).
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
@@ -301,6 +304,15 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
             waiting = set()  # every call open now is answered below, so no decision counts twice
             asking = [g.request for g in gates.values() if g.request and g.request.id not in known]
             covered, pending = _approval_queue(asking, granted)
+            if pending and not cards:
+                held = {r.id for r in pending}
+                gates = {
+                    call_id: replace(g, request=None, declined=NEEDS_A_YES, refused=True)
+                    if g.request and g.request.id in held
+                    else g
+                    for call_id, g in gates.items()
+                }
+                pending = []
             if pending:
                 for request in pending:
                     yield ApprovalNeeded(request)
@@ -379,7 +391,8 @@ class _Ask:
             return self
         ways = auto.wanted(self.router.config, self.registry, turn.messages, self.task)
         task, why = next((w for w in ways if w[0] not in turn.refused), ways[-1])
-        ask = self if task == self.task else self._moved(task, turn.messages)
+        moves = task != self.task or task == "reading"
+        ask = self._moved(task, turn.messages) if moves else self
         was, turn.task = turn.task or self.task, ask.task
         if ask.task != was:
             log.info("auto.task", extra={"task": ask.task, "was": was, "why": why})
@@ -390,14 +403,15 @@ class _Ask:
         provider has no other model for it."""
         router, vision = self.router, any(m.images for m in messages)
         try:
-            now = router.plan(self.task, affinity=self.affinity, quiet=True, vision=vision).primary
+            base: TaskKind = "streaming" if self.task == "reading" else self.task
+            now = router.plan(base, affinity=self.affinity, quiet=True, vision=vision).primary
             home = router.config.brains[now].provider_name
             new = router.plan(
                 task, affinity=self.affinity, quiet=True, vision=vision, provider=home
             ).primary
         except BrainError:  # the call itself says why
             return self
-        if new == now:
+        if new == now and self.task != "reading":
             return self
         return replace(self, task=task, sees=router.config.sees(new), provider=home)
 
@@ -517,6 +531,11 @@ class _StoppedError(Exception):
     """The user pressed Stop while the brain was answering."""
 
 
+#: What a helper the chat waits for hears in place of a card.
+NEEDS_A_YES = (
+    "Not run: this needs the user's yes, which only the chat that asked you can get. Go on "
+    "without it, and say in your report what you left out."
+)
 #: What the brain hears for a step the user stopped while it ran.
 NEVER_STARTED = "Not run: the user stopped Enzo before this step started."
 STEP_STOPPED = "Stopped: the user stopped Enzo while this step ran; it did not finish."
@@ -592,7 +611,7 @@ def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> 
     """Whether the model Auto moved to gave no answer (the account may not use it, a limit, an
     outage): the next call then goes to the one before it."""
     first = next((a.outcome for a in exc.attempts if isinstance(a, CallRecord)), None)
-    if ask.provider is None or first not in _GO_BACK:
+    if ask.provider is None or first not in _GO_BACK or ask.task == "streaming":
         return False
     log.warning("auto.refused", extra={"task": ask.task, "kind": first})
     turn.refused.add(ask.task)

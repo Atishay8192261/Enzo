@@ -57,6 +57,11 @@ class Helper:
     def open(self) -> bool:
         return self.status in OPEN
 
+    @property
+    def waited(self) -> bool:
+        """The turn that asked waits for it, and takes its report itself (ADR 0134)."""
+        return self.tools is not None and self.step_id is None
+
 
 @dataclass(frozen=True, slots=True)
 class Notice:

@@ -24,7 +24,7 @@ NAME = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
 KEY = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 SLOT = re.compile(r"\{([^{}]*)\}")
 #: A step never hands work on or starts a workflow: nesting stops at the step (spec §9.5).
-FORBIDDEN = frozenset({"delegate", "stop_helper", "run_workflow", "stop_workflow"})
+FORBIDDEN = frozenset({"delegate", "have_read", "stop_helper", "run_workflow", "stop_workflow"})
 MAX_ITEM_CHARS = 500
 MAX_TEXT_CHARS = 2000
 #: How a list input's items are told apart when it arrives as one text.

@@ -351,6 +351,9 @@ async def test_failed_brain_calls_are_persisted(store: Store) -> None:
     assert "slow down" in row.error
 
 
+LONG = 1_000
+
+
 def spread_service(store: Store, served: list[str]) -> tuple[ConversationService, Router]:
     """Two providers with a balanced and a powerful brain each; records which brain answered."""
 
@@ -366,7 +369,10 @@ def spread_service(store: Store, served: list[str]) -> tuple[ConversationService
                 "o-mid": brain("openai", "balanced", "o-mid"),
                 "o-top": brain("openai", "powerful", "o-top"),
             },
-            "routing": {"tasks": {"streaming": "balanced", "hard": "powerful"}},
+            "routing": {
+                "tasks": {"streaming": "balanced", "hard": "powerful"},
+                "classify": {"long_message_chars": LONG},
+            },
         }
     )
 
@@ -398,7 +404,7 @@ async def test_conversations_spread_across_providers_and_long_input_goes_powerfu
             assert answered[cid] == router.plan("streaming", affinity=cid).primary
         assert set(answered.values()) == {"a-mid", "o-mid"}  # both providers get conversations
         cid, mid = next(iter(answered.items()))
-        long = "x" * (router.config.routing.classify.long_message_chars + 1)
+        long = "x" * (LONG + 1)
         turn = await c.post(f"/conversations/{cid}/turns", json={"message": long})
         top = events(turn.text)[-1][1]["brain"]
         assert top == mid.replace("-mid", "-top")  # powerful tier, same provider

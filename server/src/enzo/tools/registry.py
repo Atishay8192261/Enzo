@@ -169,6 +169,7 @@ _SHOWS_ENZO = frozenset(
         "search_past_chats",
         "read_chat",
         "show_brief",
+        "have_read",
         "make_panel",
         "document_outline",
     }
@@ -743,6 +744,8 @@ class ToolRegistry:
             return False
         if result.name == "read_page":
             return not _carries(own, wanted)
+        if result.name == "have_read":  # its report is a model's words; the pages opened are not
+            return any(wanted in forms(u) for t in self._whole(result) for u in _opened(t))
         return result.name == "web_search" and any(
             wanted in forms(url) for text in self._whole(result) for url in _hits(text)
         )
@@ -1072,6 +1075,15 @@ def _hits(content: str) -> list[str]:
     try:
         found = json.loads(unfence(content)[0])["results"]
         return [hit["url"] for hit in found]
+    except (ValueError, KeyError, TypeError):  # shortened: the whole one is read too
+        return []
+
+
+def _opened(content: str) -> list[str]:
+    """The pages a reading helper opened, which Enzo's code lists beside its report."""
+    try:
+        found = json.loads(unfence(content)[0])["opened"]
+        return [url for url in found if isinstance(url, str)]
     except (ValueError, KeyError, TypeError):  # shortened: the whole one is read too
         return []
 

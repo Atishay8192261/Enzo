@@ -101,7 +101,7 @@ from enzo.store.turns import (
 )
 from enzo.today import user_today
 from enzo.tools.addresses import exact, named_in
-from enzo.tools.focus import focused, loaded_toolboxes
+from enzo.tools.focus import HAVE_READ, focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
 from enzo.tools.unstored import is_stub, stub
@@ -260,6 +260,11 @@ class TurnPlan:
     tools: tuple[str, ...] | None = None
     #: Tools that always wait for the user's approval in this turn.
     ask: tuple[str, ...] = ()
+    #: What the turn is, when its planner knows (ADR 0134); None: the message decides.
+    task: TaskKind | None = None
+    #: Another turn waits for this one: it gets its brief alone, with nothing Enzo remembers,
+    #: and shows the user no card.
+    waited: bool = False
 
 
 #: Hears a finished turn: the chat, the user's words, who wrote them and how it ended.
@@ -800,6 +805,8 @@ class ConversationService:
         attached = self._attached(asked.images)
         meta = _meta_of(asked)
         history, closing = await self._moved_on(conversation_id)
+        if plan.waited:
+            return self._brief_alone(text, meta, origin, history, saved)
         # "/weekly-review …" runs that playbook: its steps come with the message (ADR 0060).
         ran = playbook_run(text, self.playbooks.skills()) if self.playbooks else None
         if ran is not None and origin == "user":
@@ -868,6 +875,24 @@ class ConversationService:
         saved.marked = (len(prompt) - 1, origin) if origin != "user" else None
         # What really went into the prompt, after the budget cut: that is what the user is shown.
         saved.recalled = (len(prompt) - 1, _recalled(memory, past, recalled, always))
+        return prompt
+
+    def _brief_alone(
+        self, text: str, meta: TurnMeta, origin: Origin, history: list[Message], saved: _Saved
+    ) -> list[Message]:
+        """The prompt of a helper another turn waits for (ADR 0134)."""
+        timezone_var.set(meta.timezone)
+        request_var.set(None)
+        origin_var.set(origin)
+        prompt = compose_prompt(
+            system=self._system,
+            developer=None,
+            memory=[],
+            history=repair(history),
+            user_message=_user_message(text, meta),
+        )
+        saved.messages = len(prompt) - 1
+        saved.marked = (len(prompt) - 1, origin)
         return prompt
 
     async def _read_message(
@@ -1300,7 +1325,7 @@ class ConversationService:
         began = time.perf_counter()
         done: TurnOutcome | None = None
         window = await self._window(info.id)
-        task = self._classified(prompt, resume=saved.messages == len(prompt))
+        task = plan.task or self._classified(prompt, resume=saved.messages == len(prompt))
         # The message is kept before any work starts (ADR 0116).
         await self._save(info.id, saved, prompt, job=job.id, running=True)
         words = self._saying[info.id] = _Said(self.store, info.id)
@@ -1374,6 +1399,7 @@ class ConversationService:
             before_calls=keep,  # if it fails, nothing runs
             steer=steer if steers else None,
             granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
+            cards=not plan.waited,
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
             if isinstance(event, TextDelta):
@@ -1486,6 +1512,8 @@ class ConversationService:
         )
         if info.kind == "external":
             tools = tools.without({"search_notes"})
+        if not self.router.has_reader(override=info.brain, affinity=info.routes_as):
+            tools = tools.without({HAVE_READ})
         return tools.without(TEMPORARY_NEVER) if info.temporary else tools
 
     async def _ended(
