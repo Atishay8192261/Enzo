@@ -200,6 +200,8 @@ SECTIONS = {
 
 async def case_web(enzo: Enzo) -> None:
     chat = await told(enzo)
+    # This person finished the setup long ago: its window would cover every place.
+    (await enzo.http.post("/setup/done")).raise_for_status()
     app = Web(chat)
     await app.open()
     page = app.page
