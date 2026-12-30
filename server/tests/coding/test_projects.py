@@ -204,3 +204,16 @@ def test_the_home_folder_is_named_as_people_type_it(monkeypatch: pytest.MonkeyPa
     assert shown(Path("/home/me")) == "~"
     assert shown(Path("/home/me/code")) == "~/code"
     assert shown(Path("/srv/app")) == "/srv/app"
+
+
+def test_the_enzo_folder_needs_no_grant_and_the_refusal_says_what_to_use(home: Path) -> None:
+    enzo, config = home / "Enzo", home / "code" / "settings"
+    for folder in (enzo / "scripts", config):
+        folder.mkdir(parents=True)
+    for folder in (enzo, enzo / "scripts"):
+        with pytest.raises(ProjectError, match=r"needs no grant.*files toolbox"):
+            check_folder(str(folder), own=[enzo, config], workspace=enzo, home=home)
+    # Its settings, and a folder that holds the Enzo folder, are still never worked in.
+    for folder, workspace in ((config, enzo), (home / "code", home / "code" / "app")):
+        with pytest.raises(ProjectError, match="Enzo keeps its own files"):
+            check_folder(str(folder), own=[workspace, config], workspace=workspace, home=home)
