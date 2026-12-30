@@ -66,7 +66,7 @@ describe("Enzo using the computer, in the terminal (ADR 0035)", () => {
     expect(card).toContain("Enzo is using your computer: Postbox");
     await press(s, "ESCAPE");
     await until(s, "Stopped using your computer");
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(stop).toHaveBeenCalledWith("c1", {});
     await gone(s, "Enzo is using your computer");
   });
 });

@@ -90,12 +90,12 @@ async def test_messages_sent_quickly_go_in_together_and_in_order(store: Store) -
     assert brain.asked[HI] == 2
 
 
-async def test_send_later_waits_for_the_end_and_keeps_its_place(store: Store) -> None:
+async def test_send_later_waits_for_the_end_and_is_a_job_of_its_own(store: Store) -> None:
     svc, brain = await working(store, *says("Read it.", "Then that.", "And this."))
     chat = await store.create_conversation()
     reading = await in_step(svc, chat)
     await svc.send(chat, "then do that", later=True)
-    await svc.send(chat, "and this")  # sent after it: it never overtakes
+    await svc.send(chat, "and this", later=True)
     await reading
     await idle(svc, chat)
     assert await chat_of(store, chat) == [
