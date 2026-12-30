@@ -1323,7 +1323,7 @@ class ConversationService:
             if self._doing.pop(conversation_id, None) is not None:
                 self._changed(conversation_id)
 
-    async def _drive(  # noqa: PLR0913, PLR0917 - one turn's parts
+    async def _drive(  # noqa: PLR0913, PLR0915, PLR0917 - one turn's parts
         self,
         info: ConversationInfo,
         job: Job,
@@ -1401,6 +1401,13 @@ class ConversationService:
             live.saved(saved.held)  # a window that read them in the chat goes on after them
             return messages
 
+        async def reread(progress: Progress) -> Sequence[Message]:
+            """The turn as a restart would read it: without what the user made Enzo forget while
+            no AI answered. Only when the chat holds all of it, so no step is done again."""
+            if len(progress.messages) > saved.messages:
+                return progress.messages
+            return await self._going_on(info, job, saved)
+
         async for event in run_turn(
             self.router,
             self._tools_for(plan, info),
@@ -1422,6 +1429,7 @@ class ConversationService:
             cards=not plan.waited,
             up=up,
             patient=not plan.waited and _turn_device(prompt) not in HURRIED,
+            reread=reread,
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
             await words.hear(event)

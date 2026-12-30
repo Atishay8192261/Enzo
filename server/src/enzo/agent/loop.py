@@ -199,6 +199,10 @@ type BeforeCalls = Callable[[Progress, Sequence[Starting]], Awaitable[None]]
 type Steer = Callable[[Progress], Awaitable[Sequence[Message]]]
 
 
+#: Asked after a wait for an AI (ADR 0139): the turn so far as it reads now.
+type Reread = Callable[[Progress], Awaitable[Sequence[Message]]]
+
+
 #: ``Compacted``: older turns were summarized before a brain call (spec §5.2).
 type AgentEvent = (
     TextDelta
@@ -251,6 +255,11 @@ class _Turn:
         wait = self.tries.again()
         self.wait_s = wait or 0.0
         return wait is not None
+
+    def reads(self, messages: Sequence[Message]) -> None:
+        """The same turn, read again: the marks in it move with its length."""
+        self.mark += len(messages) - len(self.messages)
+        self.messages = list(messages)
 
     def went(self, up: tuple[str, str] | None) -> None:
         """The job is with a stronger model from here on: that one, and the one it began with."""
@@ -309,6 +318,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
     cards: bool = True,
     up: tuple[str, str] | None = None,
     patient: bool = False,
+    reread: Reread | None = None,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -335,6 +345,8 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
     ``up``: the turn waited or was cut off after its job went up to a stronger model: that one,
     and the one it began with (ADR 0140).
     ``patient``: when no AI answers, the turn waits until one does, up to a day (ADR 0139).
+    ``reread``: after such a wait the turn goes on from what this gives, so what the user deleted
+    meanwhile is not sent.
     """
     turn = _Turn(messages=list(history))
     turn.went(up)
@@ -352,6 +364,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
         window,
         cards=cards,
         patient=patient,
+        reread=reread,
     )
     decided = decisions or {}
     # The calls the saved decisions answer: those this turn was waiting on when it resumed.
@@ -489,6 +502,7 @@ class _Ask:
     cards: bool = True
     #: The turn waits out an outage.
     patient: bool = False
+    reread: Reread | None = None
 
     def auto(self, turn: _Turn) -> "_Ask":
         """How the next reply is routed, when the user left the model to Auto (ADR 0133)."""
@@ -554,6 +568,14 @@ def _halt(
     return None
 
 
+async def _wait(ask: _Ask, turn: _Turn) -> None:
+    """The wait before a new try. After one for an outage the turn is read again."""
+    await asyncio.sleep(turn.wait_s)
+    turn.wait_s = 0.0
+    if turn.away.tries and ask.reread is not None:
+        turn.reads(await ask.reread(turn.progress()))
+
+
 async def _ask_brain(
     ask: _Ask, turn: _Turn, stop: asyncio.Event | None
 ) -> AsyncIterator[TextDelta | Compacted | AiAway | TurnDone]:
@@ -568,8 +590,7 @@ async def _ask_brain(
     sent: list[Message] = turn.messages
     try:
         async with _stoppable(stop):
-            await asyncio.sleep(turn.wait_s)
-            turn.wait_s = 0.0
+            await _wait(ask, turn)
             _, everything = ask.offer(turn.messages)
             fit = await ask.fit(turn.messages, everything)
             turn.brain_calls.extend(fit.calls)
