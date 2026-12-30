@@ -15,7 +15,7 @@ sent found six ways it failed or lost something:
 
 | Found | Now |
 |---|---|
-| One earlier photo made every message fail on a model that cannot see | It gets a line in the photo's place, and goes on from what was said. A photo sent now is still refused before anything is saved |
+| One earlier photo made every message fail on a model that cannot see | It gets a line in the photo's place, and goes on from what was said. On Auto too the chat stays with its company for an old photo. A photo sent now is still refused before anything is saved |
 | A call id like Kimi's `functions.look:0`, or one used twice, is refused by Claude | Such an id gets a valid one, the same each time |
 | A reply that held only hidden thinking went to Claude empty, which it refuses | It is left out |
 | After a sign-in with another OpenAI account, its old hidden thinking can be refused, and so every message | The chat goes once more without that thinking; the words and results stay |

@@ -245,3 +245,26 @@ async def test_on_auto_a_chat_with_a_photo_goes_to_a_model_that_sees(
     await chat.say("what is this?", kept.id)
     await chat.say("which colour?")
     assert any(m.images for m in chat.got("gpt"))
+
+
+async def test_an_old_photo_does_not_take_the_chat_from_the_company_that_has_it(
+    store: Store, tmp_path: Path
+) -> None:
+    """All that was said to the local model since then went to the company that sees photos."""
+    chat = Chat(
+        store,
+        tmp_path,
+        gpt=[gpt("A boat."), gpt("Blue.")],
+        local=[Message.assistant(x) for x in "ab"],
+    )
+    chat.connected = {"openai", "local"}
+    kept = chat.images.keep(photo(300, 200), source="file")
+    await chat.start("gpt")
+    await chat.say("what is this?", kept.id)
+    await chat.pick("local")
+    await chat.say("only for you")
+    await chat.pick(None)
+    await chat.say("go on")
+    assert len(chat.brains["m-local"].calls) == 2
+    await chat.say("and this?", kept.id)  # a photo sent now needs one that sees
+    assert len(chat.brains["m-gpt"].calls) == 2

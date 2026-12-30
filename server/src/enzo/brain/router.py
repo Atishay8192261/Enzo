@@ -266,21 +266,17 @@ class Router:
         ``affinity`` (the conversation id) keeps a conversation with one provider. ``quiet``: a
         look ahead (e.g. at the budget) that sends nothing, so it is not logged as a route.
         ``vision``: the prompt has an image, so only brains that can see are chosen. One from
-        before in the chat asks for them, and goes on without when there is none (ADR 0136).
+        before in the chat asks for them, and goes on without when there is none, or when only
+        another company has one (ADR 0136).
         ``provider``: only this one's brains, with no fallback to another's."""
         if vision == "before":
-            look = partial(
-                self.plan,
-                task,
-                override=override,
-                affinity=affinity,
-                quiet=quiet,
-                provider=provider,
-            )
+            look = partial(self.plan, task, override=override, affinity=affinity, provider=provider)
             try:
-                return look(vision=True)
+                sees = look(vision=True, quiet=True).primary
             except CantSeeImagesError:
-                return look(vision=False)
+                return look(vision=False, quiet=quiet)
+            left = override is None and self._leaves(sees, look(quiet=True).primary, affinity)
+            return look(vision=not left, quiet=quiet)
         brains = self._config.brains
         if override is not None and override not in brains and override not in TIERS:
             msg = f"unknown brain or tier {override!r}"
@@ -331,6 +327,13 @@ class Router:
             },
         )
         return plan
+
+    def _leaves(self, sees: str, stays: str, affinity: str | None) -> bool:
+        """Going to ``sees`` for an old image would take the chat from the company that has it,
+        which can go on with ``stays``."""
+        company = (affinity or "").partition("@")[2]
+        brains = self._config.brains
+        return brains[sees].provider_name != company == brains[stays].provider_name
 
     def _providers(self, affinity: str | None) -> list[str]:
         """Connected providers. A chat that one has answered goes on with it, however many are
