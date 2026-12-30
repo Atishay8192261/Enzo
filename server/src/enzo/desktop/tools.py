@@ -362,7 +362,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         fields = field_lines(tree.nodes) if tree is not None and why else []
         target = (node.key, node.role, node.name, node.rect) if node else None
         content = [(n.key, n.value) for n in tree.nodes if n.editable] if tree and why else []
-        pin = t.pin("click", app.pid, tree.window if tree else "", target, place, content)
+        pin = t.pin("click", app.pid, tree.window if tree else "", target, place, content, why)
         detail = "\n".join([f"The window “{tree.window}” holds:" if tree else "", *fields])
         return pin, label, why, detail.strip() or None, owner
 
@@ -545,7 +545,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         ident = (focus.key, focus.role, focus.name) if focus else None
         pin = t.pin("press", app.pid, tree.window if tree else "", ident, args.keys, args.times)
         where = plain_words(focus.name, 60) if focus and focus.name else app.name
-        return t.pin(pin, content, menu_items(nodes)), risk, where, app.name
+        return t.pin(pin, content, menu_items(nodes), risk), risk, where, app.name
 
     async def prepare_press(args: PressParams) -> Prepared[PressParams]:
         t = task()
