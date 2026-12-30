@@ -22,17 +22,22 @@ from enzo.store.reach import NewerDatabaseError, plainly
 log = logging.getLogger("enzo.database")
 
 
+def _config() -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(resources.files("enzo") / "migrations"))
+    return config
+
+
 def upgrade(url: str) -> None:
     """Run every migration not yet applied, then add vectors to a database made without them
     once pgvector may be used (``enzo.store.vectors``). Synchronous: call it before the event
     loop starts."""
-    config = Config()
-    config.set_main_option("script_location", str(resources.files("enzo") / "migrations"))
+    config = _config()
     # Alembic's options are configparser values: "%" starts an interpolation there, and a URL
     # rendered by SQLAlchemy escapes the bundled server's socket path (host=%2F...).
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     with plainly(url):  # a wrong ENZO_DATABASE_URL is said in words, not a traceback
-        _refuse_newer(url, config)
+        _refuse_newer(url)
         command.upgrade(config, "head")
         asyncio.run(_add_vectors(url))
 
@@ -47,17 +52,24 @@ async def _add_vectors(url: str) -> None:
         await engine.dispose()
 
 
-def _refuse_newer(url: str, config: Config) -> None:
-    """An older Enzo opening a database a newer one changed: say so, and where the copy made
-    before that update is, instead of Alembic's "Can't locate revision"."""
+def newer(url: str) -> str | None:
+    """The migration a newer Enzo left this database at; None when this Enzo knows it."""
     current = asyncio.run(_current(url))
     if current is None:
-        return
+        return None
     try:
-        if ScriptDirectory.from_config(config).get_revision(current) is not None:
-            return
+        known = ScriptDirectory.from_config(_config()).get_revision(current) is not None
     except CommandError:
-        pass
+        known = False
+    return None if known else current
+
+
+def _refuse_newer(url: str) -> None:
+    """An older Enzo opening a database a newer one changed: say so, and where the copy made
+    before that update is, instead of Alembic's "Can't locate revision"."""
+    current = newer(url)
+    if current is None:
+        return
     from enzo import __version__  # noqa: PLC0415
     from enzo.backup import newest_before_update  # noqa: PLC0415 - pulls in the dump tools
     from enzo.paths import shown  # noqa: PLC0415
