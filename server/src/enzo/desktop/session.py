@@ -65,8 +65,16 @@ DEFAULT_CHARS = 10_000
 SHOT_EDGE = 1280
 #: How long an app gets to show its window after opening.
 OPEN_WAIT_S = 15.0
+#: How long an app that is open gets to show a window.
+WINDOW_WAIT_S = 5.0
 #: After a step, a moment for the app to draw what it did.
 SETTLE_S = 0.35
+#: Told to the brain when a step left the window as it was: a click that did nothing looked like
+#: one that worked, and smaller models made it again and again (#86).
+UNCHANGED = (
+    "The window reads the same as before this step. If it should have changed, do not repeat the "
+    "step: look at the screen, or go another way (a menu, a shortcut, another element)."
+)
 #: Text typed per backend call: a stop is noticed between chunks.
 TYPE_CHUNK = 40
 #: The ring's size around a point with no element (points).
@@ -123,6 +131,9 @@ class DesktopTask:
     shot: Shot | None = None
     tree: Tree | None = None
     refs: dict[str, Node] = field(default_factory=dict)
+    #: The last view the brain got, and whether Enzo has acted on the window since.
+    viewed: tuple[str, str, str] | None = None
+    acted: bool = False
     _ref_of: dict[str, str] = field(default_factory=dict)
     #: Where the sign goes: the chat of the turn that last used the task (a stop from the key
     #: comes from outside any turn, and still tells the chat).
@@ -392,7 +403,28 @@ class Desktops:
         await self.run(lambda b: b.activate(app))
         await self._show(task, sign=app.name)  # after the app came up, so the sign is above it
         await asyncio.sleep(self._settle_s)
+        await self._window_up(app)
         return app
+
+    async def _window_up(self, app: App) -> None:
+        """Wait for the app's window: one that is opening has none yet, and the first view was
+        empty. An app left running with every window closed is opened again, as a click on its
+        Dock icon does. Without one in the end, the view says so."""
+
+        def up(b: Backend) -> bool:
+            tree = b.tree(app, MAX_NODES)
+            if tree is not None:
+                return bool(tree.nodes)
+            return any(w.pid == app.pid for w in b.windows())  # it shares no elements
+
+        if await self.run(up):
+            return
+        await self.run(lambda b: b.launch(app.name))
+        deadline = time.monotonic() + WINDOW_WAIT_S
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.25)
+            if await self.run(up):
+                return
 
     async def _wait_for(self, name: str) -> App:
         deadline = time.monotonic() + OPEN_WAIT_S
@@ -460,6 +492,17 @@ class Desktops:
             return ScreenView(app=app, window="", screen="", truncated=False, notes=notes)
         text, refs = render(tree, task)
         task.refs = refs
+        now = (app, tree.window, text)
+        if task.acted and task.viewed == now:
+            notes.append(UNCHANGED)
+        task.viewed, task.acted = now, False
+        if not tree.nodes:
+            notes.append(
+                f"{app} shows no window. Open one from its menus or with a shortcut, such as "
+                f"{self.primary}+n."
+            )
+        if tree.more:
+            notes.append("A list or page in the window goes on past what shows: scroll for more.")
         cut = tree.cut or len(text) > max_chars
         if len(text) > max_chars:
             text = text[: text.rfind("\n", 0, max_chars) + 1 or max_chars]
@@ -535,6 +578,7 @@ class Desktops:
     async def act(self, task: DesktopTask, step: Callable[[Backend], None]) -> None:
         """Run one step in the app, then give it a moment to draw what it did."""
         task.require_open()
+        task.acted = True
         await self.run(step)
         if task.closed:
             raise task.ended()

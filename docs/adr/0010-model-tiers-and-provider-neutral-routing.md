@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (2026-11-18). Implements the decision of 2026-11-17 (bring your own account).
 - **Supersedes:** ADR 0003 decisions 3 (brain per task) and 8 (default routing and fixed fallback map)
+- **Amended by:** ADR 0133 (Auto may change the task, and so the model, inside a turn: decision 6)
 - **Spec:** §1.3.3 routing, §1.3.4 fallback, §1.3.6 user choice
 
 ## Context
