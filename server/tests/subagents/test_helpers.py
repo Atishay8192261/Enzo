@@ -283,11 +283,11 @@ async def test_a_message_sent_while_a_report_is_reviewed_waits_instead_of_being_
     )
     await r.until(lambda: r.brain.asked[MAIN] == 3)  # Enzo's own turn reviews the report
     assert r.service.running(chat)
-    sending = asyncio.create_task(r.service.send(chat, "also, hi"))
+    waiting = asyncio.create_task(drain(await r.service.send(chat, "also, hi")))
     await asyncio.sleep(0.2)
-    assert not sending.done()  # it waits for Enzo's turn; it is not refused
+    assert not waiting.done()  # it waits for Enzo's turn; it is not refused
     review.set()
-    assert done(await drain(await sending)) == "Hi!"
+    assert done(await waiting) == "Hi!"
     texts = [
         getattr(m.parts[-1 if m.role == "assistant" else 0], "text", "")
         for m in await store.history(chat)
@@ -337,6 +337,39 @@ async def test_closing_a_helper_stops_its_work_at_once(store: Store) -> None:
     assert "“Compare 5 laptops” was stopped by the user" in last_user_text(r.brain.seen[-1][1])
     with pytest.raises(ValueError, match="not working any more"):
         await r.helpers.stop_helper(helper.id, by="user")
+
+
+@pytest.mark.parametrize("reply_only", [False, True])
+async def test_stop_in_the_users_chat_ends_its_helpers_unless_it_only_sends(
+    store: Store, reply_only: bool
+) -> None:
+    """Stop means everything stops. "Stop and send" ends the reply, and the work goes on."""
+    r = rig(
+        store,
+        {
+            LAPTOPS: [Message.assistant("Report.")],
+            MAIN: [
+                delegate("d1", "Compare 5 laptops", f"{LAPTOPS} and compare them."),
+                Message.assistant("On it."),
+                Message.assistant("Never read."),
+                Message.assistant("Here they are."),
+            ],
+        },
+    )
+    working, reply = r.brain.hold(LAPTOPS, 1), r.brain.hold(MAIN, 3)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Five laptops: compare them"))
+    (helper,) = await r.helpers.store.open()
+    await r.until(lambda: r.brain.asked[LAPTOPS] == 1)
+    reading = asyncio.create_task(drain(await r.service.send(chat, "And tell me a story")))
+    await r.until(lambda: r.brain.asked[MAIN] == 3)
+    assert await r.service.stop(chat, reply_only=reply_only)
+    await reading
+    reply.set()
+    working.set()
+    await r.settled(helper.id, "done" if reply_only else "stopped")
+    await r.idle()
+    assert len(r.brain.answered(LAPTOPS)) == int(reply_only)
 
 
 async def test_esc_in_a_helpers_chat_closes_it_and_the_helpers_it_handed_work_to(

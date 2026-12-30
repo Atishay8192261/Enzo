@@ -29,7 +29,7 @@
    run one at a time per watch; one interrupted by a restart is recorded as failed, never re-run.
    Checks are claimed with `polling_since` (`FOR UPDATE SKIP LOCKED`), so none runs twice.
 4. **Stops:** an end is required (`until` or `times` wakes; "tell me when" is one). Failed checks
-   back off (interval × 2ⁿ, at most 6 h) and stop after 5 in a row. A rate limit (HTTP 429 from the
+   back off (interval × 2ⁿ, at most 6 h) and stop after 5 in a row; one nobody answered does not count (ADR 0122). A rate limit (HTTP 429 from the
    site, or the connector's own stop) stops every watch of that scope (the site, or Gmail/Calendar/
    GitHub) at once with no retry; a refused or missing sign-in stops it too. Each stop is reported
    in the chat it was set in; `/enable` turns a stopped one on again after a new dry run.
