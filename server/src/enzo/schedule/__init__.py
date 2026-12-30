@@ -9,6 +9,7 @@ from enzo.schedule.store import Delivery, Job, Schedule, ScheduleRefusedError, T
 from enzo.schedule.tools import FinishedTasks, schedule_tools
 
 if TYPE_CHECKING:
+    from enzo.auto_backup import AutoBackup
     from enzo.brief import Briefs
     from enzo.hooks.watcher import Watcher
 
@@ -39,9 +40,13 @@ class Background:
     watcher: "Watcher | None" = None
     #: The daily brief (ADR 0053), when the gateway runs it.
     briefs: "Briefs | None" = None
+    #: The daily backup (ADR 0124), when the gateway makes it.
+    backups: "AutoBackup | None" = None
 
     async def close(self) -> None:
-        """Stop briefs and watch checks still going (the runner stops on its own)."""
+        """Stop briefs, watch checks and a backup still going (the runner stops on its own)."""
+        if self.backups is not None:
+            await self.backups.stop()
         if self.briefs is not None:
             await self.briefs.stop()
         if self.watcher is not None:
