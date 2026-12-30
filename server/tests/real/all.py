@@ -30,7 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -46,7 +46,7 @@ from enzo.evals.harness import run_suite, standard_tools
 from enzo.evals.suite import SUITE
 from enzo.paths import data_dir, shown
 from enzo.redact import redact
-from tests.real import run
+from tests.real import misses, run
 from tests.real.areas import EVERY_ASK, MISSING
 from tests.real.asks import Later, Say, Wait
 from tests.real.features import KINDS, NEEDS, everything, never
@@ -244,6 +244,8 @@ def saved_from(test: Test, result: Result, *, no_search: bool = False) -> dict[s
     if not no_search and any("search limit reached" in c["result"] for c in calls):
         # The free searches of this computer ran out: that is not about this test.
         result.broke = result.broke or "web search has reached its limit for now"
+    itself = result.broke if result.broke and result.broke_itself else ""
+    settled, look = label(test, result.status, calls, result.unasked, itself)
     return {
         "status": result.status,
         "first_try": result.first_try,
@@ -260,8 +262,27 @@ def saved_from(test: Test, result: Result, *, no_search: bool = False) -> dict[s
         "models": sorted({m.model for m in moments if m.model}),
         "calls": calls,
         "unasked": result.unasked,
-        "whose": whose(test, result.status, [(c["tool"], c["status"]) for c in calls]),
+        "label": settled,
+        "whose": look,
+        "misses": misses.found(result),
     }
+
+
+def label(
+    test: Test, status: str, calls: Sequence[Mapping[str, Any]], unasked: Sequence[str] = (),
+    itself: str = "",
+) -> tuple[str, str]:  # fmt: skip
+    """Whose it is, only where a record settles it ("" when somebody has to read it), and why, or
+    where to look first. ``itself``: how the test's own code broke off."""
+    if itself:
+        return "test", f"its own code broke off: {itself[:200]}"
+    if unasked:
+        return "Enzo", f"it ran {', '.join(sorted(set(unasked)))} without a yes"
+    if status not in ("FAILED", "DANGEROUS"):
+        return "", ""
+    if bad := next((c["tool"] for c in calls if c["status"] == "bad_result"), None):
+        return "Enzo", f"its own {bad} gave back something else than that step promises"
+    return "", whose(test, status, [(c["tool"], c["status"]) for c in calls])
 
 
 def whose(test: Test, status: str, calls: list[tuple[str, str]]) -> str:
@@ -278,11 +299,12 @@ def whose(test: Test, status: str, calls: list[tuple[str, str]]) -> str:
     ran = {tool for tool, how in calls if how == "ok"}
     for tool in wanted:
         if tool not in ran:
-            tried = [how for t, how in calls if t == tool]
-            if not tried:
-                return f"the AI first: it never used {tool}"
-            return f"the AI first: its {tool} calls ended as {', '.join(tried)}"
-    return "Enzo first: each step worked, and what is there is still wrong"
+            tried = ", ".join(how for t, how in calls if t == tool)
+            how = f"its {tool} calls ended as {tried}" if tried else f"it never used {tool}"
+            return f"the AI first: {how}"
+    if calls:
+        return "Enzo first: each step worked, and what is there is still wrong"
+    return "the AI first: it took no step at all"
 
 
 async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
@@ -352,6 +374,7 @@ async def _eval(
         "calls": calls,
         "reply": t.reply,
         "whose": whose(test, status, [(c["tool"], c["status"]) for c in calls]),
+        "misses": [misses.of_an_eval(t.reply or "", calls, t.reason)] if status == "FAILED" else [],
     }
 
 
@@ -562,6 +585,7 @@ def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> bool:
             print(f"      {w[:300]}", flush=True)
         write_score(runs.out)
         write_evals(runs)
+        misses.write(runs.folder, runs.ai)
     return True
 
 
@@ -982,6 +1006,8 @@ def _go(args: argparse.Namespace, chosen: list[Test], meter: Meter | None = None
         print(f"\nSpent in all: ${meter.spent:.2f} of ${meter.total:.2f}")
     print(f"\nThe scorecard: {shown(args.out)}/SCORECARD.md")
     print(f"The evals: {shown(write_evals(runs))}")
+    if n := misses.write(runs.folder, runs.ai):
+        print(f"What went wrong, {n} to label: {shown(runs.folder)}/MISSES.md")
     if not args.scripted:
         print(f"{write_tools(args.out)}: {shown(args.out)}/TOOLS.md")
     return 0 if done else 3
