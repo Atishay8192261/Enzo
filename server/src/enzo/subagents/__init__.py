@@ -2,7 +2,7 @@
 
 from enzo.subagents.manager import MAX_DEPTH, HelperRefusedError, Subagents
 from enzo.subagents.store import Helper, HelperStore, Notice
-from enzo.subagents.tools import subagent_tools
+from enzo.subagents.tools import reading_tool, subagent_tools
 
 __all__ = [
     "MAX_DEPTH",
@@ -11,5 +11,6 @@ __all__ = [
     "HelperStore",
     "Notice",
     "Subagents",
+    "reading_tool",
     "subagent_tools",
 ]

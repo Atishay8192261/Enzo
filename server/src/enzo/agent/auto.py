@@ -42,6 +42,8 @@ def wanted(
 ) -> list[tuple[TaskKind, str]]:
     """The tasks the next reply may be routed as, best first, each with why; ``base`` is the last.
     Never one with a weaker tier than ``base``."""
+    if base == "reading":  # stuck or not, the model that asked for it goes on from the report
+        return [(base, "it only reads"), ("streaming", "the reader's model gave no answer")]
     routing = config.routing
     work = _work(registry, messages)
     now = next(work, _Work())

@@ -58,7 +58,7 @@ def brain_cfg(
     }
 
 
-def cfg(*, with_backup: bool = True) -> BrainsConfig:
+def cfg(*, with_backup: bool = True, long: int | None = None) -> BrainsConfig:
     """main (anthropic, powerful) falls back to backup (another provider, same tier)."""
     brains = {
         "main": brain_cfg("m-main", PRICED, recommended=True),
@@ -67,7 +67,13 @@ def cfg(*, with_backup: bool = True) -> BrainsConfig:
     if with_backup:
         brains["backup"] = brain_cfg("m-backup", provider="other")
     return BrainsConfig.model_validate(
-        {"brains": brains, "routing": {"tasks": {"light": "fast", "hard": "powerful"}}}
+        {
+            "brains": brains,
+            "routing": {
+                "tasks": {"light": "fast", "hard": "powerful"},
+                "classify": {"long_message_chars": long},
+            },
+        }
     )
 
 
@@ -453,9 +459,12 @@ def user(*texts: str) -> Message:
 
 
 def test_classify_reads_only_the_users_words_of_the_latest_message() -> None:
-    config = cfg()
-    limit = config.routing.classify.long_message_chars
+    limit = 1_000
+    config = cfg(long=limit)
     short, long = "hi", "x" * (limit + 1)
+    # Length says nothing about how hard it is, unless the catalogue sets a limit (ADR 0134).
+    assert classify(cfg(), [user("x" * 90_000)])[0] == "streaming"
+    assert load_config().routing.classify.long_message_chars is None
     assert classify(config, [user(short)])[0] == "streaming"
     task, why = classify(config, [user(short), Message.assistant("ok"), user(long)])
     assert task == "hard"

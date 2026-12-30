@@ -28,6 +28,8 @@ from enzo.brain.models import Message, ToolResult, ToolSpec
 from enzo.tools.registry import Tool, ToolRegistry, tool
 
 LOAD_TOOLS = "load_tools"
+#: Hands reading to a lighter model (ADR 0134): offered only where there is one.
+HAVE_READ = "have_read"
 
 #: What each toolbox is for, in the catalog the brain reads. A connector's toolbox is its group.
 TOOLBOXES: dict[str, str] = {

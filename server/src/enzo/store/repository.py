@@ -333,9 +333,13 @@ class Store:
         brain: str | None = None,
         *,
         temporary: bool = False,
+        affinity: str | None = None,
     ) -> uuid.UUID:
+        """``affinity``: it stays with the company of the chat that has it (a helper's)."""
         async with self._sessions.begin() as session:
-            row = Conversation(kind=kind, title=title, brain=brain, temporary=temporary)
+            row = Conversation(
+                kind=kind, title=title, brain=brain, temporary=temporary, affinity=affinity
+            )
             session.add(row)
             await session.flush()
             return row.id

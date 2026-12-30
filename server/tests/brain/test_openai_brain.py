@@ -26,7 +26,7 @@ from enzo.brain import (
     ToolSpec,
     UnsupportedCapabilityError,
 )
-from enzo.brain.adapters.openai_brain import OpenAIBrain
+from enzo.brain.adapters.openai_brain import OpenAIBrain, to_wire_tool
 from enzo.brain.models import ImagePart, TextPart
 from enzo.brain.tokens import estimate_tokens
 from tests.brain.schemas import SearchWeb
@@ -848,3 +848,67 @@ async def test_count_tokens_sends_the_same_tools_and_items_as_the_call() -> None
     body = json.loads(seen[0].content)
     assert [t["type"] for t in body["tools"]] == ["function", "tool_search"]
     assert body["input"][2]["type"] == "tool_search_output"
+
+
+def test_loaded_tools_join_the_chat_where_they_were_loaded_and_the_start_stays() -> None:
+    """ADR 0134: the tool list and every item before the load are the same, so the cache holds."""
+    b = brain(streaming(response([])), late_tools=True, plan=True)
+    turn = _loading_turn()
+    before = b.build_request(turn[:1], [SPEC, LOAD, ZIP], "auto", 10)
+    after = b.build_request(turn, [SPEC, LOAD, MAIL, ZIP], "auto", 10)
+    assert after["tools"] == before["tools"]
+    assert after["input"][: len(before["input"])] == before["input"]
+    assert after["input"][2]["type"] == "function_call_output"
+    assert after["input"][3] == {
+        "type": "additional_tools",
+        "role": "developer",
+        "tools": [to_wire_tool(MAIL)],
+    }
+    # A later call to it, told again, is a plain function; a core one stays in the namespace.
+    calls = Message.assistant(
+        tool_calls=tuple(
+            ToolCall(id=n, name=n, arguments_json="{}") for n in ("send_email", "search_web")
+        )
+    )
+    later = b.build_request([*turn, calls], [SPEC, LOAD, MAIL], "auto", 10)["input"]
+    assert later[:4] == after["input"]
+    assert [i.get("namespace") for i in later[4:]] == [None, "enzo"]
+
+
+def test_a_tool_whose_load_a_summary_replaced_is_in_the_list_again() -> None:
+    b = brain(streaming(response([])), late_tools=True)
+    request = b.build_request([Message.user("go on")], [SPEC, LOAD, MAIL], "auto", 10)
+    assert [t["name"] for t in request["tools"]] == ["search_web", "load_tools", "send_email"]
+    assert len(request["input"]) == 1
+
+
+def refusing(seen: list[dict[str, Any]], *, always: bool = False) -> Handler:
+    works = streaming(response([]), seen)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        if always or any(i.get("type") == "additional_tools" for i in body["input"]):
+            seen.append(body)
+            error = {"message": "Unsupported input item", "type": "invalid_request_error"}
+            return httpx2.Response(400, json={"error": error})
+        return works(request)
+
+    return handler
+
+
+async def test_when_openai_refuses_added_tools_the_list_is_used_from_then_on() -> None:
+    seen: list[dict[str, Any]] = []
+    b = brain(refusing(seen), late_tools=True)
+    tools = [SPEC, LOAD, MAIL]
+    for _ in range(2):
+        await b.chat(_loading_turn(), tools=tools, max_output_tokens=10)
+    assert [len(r["tools"]) for r in seen] == [2, 3, 3]
+
+
+async def test_a_refusal_for_another_reason_is_told_and_changes_nothing() -> None:
+    seen: list[dict[str, Any]] = []
+    b = brain(refusing(seen, always=True), late_tools=True)
+    with pytest.raises(BadRequestError):
+        await b.chat(_loading_turn(), tools=[SPEC, LOAD, MAIL], max_output_tokens=10)
+    assert [len(r["tools"]) for r in seen] == [2, 3]
+    assert b._late_tools

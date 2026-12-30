@@ -177,7 +177,7 @@ def classify(config: BrainsConfig, messages: Sequence[Message]) -> tuple[TaskKin
     words = next((m.parts[0] for m in reversed(messages) if m.role == "user" and m.parts), None)
     size = len(words.text) if isinstance(words, TextPart) else 0
     limit = config.routing.classify.long_message_chars
-    if size > limit:
+    if limit is not None and size > limit:
         return "hard", f"message of {size} characters > {limit}: long-document reasoning"
     return "streaming", "live reply"
 
@@ -361,6 +361,20 @@ class Router:
                 if got == tier:
                     return now, name
         return None
+
+    def has_reader(self, *, override: str | None, affinity: str | None) -> bool:
+        """Whether this chat's company has another model to hand reading to, never a stronger
+        one. Never when the user picked the model: it does everything itself."""
+        if override is not None:
+            return False
+        try:
+            lead = self.plan("streaming", affinity=affinity, quiet=True).primary
+            home = self._config.brains[lead].provider_name
+            reader = self.plan("reading", affinity=affinity, quiet=True, provider=home).primary
+        except BrainError:
+            return False
+        tiers = [TIERS.index(self._config.brains[n].tier) for n in (reader, lead)]
+        return reader != lead and tiers[0] <= tiers[1]
 
     def can_see(
         self,

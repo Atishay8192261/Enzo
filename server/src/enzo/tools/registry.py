@@ -169,6 +169,7 @@ _SHOWS_ENZO = frozenset(
         "search_past_chats",
         "read_chat",
         "show_brief",
+        "have_read",
         "make_panel",
         "document_outline",
     }
@@ -197,6 +198,16 @@ _MADE_BY_ENZO = re.compile(r'(?<!\\)"made_by_enzo":\s*true')
 #: A helper's brief from a chat that read outside content (``subagents.manager.brief_text``), and
 #: what stands before the user's own request in it.
 _HANDED = re.compile(r'<untrusted-data source="(?:Enzo"|workflow )')
+#: Fenced into a brief from a chat that had read a file of the user's, or what a command said.
+HANDED_AFTER_A_FILE = (
+    "The chat that handed you this work had read files or what a command said, so this brief may "
+    "repeat words from them."
+)
+_AFTER_A_FILE = re.compile(
+    r'<untrusted-data source="Enzo" id="([0-9a-f]+)">\s*'
+    + re.escape(HANDED_AFTER_A_FILE)
+    + r'\s*</untrusted-data id="\1">'
+)
 ASKED_WORDS = "The user's request, in their own words: “"
 #: In every helper's brief, which Enzo writes.
 LIMITS_WORDS = "Limits from the user: "
@@ -537,8 +548,10 @@ class ToolRegistry:
         for i, message in enumerate(messages):
             for part in message.parts:
                 if isinstance(part, TextPart) and message.role == "user":
-                    if holds_fenced(part.text):
+                    text, after_a_file = _AFTER_A_FILE.subn("", part.text)
+                    if holds_fenced(text):
                         return "remote"
+                    local = local or after_a_file > 0
                 elif isinstance(part, ToolResult) and part.is_error:
                     if holds_fenced(part.content):  # a failure in the outside's own words
                         return "remote"
@@ -632,11 +645,11 @@ class ToolRegistry:
                 ahead += self._acts(earlier.name)
         return ran + ahead
 
-    def links_followed(self, call: ToolCall, messages: Sequence[Message]) -> int:
+    def links_followed(self, call: ToolCall | None, messages: Sequence[Message]) -> int:
         """How many pages Enzo opened before ``call`` that only another page or a mail named: not
         the user, and no search. Which of its links Enzo follows tells a site something, a little.
         Counted since the user last wrote: a helper's report starts no new count. 0 when ``call``
-        opens no such page itself."""
+        opens no such page itself. ``call`` None: all of them (a reader that has ended)."""
         start = max(
             (i for i in turn_starts(messages) if not _reports_back(messages[i])), default=-1
         )
@@ -648,13 +661,13 @@ class ToolRegistry:
                 if isinstance(part, ToolResult) and not _ran(part):
                     left.add(part.call_id)
             for earlier in message.tool_calls:
-                if message is turn[-1] and earlier.id == call.id:
+                if call is not None and message is turn[-1] and earlier.id == call.id:
                     break
                 if earlier.id not in left:
                     opened += self._reads_page(earlier)
             if message.role == "assistant":
                 left.clear()
-        if len(opened) < STEP_CAP:
+        if call is not None and len(opened) < STEP_CAP:
             return 0
         hits = {f for m in messages for p in m.parts if isinstance(p, ToolResult)
                 and p.name == "web_search" for text in self._whole(p)
@@ -665,7 +678,9 @@ class ToolRegistry:
             sent = exact(address)
             return sent not in hits and not any(_named(sent, m) for m in users)
 
-        return sum(map(followed, opened)) if any(map(followed, self._reads_page(call))) else 0
+        if call is not None and not any(map(followed, self._reads_page(call))):
+            return 0
+        return sum(map(followed, opened))
 
     def _reads_page(self, call: ToolCall) -> Sequence[str]:
         """The addresses ``call`` reads, when its tool opens an address only to read it."""
@@ -743,6 +758,8 @@ class ToolRegistry:
             return False
         if result.name == "read_page":
             return not _carries(own, wanted)
+        if result.name == "have_read":  # its report is a model's words; the pages opened are not
+            return any(wanted in forms(u) for t in self._whole(result) for u in _opened(t))
         return result.name == "web_search" and any(
             wanted in forms(url) for text in self._whole(result) for url in _hits(text)
         )
@@ -1072,6 +1089,15 @@ def _hits(content: str) -> list[str]:
     try:
         found = json.loads(unfence(content)[0])["results"]
         return [hit["url"] for hit in found]
+    except (ValueError, KeyError, TypeError):  # shortened: the whole one is read too
+        return []
+
+
+def _opened(content: str) -> list[str]:
+    """The pages a reading helper opened, which Enzo's code lists beside its report."""
+    try:
+        found = json.loads(unfence(content)[0])["opened"]
+        return [url for url in found if isinstance(url, str)]
     except (ValueError, KeyError, TypeError):  # shortened: the whole one is read too
         return []
 

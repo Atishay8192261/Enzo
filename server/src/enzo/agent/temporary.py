@@ -50,6 +50,7 @@ TEMPORARY_NEVER = frozenset(
         "close_idea",
         "save_playbook",
         "delegate",
+        "have_read",
         "run_workflow",
         "schedule_task",
         "remind",

@@ -273,6 +273,7 @@ async def test_the_app_registers_the_core_tools(
             "show_card",
             "delegate",
             "stop_helper",
+            "have_read",
             "run_workflow",
             "stop_workflow",
             "set_draft_replies",
@@ -295,6 +296,7 @@ async def test_the_app_registers_the_core_tools(
             "use_skill",
             "read_stored_output",
             "view_image",
+            "have_read",  # only where the chat's company has a lighter model
             "load_tools",
         ]
         assert estimate_tokens([], core.specs()) < estimate_tokens([], registry.specs()) / 3
@@ -416,6 +418,7 @@ async def test_the_app_registers_the_core_tools(
         "computer_type",
         "run_in_project",
         "create_web_page",  # its pictures load from the web as it opens (ADR 0104)
+        "have_read",  # it searches the web for what its task says (ADR 0134)
         "save_reply_draft",  # a draft sits in the user's Gmail (ADR 0082)
     ]
     assert fenced == [
@@ -444,6 +447,7 @@ async def test_the_app_registers_the_core_tools(
         "read_document",  # a document's text is outside content (ADR 0042)
         "document_outline",  # a document's text may come from the web
         "read_chat",  # the words of another chat are data from then
+        "have_read",  # a report on pages, mail or files (ADR 0134)
         "make_panel",  # its preview holds what the run read on the web or in mail
     ]
 
