@@ -397,6 +397,17 @@ async def test_a_dated_search_that_finds_nothing_that_fits_looks_at_pages_of_any
     assert out.note
 
 
+async def test_a_flooded_news_page_does_not_hold_up_enzo() -> None:
+    """Anybody can edit it. Reading this one took seconds, with every chat waiting."""
+    leaf = '<li>War <a class="external" href="https://a.example/x">(S)</a></li>'
+    long = f"<li><a>{'&lt;' * 100_000}</a><ul>{leaf * 600}</ul></li>"
+    web = Web(**{"current events": {"parse": {"text": f'<div class="vevent">{long}</div>'}}})
+    began = time.monotonic()
+    async with web.client() as http:
+        assert await CurrentEvents().find(Ask("war", ("war",), "news"), http)
+    assert time.monotonic() - began < 3
+
+
 async def test_a_dated_search_that_found_what_it_should_stays_dated() -> None:
     web = Web()
     out = await search(web, topic="news", time_range="year")

@@ -13,6 +13,7 @@ import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import Any, Literal, Protocol
 
 import httpx2
@@ -29,6 +30,8 @@ USER_AGENT = "Enzo (personal AI agent; https://github.com/Atishay8192261/Enzo)"
 MAX_ANSWER_BYTES = 2_000_000
 SNIPPET_CHARS = 400
 NEWS_ITEMS = 10
+#: A week has about 200. Anybody can edit the page, and reading a flooded one would hold up Enzo.
+MAX_EVENTS = 500
 #: How long a source that says "too many requests" without saying how long is left alone.
 PAUSE_S = 60.0
 MAX_PAUSE_S = 3600.0
@@ -180,7 +183,8 @@ def _seconds(value: str | None) -> float | None:
 
 def plain(value: object, limit: int = SNIPPET_CHARS) -> str:
     """A site's text as plain words on one line: no tags, no entities."""
-    text = html.unescape(re.sub(r"<[^>]{0,200}>", "", str(value or "")))
+    text = str(value or "")[: 20 * limit]  # what is left out below never costs time
+    text = html.unescape(re.sub(r"<[^>]{0,200}>", "", text))
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -420,11 +424,8 @@ class CurrentEvents(PublicSource):
             msg = "an answer without results"
             raise SourceError(msg)
         page = lxml.html.fromstring(text)
-        events = [
-            event
-            for day in page.xpath('//*[contains(@class, "vevent")]')
-            for event in self._events(day)
-        ]
+        days = page.xpath('//*[contains(@class, "vevent")]')
+        events = list(islice((e for day in days for e in self._events(day)), MAX_EVENTS))
         if not events:  # each day has some: the page looks different now
             msg = "unreadable answer"
             raise SourceError(msg)
@@ -437,11 +438,8 @@ class CurrentEvents(PublicSource):
             url = next((u for a in links if (u := web_address(a.get("href")))), None)
             if url is None:
                 continue
-            story = " / ".join(
-                plain(up.xpath("string(./a)"), 80)
-                for up in item.iterancestors("li")
-                if up.xpath("./a")
-            )
+            under = (up for up in item.iterancestors("li") if up.xpath("./a"))
+            story = " / ".join(plain(up.xpath("string(./a)"), 80) for up in islice(under, 3))
             said = plain(item.text_content())
             yield Found(
                 said if len(said) <= 200 else plain(said, 200),
