@@ -43,7 +43,8 @@ files for private details before using them.
 ## When Enzo searches the web
 
 Enzo sends the words of a search to the public sites that fit it: Wikipedia and Wikidata, GDELT (world news), Hacker News
-(its search is run by Algolia), Stack Overflow, GitHub and arXiv. When the chat runs on ChatGPT or Claude, that company's
+(its search is run by Algolia), Stack Overflow, GitHub and arXiv. For news it also reads Deutsche Welle's news feed, which
+gets none of your words. When the chat runs on ChatGPT or Claude, that company's
 own web search gets the words too. If the words hold a private detail Enzo knows about you, it asks you first. Like any
 site you visit, these sites and the pages Enzo reads see your internet address.
 
