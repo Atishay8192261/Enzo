@@ -53,6 +53,8 @@ KEEP_EDGE = 4096
 #: What Enzo reads. HEIC is not among them: Pillow cannot read it without a plugin.
 READS = {"PNG": "PNG", "JPEG": "JPEG", "MPO": "JPEG", "GIF": "GIF", "WEBP": "WebP", "BMP": "BMP"}
 READS_WORDS = "PNG, JPEG, GIF, WebP or BMP"
+#: How the names of those files end.
+SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"})
 JPEG_QUALITY = 90
 #: Lower qualities tried, in order, when a brain's per-image size limit is smaller.
 SMALLER_QUALITIES = (80, 65, 50)

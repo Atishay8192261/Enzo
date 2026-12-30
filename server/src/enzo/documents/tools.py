@@ -21,9 +21,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.documents.make import Cell, page_images, sheet_csv, web_page
 from enzo.documents.read import READERS, DocumentError, document_text
+from enzo.images.store import SUFFIXES
 from enzo.library import Library
 from enzo.paths import shown
-from enzo.tools.files import FileToolError, Workspace
+from enzo.tools.files import A_PICTURE, FileToolError, Workspace
 from enzo.tools.registry import Outgoing, Prepared, SessionRule, Tool, plain_words, tool
 from enzo.tools.web import address_words
 
@@ -295,6 +296,8 @@ def _locate(
     if any(_within(real, folder) for folder in private):
         msg = f"{shown(real)} is in Enzo's own settings folder; Enzo never reads it"
         raise FileToolError(msg)
+    if real.suffix.lower() in SUFFIXES:
+        raise FileToolError(f"{real.name} {A_PICTURE}")
     if real.suffix.lower() not in READERS:
         kinds = ", ".join(sorted(READERS))
         msg = f"{real.name} is not a document Enzo reads ({kinds})"
