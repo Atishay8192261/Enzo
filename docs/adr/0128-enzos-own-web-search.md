@@ -25,6 +25,8 @@ Enzo can own is the rest: wording the searches, asking several places at once, r
    search as available to a ChatGPT sign-in, and Anthropic sells it on the person's own key. No new company
    and no new account. A person with only a local AI has the public sources alone, which are weak on shopping and local
    questions. That gap is real and is not hidden: `no_answer` and an empty result say so.
+   A model lists what that search found, so a page keeps the address the provider's own record gives, and an address
+   in the model's own words is left out.
 4. **Ranking happens on this computer:** reciprocal rank fusion over sources and wordings, weighed by how much of the
    search the title and snippet carry, newer news first, two pages a site.
 5. **Python, not TypeScript.** The approval cards, the untrusted-content fence, the private-network guard
