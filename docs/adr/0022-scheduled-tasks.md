@@ -22,7 +22,8 @@
    Without one it is refused, and the brain is told to ask the user (§9.3: a yes to one check does not
    authorise a recurring one). A watch also has `stop_when` ("a table for two is free on Friday"): the
    run that finds it calls `finish_task` (it only works inside a scheduled run), reports, and the task
-   stops. A task also stops after `MAX_FAILURES` = 3 failed runs in a row. A success resets the count.
+   stops. A task also stops after `MAX_FAILURES` = 3 failed runs in a row. A success resets the count. A run no model
+   answered does not count (ADR 0122).
 4. **Runs happen in the task's own chat**, titled "⏰ <instruction>" and made at the first run. A run
    never collides with the user's own reply in progress, an open approval, or the tool-call pairing
    rules (#39). The run's message is the instruction itself, saved with `origin = "schedule"`, so the
@@ -54,6 +55,8 @@
 9. **Logs** (ADR 0019): `task.set`, `task.start` (with the run number), `task.run` (outcome, stopped and
    the ledger's `run_id`), `task.cancelled`, `task.interrupted` and `task.run_failed`. They carry
    numbers only, never the instruction or the report.
+10. **No card for a task that cannot be set** (2026-12-24). A repeat with no end or a time that has passed
+    is refused before the card. It was checked after the yes, so the user approved a card and nothing was set.
 
 ## Why not
 

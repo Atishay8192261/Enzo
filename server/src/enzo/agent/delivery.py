@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.paths import shown
+from enzo.steer import last_turn, turn_starts
 from enzo.tools.cards import Card, cards_of
 from enzo.tools.files import FileToolError, Workspace
 from enzo.tools.registry import ToolRegistry
@@ -42,7 +43,7 @@ class Delivery:
 
     def of_turn(self, messages: Sequence[Message]) -> list[FileOut]:
         """The files the last turn (from its user message on) made, in the order first made."""
-        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+        start = last_turn(messages)
         return self._files(messages[start:])
 
     def per_message(self, history: Sequence[Message]) -> dict[int, list[FileOut]]:
@@ -89,7 +90,7 @@ class Delivery:
 
 def cards_of_turn(messages: Sequence[Message]) -> list[Card]:
     """The cards the last turn showed (spec §10.3, ADR 0042): they go with its reply too."""
-    start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+    start = last_turn(messages)
     return cards_of(messages[start:])
 
 
@@ -104,7 +105,7 @@ def per_reply[T](
     """What ``found`` finds in each turn, keyed by the index of the turn's last assistant
     message with words (or its last assistant message). Turns with nothing are left out."""
     out: dict[int, list[T]] = {}
-    starts = [i for i, m in enumerate(history) if m.role == "user"]
+    starts = turn_starts(history)
     bounds = zip([0, *starts], [*starts, len(history)], strict=True)
     for begin, end in bounds:
         things = found(history[begin:end])
@@ -116,7 +117,7 @@ def per_reply[T](
 
 def reply_of_message(history: Sequence[Message]) -> dict[int, int]:
     """For each user message, the index of the reply that carries what its turn shows."""
-    starts = [i for i, m in enumerate(history) if m.role == "user"]
+    starts = turn_starts(history)
     ends = [*starts[1:], len(history)][: len(starts)]  # no user message: no turns
     replies = (
         (begin, _carrier(history, begin, end)) for begin, end in zip(starts, ends, strict=True)
