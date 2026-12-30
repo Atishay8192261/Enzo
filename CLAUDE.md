@@ -369,6 +369,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   A program Enzo starts by itself goes through `enzo.programs` (`run`, `start`, `popen`, `find`), never `subprocess` or `shutil.which`: a command may have left one of that name in its folder.
   Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
   Tests that must reach something real pass `Space(..., outside_sandbox=True)`.
+- The line for commands (`boxes/line.py`, ADR 0118): `Tool.line` waits for a place before the tool's time limit starts; the step's
+  own words change with a `tool_label` event (`StepSays`). `boxes/limits.py` stops a command that takes too much memory or disk.
+  On macOS never call psutil's `memory_full_info` on another program: the call can hang for good. Use `proc_pid_rusage`.
+  A tool that runs the user's commands needs `line=boxes.line.place`. One command of a turn runs at a time: a test that needs two sets `turn_var`.
 - `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or
   keys); under a keeper (`enzo.boxes.keeper`, stdlib only) that stops all it started at the end, on timeout or stop, and when
   Enzo dies (its lifeline pipe closes). Its result starts with `made` (files new or changed
