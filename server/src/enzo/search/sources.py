@@ -12,15 +12,20 @@ import re
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import islice
 from typing import Any, Literal, Protocol
+from urllib.parse import urlencode
 
 import httpx2
 import lxml.html
 from lxml import etree
 
-type Topic = Literal["general", "news", "finance", "code", "science", "shopping", "places"]
+from enzo.home.weather import CODES, FORECAST
+
+type Topic = Literal[
+    "general", "news", "finance", "code", "science", "weather", "shopping", "places"
+]
 #: Only a search of the whole web knows these.
 WHOLE_WEB: frozenset[Topic] = frozenset({"shopping", "places"})
 type Period = Literal["day", "week", "month", "year"]
@@ -655,6 +660,102 @@ def _within(found: Found, period: Period) -> bool:
     return found.published is not None and found.published >= since(period)
 
 
+class OpenMeteo(PublicSource):
+    """The weather of a place, now and for a week. Free for apps without subscriptions or
+    advertising, and named wherever its data is shown (CC BY 4.0, open-meteo.com/en/terms)."""
+
+    name = "Open-Meteo"
+    #: What a search for the weather says beside the place.
+    WORDS = frozenset(
+        re.findall(
+            r"\w+",
+            """weather forecast temperature conditions rain snow wind humidity hourly daily weekly
+            week weekend right rn tomorrow tonight celsius fahrenheit""",
+        )
+    )
+
+    def __init__(self) -> None:
+        self._places = Site()
+        self._weather = Site()
+
+    def suits(self, ask: Ask) -> bool:
+        return ask.topic == "weather" or (
+            ask.topic in ("general", "news")
+            and any(w.casefold() in ("weather", "forecast") for w in ask.keywords)
+        )
+
+    async def find(self, ask: Ask, http: httpx2.AsyncClient) -> list[Found]:
+        place = await self._place(ask, http)
+        if place is None:
+            return []
+        at = {k: str(place.get(k)) for k in ("latitude", "longitude")}
+        where = ", ".join(
+            plain(p, 80) for k in ("name", "admin1", "country") if (p := place.get(k))
+        )
+        data = await self._weather.json(
+            http,
+            FORECAST,
+            {
+                **at,
+                "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+                "weather_code,wind_speed_10m",
+                "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
+                "precipitation_probability_max",
+                "timezone": "auto",
+            },
+        )
+        try:
+            told = self._told(data["current"], data["daily"])
+        except (KeyError, TypeError, ValueError) as exc:
+            msg = "unreadable answer"
+            raise SourceError(msg) from exc
+        url = f"https://open-meteo.com/en/docs?{urlencode(at)}&timezone=auto"
+        return [Found(f"Weather in {where}", url, told, datetime.now(UTC))]
+
+    async def _place(self, ask: Ask, http: httpx2.AsyncClient) -> dict[str, Any] | None:
+        """The place the search names. A state or country needs a comma before it."""
+        words = {w.casefold() for w in ask.keywords} - self.WORDS
+        named = " ".join(w for w in ask.query.split() if w.strip(",.?!").casefold() in words)
+        named = named.strip(" ,.?!") or ask.query
+        city, _, region = named.rpartition(" ")
+        tries = [named, f"{city}, {region}"] if city and "," not in named else [named]
+        for name in tries:
+            data = await self._places.json(
+                http,
+                "https://geocoding-api.open-meteo.com/v1/search",
+                {"name": name, "count": 1, "language": ask.language},
+            )
+            if found := rows(data, "results"):
+                return found[0]
+        return None
+
+    def _told(self, now: dict[str, Any], daily: dict[str, Any]) -> str:
+        days = zip(
+            daily["time"],
+            daily["weather_code"],
+            daily["temperature_2m_min"],
+            daily["temperature_2m_max"],
+            daily["precipitation_probability_max"],
+            strict=True,
+        )
+        week = "; ".join(
+            f"{date.fromisoformat(day):%a %b %-d}: {CODES[code]}, {_degrees(low)} to "
+            f"{_degrees(high)}" + (f", {wet:.0f}% chance of rain or snow" if wet else "")
+            for day, code, low, high, wet in days
+        )
+        return (
+            f"At {datetime.fromisoformat(now['time']):%H:%M} there: "
+            f"{_degrees(now['temperature_2m'])}, feels like "
+            f"{_degrees(now['apparent_temperature'])}, {CODES[now['weather_code']]}, wind "
+            f"{now['wind_speed_10m']:.0f} km/h, humidity {now['relative_humidity_2m']:.0f}%. "
+            f"{week}. Weather data by Open-Meteo.com."
+        )
+
+
+def _degrees(celsius: float) -> str:
+    return f"{celsius:.0f}°C ({celsius * 9 / 5 + 32:.0f}°F)"
+
+
 def public_sources() -> Sequence[Source]:
     return (
         Wikipedia(),
@@ -665,4 +766,5 @@ def public_sources() -> Sequence[Source]:
         StackOverflow(),
         GitHub(),
         Arxiv(),
+        OpenMeteo(),
     )

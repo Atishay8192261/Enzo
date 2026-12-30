@@ -53,8 +53,8 @@ class OwnSearchParams(SearchParams):
         default="general",
         description=(
             "news: current events. finance: markets. code: programming and open source. "
-            "science: research papers. shopping: products, prices, reviews. places: "
-            "restaurants, shops, sights."
+            "science: research papers. weather: put the place alone in query. shopping: products, "
+            "prices, reviews. places: restaurants, shops, sights."
         ),
     )
     language: str | None = Field(

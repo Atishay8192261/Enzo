@@ -134,7 +134,38 @@ DEUTSCHE_WELLE = """<?xml version="1.0" encoding="UTF-8"?>
   <dc:date>2026-12-28T09:00:00Z</dc:date></item>
 </rdf:RDF>""".encode()
 
+PLACE = {
+    "results": [
+        {
+            "name": "Lisbon",
+            "latitude": 38.71667,
+            "longitude": -9.13333,
+            "country": "Portugal",
+            "admin1": "Lisbon District",
+        }
+    ]
+}
+FORECAST = {
+    "current": {
+        "time": "2026-12-30T19:45",
+        "temperature_2m": 14.2,
+        "apparent_temperature": 12.6,
+        "relative_humidity_2m": 81,
+        "weather_code": 61,
+        "wind_speed_10m": 12.4,
+    },
+    "daily": {
+        "time": ["2026-12-30", "2026-12-31"],
+        "weather_code": [61, 0],
+        "temperature_2m_max": [15.1, 16.0],
+        "temperature_2m_min": [10.0, 8.7],
+        "precipitation_probability_max": [90, None],
+    },
+}
+
 ANSWERS: dict[str, Any] = {
+    "geocoding-api.open-meteo.com": PLACE,
+    "api.open-meteo.com": FORECAST,
     "current events": CURRENT_EVENTS,
     "rss.dw.com": DEUTSCHE_WELLE,
     "en.wikipedia.org": WIKIPEDIA,

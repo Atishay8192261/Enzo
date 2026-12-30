@@ -15,7 +15,7 @@ Enzo can own is the rest: wording the searches, asking several places at once, r
 
 1. **Public sources asked directly** (`enzo.search`): Wikipedia in the language asked, a subject's official site from
    Wikidata, its "Current events" page and Deutsche Welle's feeds (news, so no single source decides), GDELT (world
-   news), Hacker News, Stack Overflow, GitHub, arXiv. No key, no account. The topic decides
+   news), Hacker News, Stack Overflow, GitHub, arXiv, Open-Meteo (weather). No key, no account. The topic decides
    which ones hear the query, so a question on cooking never reaches a code site. Each is asked no faster than its own
    published rule, and one that says "too many requests" is left alone for as long as it asks.
 2. **No search engine's result pages.** Read on 2026-12-24: Bing, Brave and Mojeek disallow `/search` in robots.txt,
@@ -27,6 +27,8 @@ Enzo can own is the rest: wording the searches, asking several places at once, r
    and no new account. A person with only a local AI has the public sources alone, and none of those knows products or
    places. So such a search (`shopping`, `places`) fails instead of showing forum posts, and the job can go up to a
    connected account (ADR 0140). Mwmbl, a free index, was tried: its terms ask each user for an account and a key.
+   Live prices have no source either, by their terms (read 2026-12-30): CoinGecko forbids storing its data or deriving
+   from it, Coinbase forbids apps for anyone but oneself, and no keyless source of share prices was found.
    A model lists what that search found, so a page keeps the address the provider's own record gives, and an address
    in the model's own words is left out.
    A news or dated search that finds nothing that fits looks once more at pages of any date, by itself, and says so.
