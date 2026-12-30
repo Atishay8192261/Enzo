@@ -205,7 +205,11 @@ class WorkflowStore:
         async with self._sessions() as session:
             rows = await session.scalars(
                 select(WorkflowRunRow)
-                .where(WorkflowRunRow.status.not_in(OPEN_RUN))
+                .where(
+                    WorkflowRunRow.status.not_in(OPEN_RUN),
+                    # One that ended since the first look is listed once, as it was then.
+                    WorkflowRunRow.id.not_in([r.id for r in at_work]),
+                )
                 .order_by(WorkflowRunRow.finished_at.desc().nulls_last(), WorkflowRunRow.id.desc())
                 .limit(max(0, limit - len(at_work)))
             )
