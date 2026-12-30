@@ -640,7 +640,8 @@ export function stepNote(item: ChatItem): string {
 /** A finished call's status as the chat says it. */
 function stepStatus(status: string): StepStatus {
   if (status === "ok") return "ok";
-  if (status === "stopped") return "stopped"; // the user stopped it: not a failure
+  // The user stopped it, or a crash cut it off and nobody knows how it ended: not a failure.
+  if (status === "stopped" || status === "unknown") return "stopped";
   return status === "declined" || status === "not_run" ? "skipped" : "failed";
 }
 
