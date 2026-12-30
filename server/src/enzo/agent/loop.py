@@ -65,6 +65,9 @@ from enzo.tools.registry import (
 log = logging.getLogger(__name__)
 
 DEFAULT_MAX_STEPS = 16
+#: For a turn that works in an app or on a page: Enzo asks for one step per reply there, since the
+#: screen changes after each, so the same job takes more replies.
+SCREEN_STEPS = 40
 
 type StopReason = Literal[
     "final_answer",
@@ -205,6 +208,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     *,
     task: TaskKind = "streaming",
     max_steps: int = DEFAULT_MAX_STEPS,
+    screen_steps: int = 0,
     max_output_tokens: int = 16_000,
     budget_tokens: int | None = None,
     decisions: Mapping[str, bool] | None = None,
@@ -224,6 +228,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     ADR 0040); a call to any other tool never runs.
     ``task`` is fixed for the whole turn, so the brain never changes mid-task (spec §1.3.3);
     ``affinity`` (the conversation id) keeps the conversation with one provider (ADR 0010).
+    ``screen_steps``: the limit instead of ``max_steps`` once the turn works in an app or on a page.
     ``window``: before every brain call the prompt is counted and, when over budget, older turns
     are summarized first (spec §1.3.5, §5.2). The returned history stays complete either way.
     ``privacy``: what a call sends out is checked for private details before it runs (ADR 0029).
@@ -295,7 +300,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 if isinstance(event, TurnDone):
                     return
             continue
-        if (halt := _halt(turn, stop, max_steps, registry)) is not None:
+        if (halt := _halt(turn, stop, max_steps, screen_steps, registry)) is not None:
             yield halt
             return
         async for event in _ask_brain(ask, turn, stop):
@@ -354,10 +359,17 @@ class _Ask:
 
 
 def _halt(
-    turn: _Turn, stop: asyncio.Event | None, max_steps: int, registry: ToolRegistry
+    turn: _Turn,
+    stop: asyncio.Event | None,
+    max_steps: int,
+    screen_steps: int,
+    registry: ToolRegistry,
 ) -> TurnDone | None:
     if stop is not None and stop.is_set():
         return turn.done("cancelled", "Stopped at your request.")
+    used = (registry.get(o.call.name) for o in turn.tool_outcomes)
+    if any(t is not None and (t.acts or t.observes) for t in used):
+        max_steps = max(max_steps, screen_steps)
     if turn.steps >= max_steps:
         return turn.done("max_steps", _max_steps_report(turn, registry))
     return None

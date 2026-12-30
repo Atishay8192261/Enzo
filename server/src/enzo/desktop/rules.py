@@ -336,6 +336,8 @@ def target_at(nodes: Sequence[Node], x: float, y: float) -> Node | None:
     under = [n for n in nodes if n.rect is not None and n.rect.contains(x, y)]
     if not under:
         return None
+    if item := next((n for n in under if n.role == "menu item"), None):
+        return item  # an open menu covers whatever is beneath it
     acting = [n for n in under if n.role not in ("container", "window", "dialog")]
     pool = acting or under
     return min(pool, key=lambda n: n.rect.area if n.rect else float("inf"))
