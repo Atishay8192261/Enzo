@@ -539,3 +539,15 @@ async def test_a_turn_chunk_that_no_longer_matches_its_chat_is_dropped(
     async with store.engine.begin() as conn:  # the index says something the chat never did
         await conn.execute(text("UPDATE chunks SET text = 'User: Find me ramen\nEnzo: Nothing.'"))
     assert await index.find("ramen noodles", sources={"turn"}, limit=3, mode="search") == []
+
+
+async def test_a_turn_still_running_is_not_indexed_yet(store: Store, index: SemanticIndex) -> None:
+    """Its message is saved before the model is asked (ADR 0116): a search the model makes in
+    that turn would find the question itself."""
+    chat = await store.create_conversation()
+    await store.save_turn(chat, messages=[Message.user("a hotel in Rome")], running=True)
+    await index.sync()
+    assert await chunks(store) == []
+    await store.save_turn(chat, messages=[Message.assistant("Here is one.")])
+    await index.sync()
+    assert len(await chunks(store)) == 1

@@ -32,6 +32,7 @@ def notes_tools(index: SemanticIndex) -> list[Tool[Any, Any]]:
         ),
         activity=searching,
         untrusted_output=True,
+        reads=True,
     )
     async def search_notes(p: SearchPastParams) -> NotesFound:
         hits = await index.find(p.query, sources={"note"}, limit=p.limit, mode="search")
