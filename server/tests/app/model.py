@@ -41,10 +41,15 @@ def _said(items: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     return content.strip(), items[last + 1 :]
 
 
+def size(_body: dict[str, Any]) -> int:
+    """How long a prompt is, for Enzo's own count: short, whatever it holds."""
+    return 1000
+
+
 def _boxes(tools: list[dict[str, Any]]) -> dict[str, str]:
     """Each tool's toolbox, read from what ``load_tools`` tells the model."""
     says = next((t["description"] for t in tools if t.get("name") == "load_tools"), "")
-    found = re.findall(r"^- (\w+): .*\(([a-z_, ]+)\)$", says, re.MULTILINE)
+    found = re.findall(r"^- ([\w-]+): .*\(([\w, -]+)\)$", says, re.MULTILINE)
     return {tool: box for box, names in found for tool in names.split(", ")}
 
 
@@ -133,7 +138,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         if self.path.endswith("/input_tokens"):
-            self._send(200, b'{"object":"response.input_tokens","input_tokens":1000}')
+            counted = {"object": "response.input_tokens", "input_tokens": size(body)}
+            self._send(200, json.dumps(counted).encode())
             return
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")

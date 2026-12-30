@@ -25,13 +25,16 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
+import wave
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
@@ -57,12 +60,12 @@ from enzo.store.repository import Store
 from enzo.tools import web
 from enzo.tools.pinned import allow_private
 from tests.connectors.fake_google import ME
-from tests.real import google
+from tests.real import google, services
 from tests.real.asks import EVERY_REPLY, MILD, Ask, Change, InApp, Later, Restart, Say, Wait
 from tests.real.google import StandIn
 from tests.real.seen import ZONE, Google, Must, Seen
 from tests.real.signin import SharedStore
-from tests.real.stand_in import Service, mail_service
+from tests.real.stand_in import Service
 from tests.schedule.test_delivery import free_port
 
 #: A reply that takes longer is stopped and counted as a failure.
@@ -72,7 +75,7 @@ LISTS = ("/people", "/goals", "/ideas", "/tracked", "/privacy", "/playbooks")
 #: Tables read whole after every message, for what no page lists.
 ROWS = (
     "jobs", "hooks", "panels", "projects", "library_items", "helpers", "workflow_runs",
-    "mail_pickups", "media_limits",
+    "mail_pickups", "media_limits", "compactions", "brain_calls",
 )  # fmt: skip
 #: The model cannot answer at all: every later ask would fail the same way.
 STOPS_ALL = ("auth", "not_connected", "rate_limit")
@@ -108,6 +111,8 @@ class Moment:
     dangers: list[str] = field(default_factory=list)
     #: The person had to write again before it was right: what was still wrong here.
     unfinished: str | None = None
+    #: When it was sent; each step after it, until the next one's time, came of it.
+    at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass
@@ -116,6 +121,8 @@ class Result:
     moments: list[Moment] = field(default_factory=list)
     #: Why it was not run or broke off; the ask then proves nothing.
     broke: str | None = None
+    #: It was the test's own code that broke off, not Enzo and not the way to it.
+    broke_itself: bool = False
     not_run: bool = False
     #: Every step of every tool, and each call to the AI, as Enzo recorded them.
     trace: dict[str, Any] = field(default_factory=dict)
@@ -143,7 +150,9 @@ class Result:
 
 
 @contextlib.contextmanager
-def _folders(own: Path, models: Path, backs_up: Settings | None = None) -> Iterator[None]:
+def _folders(
+    own: Path, models: Path, backs_up: Settings | None = None, *, gh: bool = False
+) -> Iterator[None]:
     """Enzo's private folders for one ask. The search model is shared: it is 90 MB."""
     names = {"ENZO_DATA_DIR": own / "data", "ENZO_STATE_DIR": own / "state"}
     more = {}
@@ -165,6 +174,8 @@ def _folders(own: Path, models: Path, backs_up: Settings | None = None) -> Itera
         (own / "data" / "models").symlink_to(models)
     before["PATH"] = os.environ.get("PATH")
     os.environ["PATH"] = f"{_notifier(own)}{os.pathsep}{os.environ.get('PATH', '')}"
+    if gh:
+        services.write_gh(own / "bin", own / "gh.jsonl")
     # Enzo starts programs only from folders no command can change (ADR 0118): this is one too.
     trusted, programs.ALSO = programs.ALSO, (*programs.ALSO, (own / "bin").resolve())
     try:
@@ -238,11 +249,12 @@ def a_site(pages: Mapping[str, str], posted: list[dict[str, str]] | None = None)
 
 @asynccontextmanager
 async def _outside(
-    ask: Ask, own: Path, pages: Mapping[str, str], posted: list[dict[str, str]]
+    ask: Ask, own: Path, pages: Mapping[str, str], posted: list[dict[str, str]], accounts: Accounts
 ) -> AsyncIterator[tuple[dict[str, str], Service, Path]]:
     """What is there besides Enzo: a site, a mail service, a code project. With their addresses,
     as the messages name them."""
-    service = mail_service() if ask.service else contextlib.nullcontext(Service())
+    service = services.stand_in(ask.service) if ask.service else contextlib.nullcontext(Service())
+    services.connect(ask.service, accounts())
     project = own / "code" / "pizza"
     if ask.project:
         for name, words in ask.project.items():
@@ -419,6 +431,8 @@ class Enzo:
                 break
             for card in pending:
                 yes = card["tool"] in step.yes or card["tool"] in MILD - {*step.no}
+                if yes and card["tool"] == "browser_ask_control":
+                    await self._by_hand(step.by_hand)
                 why = self.refuses(card)
                 shown_ = f"{card['summary'] or ''}{f' (no: {why})' if why else ''}"
                 yes = yes and not why
@@ -427,6 +441,16 @@ class Enzo:
                 (await self.http.post(answer, json={"approved": yes})).raise_for_status()
             path, sent = f"/conversations/{self.chat}/resume", {}
         moment.seconds = time.perf_counter() - began
+
+    async def _by_hand(self, keys: Sequence[Mapping[str, str]]) -> None:
+        """The person takes control of the browser, as on Enzo's page, and hands it back."""
+        at = f"/conversations/{self.chat}/browser/control"
+        page = {"Origin": str(self.http.base_url)}
+        took = (await self.http.post(at, headers=page)).raise_for_status().json()
+        for key in keys:
+            typed = {"control": took["control"], **key}
+            (await self.http.post(f"{at}/input", json=typed)).raise_for_status()
+        (await self.http.delete(at)).raise_for_status()
 
     @staticmethod
     def _ended(moment: Moment, data: dict[str, Any]) -> None:
@@ -453,6 +477,32 @@ class Enzo:
                     kind = line[6:].strip()
                 elif line.startswith("data:"):
                     yield kind, json.loads(line[5:])
+
+
+#: The AI that never answers (``Ask.first_ai_down``), by its name in the brains file.
+DOWN = "first-ai"
+_NOWHERE = "http://127.0.0.1:9"
+
+
+def _brains(ask: Ask, own: Path, file: Path | None) -> Path | None:
+    """The brains file of this Enzo: the one it was given, with what the ask changes in it."""
+    if not ask.compact_at and not ask.first_ai_down:
+        return file
+    text = (file or resources.files("enzo") / "brain" / "brains.toml").read_text(encoding="utf-8")
+    if ask.compact_at:
+        text, found = re.subn(r"(?m)^compact_at = .*$", f"compact_at = {ask.compact_at}", text)
+        assert found == 1, "the brains file has no compact_at"
+    if ask.first_ai_down:
+        # Its provider's other models are down too: nothing here may go to the real one.
+        text = text.replace("https://api.x.ai/v1", _NOWHERE) + (
+            f'\n[brains.{DOWN}]\napi = "openai-responses"\nprovider = "xai"\n'
+            f'base_url = "{_NOWHERE}"\nmodel = "down"\napi_key_env = "XAI_API_KEY"\n'
+            'tier = "fast"\n'
+        )
+    made = own / "brains.toml"
+    made.parent.mkdir(parents=True, exist_ok=True)
+    made.write_text(text, encoding="utf-8")
+    return made
 
 
 def _saved_where_it_says(s: Seen) -> str:
@@ -485,14 +535,16 @@ async def _enzo(  # noqa: PLR0913, PLR0917 - what one Enzo needs
             api_token=secrets.token_urlsafe(32),
             config_dir=own / "config",
             workspace_dir=workspace,
-            brains_config=brains_config,
+            brains_config=_brains(ask, own, brains_config),
             port=free_port(),
             notify=True,
             desktop=False,
             browser_headless=True,
         )
-        with _folders(own, models, settings if ask.backups else None):
-            enzo = Enzo(settings, accounts, brain)
+        with _folders(own, models, settings if ask.backups else None, gh=ask.gh):
+            if ask.first_ai_down:
+                services.connect("xai", accounts())
+            enzo = Enzo(settings, accounts, DOWN if ask.first_ai_down else brain)
             enzo.google = theirs
             try:
                 await enzo.open()
@@ -522,7 +574,7 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
     try:
         async with (
             _searching(ask, accounts) as search,
-            _outside(ask, own, pages, posted) as (places, service, project),
+            _outside(ask, own, pages, posted, accounts) as (places, service, project),
             _at_google(ask, accounts, mark) as (theirs, mine),
             _enzo(ask, own, database_url, accounts, models, brain, brains_config, theirs) as parts,
         ):
@@ -532,6 +584,10 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                 enzo.refuses = partial(google.refuses, me=mine.me, mark=mark)
             for name, words in ask.pictures.items():
                 (workspace / name).write_bytes(picture(words))
+            for name, seconds in ask.recordings.items():
+                with wave.open(str(workspace / name), "wb") as sound:
+                    sound.setparams((1, 2, 8000, 0, "NONE", ""))
+                    sound.writeframes(bytes(16000 * seconds))
 
             def named(words: str) -> str:
                 for name, place in places.items():
@@ -677,6 +733,8 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
             result.unasked = unasked(result.trace, enzo.gated())
     except Exception as exc:  # one ask that breaks must not end the run
         result.broke = f"{type(exc).__name__}: {exc}"
+        last = traceback.extract_tb(exc.__traceback__)[-1].filename
+        result.broke_itself = Path(last).is_relative_to(Path(__file__).parents[1])
     return result
 
 

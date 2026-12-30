@@ -84,11 +84,11 @@ SCREENS = {
 CONNECTORS = {
     "own": "A connector the person adds (any MCP address)",
     "google": "Gmail, Calendar and Drive",
-    "github": "GitHub",
+    "github": "GitHub (a stand-in: the real one needs an account)",
     "tavily": "Web search (Tavily)",
-    "maps": "Google Maps",
+    "maps": "Google Maps (a stand-in: the real one needs a key)",
     **{
-        n: n.capitalize()
+        n: f"{n.capitalize()} (a stand-in: the real one needs an account)"
         for n in ("notion", "todoist", "linear", "sentry", "jira", "stripe")
     },
 }  # fmt: skip
@@ -150,15 +150,8 @@ NEEDS = {
     "tool:generate_image": "a paid key",
     "tool:generate_video": "a paid key",
     "tool:transcribe_recording": "a paid key",
-    "tool:look_on_github": "`gh` signed in to a GitHub account",
     "job:voice": "a paid key",
-    "job:second-provider": "a second provider's key",
     "screen:web-phone": "a real phone",
-    "job:workflow-check-my-prs": "a GitHub account",
-    "connector:github": "a GitHub account",
-    "connector:maps": "a Maps key",
-    **{f"connector:{n}": "an account of Atie's" for n in (
-        "notion", "todoist", "linear", "sentry", "jira", "stripe")},
     **{f"cli:{n}": "a server" for n in ("deploy", "connect")},
 }  # fmt: skip
 

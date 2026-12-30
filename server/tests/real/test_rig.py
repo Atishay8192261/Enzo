@@ -102,7 +102,7 @@ async def ask(  # noqa: PLR0913 - what an ask can need
     own: CredentialStore,
     site: Mapping[str, str] | None = None,
     *,
-    service: bool = False,
+    service: str = "",
     google: str = "",
     search: str = "",
 ) -> Result:
@@ -227,7 +227,7 @@ async def test_a_stand_in_service_goes_down_and_comes_back(
         tmp_path,
         database,
         own,
-        service=True,
+        service="mail",
     )
     assert result.broke is None
     assert result.status == "PASSED", [(m.cards, m.tools, m.musts) for m in result.moments]
