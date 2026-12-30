@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import takewhile
 from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, delete, func, or_, select, update
@@ -86,6 +87,7 @@ class Job:
     cut: bool
     #: The turn that answers this message, when it went together with others.
     joined_to: uuid.UUID | None = None
+    later: bool = False
 
     @classmethod
     def of(cls, row: TurnRow) -> "Job":
@@ -99,6 +101,7 @@ class Job:
             created_at=row.created_at,
             cut=row.state == "waiting" and row.started_at is not None,
             joined_to=row.joined_to,
+            later=row.later,
         )
 
 
@@ -125,6 +128,25 @@ async def keep_turn(session: AsyncSession, job: uuid.UUID, ends: Ended | None) -
         await session.execute(update(TurnRow).where(_with_joined(job)).values(body=None))
     else:
         await _end(session, job, ends)
+
+
+class TakenBackError(Exception):
+    """A message that was about to join a turn does not wait any more."""
+
+
+async def join_turn(session: AsyncSession, job: uuid.UUID, taken: Collection[uuid.UUID]) -> None:
+    """Part of the save that puts messages sent while ``job`` ran in its chat: from here they
+    are the turn's, so a crash can neither lose them nor use them twice."""
+    if not taken:
+        return
+    joined = await session.scalars(
+        update(TurnRow)
+        .where(TurnRow.id.in_(taken), TurnRow.state == "waiting")
+        .values(state="running", joined_to=job, body=None, started_at=func.now())
+        .returning(TurnRow.id)
+    )
+    if set(joined) != set(taken):
+        raise TakenBackError
 
 
 async def go_on_after(session: AsyncSession, conversation_id: uuid.UUID) -> uuid.UUID:
@@ -160,6 +182,7 @@ class Turns:
         asked: Asked | None,
         *,
         busy: bool = False,
+        later: bool = False,
     ) -> tuple[Job, bool]:
         """Save a message or job at the end of its chat's line. Returns it, and True when it is
         new: the same id again (an app that never heard "got it") is the one that is here.
@@ -204,6 +227,7 @@ class Turns:
                     origin=origin,
                     body=asked.body() if asked is not None else None,
                     digest=digest,
+                    later=later,
                 )
                 .returning(TurnRow)
             )
@@ -219,6 +243,67 @@ class Turns:
             .order_by(TurnRow.seq)
         )
         return list(rows)
+
+    async def sent_meanwhile(self, conversation_id: uuid.UUID) -> list[Job]:
+        """The user's messages that wait to join the turn that runs, oldest first. One that is
+        to go later holds back what was sent after it: the order never changes."""
+        async with self._sessions() as session:
+            found = []
+            for row in await self._open(session, conversation_id):
+                if row.state != "waiting" or row.origin != "user":
+                    continue
+                if row.later:
+                    break
+                found.append(Job.of(row))
+            return found
+
+    async def waiting(self, conversation_id: uuid.UUID) -> list[Job]:
+        """The user's messages that wait here, in the order they will go."""
+        async with self._sessions() as session:
+            rows = await self._open(session, conversation_id)
+            return [Job.of(r) for r in rows if _takeable(r)]
+
+    async def take_back(self, conversation_id: uuid.UUID, turn: uuid.UUID) -> Asked | None:
+        """Remove a message that still waits, and return it. None: it went already."""
+        async with self._sessions.begin() as session:
+            body = await session.scalar(
+                delete(TurnRow).where(*_waits(conversation_id, turn)).returning(TurnRow.body)
+            )
+            return Asked.of(body) if body is not None else None
+
+    async def change(
+        self,
+        conversation_id: uuid.UUID,
+        turn: uuid.UUID,
+        *,
+        text: str | None = None,
+        later: bool | None = None,
+    ) -> bool:
+        """Change a message that still waits. False: it went already."""
+        async with self._sessions.begin() as session:
+            row = await session.scalar(
+                select(TurnRow).where(*_waits(conversation_id, turn)).with_for_update()
+            )
+            if row is None or row.body is None:
+                return False
+            if text is not None:
+                asked = replace(Asked.of(row.body), text=text)
+                row.body, row.digest = asked.body(), asked.digest()
+            if later is not None:
+                row.later = later
+            return True
+
+    async def reorder(self, conversation_id: uuid.UUID, order: Sequence[uuid.UUID]) -> None:
+        """Put the messages that still wait in this order; one that is not named keeps its
+        place after them."""
+        async with self._sessions.begin() as session:
+            await session.get(Conversation, conversation_id, with_for_update=True)
+            rows = [r for r in await self._open(session, conversation_id) if _takeable(r)]
+            places = [r.seq for r in rows]
+            at = {turn: n for n, turn in enumerate(order)}
+            rows.sort(key=lambda r: at.get(r.id, len(at)))
+            for row, place in zip(rows, places, strict=True):
+                row.seq = place
 
     async def start_next(self, conversation_id: uuid.UUID, card: datetime | None = None) -> Next:
         """Start what comes next in a chat where nothing runs: what a crash cut, then the turn
@@ -277,6 +362,22 @@ class Turns:
             return [Job.of(r) for r in rows if r.joined_to is None]
 
 
+def _takeable(row: TurnRow) -> bool:
+    """It is the user's, and nothing has been done with it yet."""
+    return row.origin == "user" and row.state == "waiting" and row.started_at is None
+
+
+def _waits(conversation_id: uuid.UUID, turn: uuid.UUID) -> tuple[ColumnElement[bool], ...]:
+    """``_takeable`` for one row, as conditions: taking it back and starting it never both win."""
+    return (
+        TurnRow.id == turn,
+        TurnRow.conversation_id == conversation_id,
+        TurnRow.origin == "user",
+        TurnRow.state == "waiting",
+        TurnRow.started_at.is_(None),
+    )
+
+
 def _pick(waiting: Sequence[TurnRow], card: datetime | None) -> list[TurnRow]:
     """The rows that go now: the first is the turn, the others are messages that go with it."""
     first = [r for r in waiting if r.started_at is not None and r.joined_to is None]
@@ -286,6 +387,9 @@ def _pick(waiting: Sequence[TurnRow], card: datetime | None) -> list[TurnRow]:
     if card is not None and not any(r.created_at > card for r in waiting if r.origin != "handoff"):
         return []
     typed = [r for r in waiting if r.origin == "user"]
+    if typed and typed[0].later:  # a job of its own
+        return typed[:1]
+    typed = list(takewhile(lambda r: not r.later, typed))
     if not typed:
         return [r for r in waiting if card is None or r.created_at > card][:1]
     # Only from one app: what a script sent never runs on what the user approved (ADR 0075).

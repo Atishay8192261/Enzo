@@ -33,10 +33,13 @@ from enzo.agent.service import (
     ConversationNotFoundError,
     ConversationService,
     ImageNotFoundError,
+    Joined,
     ServiceEvent,
+    TakenBack,
     TurnFailed,
     TurnInProgressError,
     TurnMeta,
+    Waiting,
 )
 from enzo.agent.temporary import remove_pending
 from enzo.agent.used import Used
@@ -50,7 +53,7 @@ from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ConversationInfo, ConversationKind
-from enzo.store.turns import LineFullError, NotTheSameMessageError
+from enzo.store.turns import MAX_WAITING, LineFullError, NotTheSameMessageError
 from enzo.tools.focus import focused
 from enzo.tools.registry import GENERIC_ACTIVITY, ToolRegistry
 from enzo.tools.unstored import sources_of, sources_of_turn
@@ -153,6 +156,42 @@ class ApprovalOut(BaseModel):
     login: LoginCardOut | None = None
 
 
+class WaitingOut(BaseModel):
+    """A message of the user's that Enzo has not started on (ADR 0117)."""
+
+    id: uuid.UUID
+    text: str
+    images: list[str]
+    since: datetime
+    #: "Send later": it waits for the end of what Enzo does now, instead of joining it.
+    later: bool
+
+    @classmethod
+    def of(cls, w: Waiting) -> Self:
+        return cls(id=w.id, text=w.text, images=list(w.images), since=w.since, later=w.later)
+
+
+#: The longest message: a very long pasted document is kept as a file and read from there
+#: (ADR 0024), so it is not refused.
+MAX_MESSAGE_CHARS = 1_000_000
+
+
+class WaitingIn(_In):
+    message: str | None = Field(default=None, min_length=1, max_length=MAX_MESSAGE_CHARS)
+    later: bool | None = None
+
+
+class OrderIn(_In):
+    order: list[uuid.UUID] = Field(max_length=MAX_WAITING)
+
+
+class StopIn(_In):
+    #: The turn the user saw running: a press that comes late never stops the next one.
+    turn: uuid.UUID | None = None
+    #: "Stop and send": only the reply ends; helpers keep working.
+    reply_only: bool = False
+
+
 class ConversationOut(BaseModel):
     id: uuid.UUID
     kind: str
@@ -162,6 +201,10 @@ class ConversationOut(BaseModel):
     pending_approvals: list[ApprovalOut] = Field(default_factory=list)
     #: A reply is being written right now (another window, or one that lost its stream).
     running: bool = False
+    #: The turn that runs: what Stop names, and what ``/live`` follows.
+    turn: uuid.UUID | None = None
+    #: What the user sent and Enzo has not started on, in the order it goes.
+    waiting: list[WaitingOut] = Field(default_factory=list)
     #: The user's main chat (ADR 0059).
     pinned: bool = False
     #: Enzo learns nothing from it and deletes it later (ADR 0065).
@@ -194,11 +237,8 @@ class BrainChoice(_In):
     brain: str | None
 
 
-#: The longest message: a very long pasted document is kept as a file and read from there
-#: (ADR 0024), so it is not refused.
-MAX_MESSAGE_CHARS = 1_000_000
-
-
+#: A change to a waiting message that came too late.
+HAS_IT = "Enzo has this message already."
 #: The most images one message can carry.
 MAX_IMAGES = 10
 #: The most chats one list call returns: the apps ask for more as the user scrolls back.
@@ -213,6 +253,9 @@ class TurnIn(_In):
     #: The app's own id for this message. Sent again with it (the answer never arrived), the
     #: message is not run twice: the reply streams from its start again (ADR 0117).
     id: uuid.UUID | None = None
+    #: "Send later": it waits until Enzo has finished what it does now. Without it, a message
+    #: sent while Enzo works joins that work after the step that runs.
+    later: bool = False
     #: Images kept with ``POST /images`` first, in the order the user attached them.
     images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES)
 
@@ -313,16 +356,12 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
                 for r in pending
             ],
             running=s.running(conversation_id),
+            turn=s.turn(conversation_id),
+            waiting=[WaitingOut.of(w) for w in await s.waiting(conversation_id)],
             pinned=info.pinned,
             temporary=info.temporary,
             browser=_browser_site(request, conversation_id),
         )
-
-    @router.post("/{conversation_id}/stop")
-    async def stop(conversation_id: uuid.UUID, s: ServiceDep) -> StopOut:
-        """Stop the reply being written (#46). What already streamed is kept."""
-        await _require(s, conversation_id)
-        return StopOut(stopping=await s.stop(conversation_id))
 
     @router.put("/{conversation_id}/brain", status_code=204)
     async def choose_brain(conversation_id: uuid.UUID, body: BrainChoice, s: ServiceDep) -> None:
@@ -357,7 +396,14 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
     ) -> AsyncIterator[ServiceEvent]:
         meta = TurnMeta(timezone=body.timezone, device=body.device)
         return await _guard(
-            s.send(conversation_id, body.message, meta, images=body.images, turn=body.id)
+            s.send(
+                conversation_id,
+                body.message,
+                meta,
+                images=body.images,
+                turn=body.id,
+                later=body.later,
+            )
         )
 
     async def start_resume(
@@ -374,15 +420,8 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         events: Annotated[AsyncIterator[ServiceEvent], Depends(start_turn)],
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
-        async for event in events:
-            yield _sse(
-                event,
-                s.delivery,
-                await _context_after(s, conversation_id, event),
-                outside_of(s.registry),
-                s.unstored(),
-                await _used_after(s, conversation_id, event),
-            )
+        async for event in _shown_events(s, conversation_id, events):
+            yield event
 
     @router.post(
         "/{conversation_id}/resume",
@@ -393,17 +432,86 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         events: Annotated[AsyncIterator[ServiceEvent], Depends(start_resume)],
         s: ServiceDep,
     ) -> AsyncIterator[ServerSentEvent]:
-        async for event in events:
-            yield _sse(
-                event,
-                s.delivery,
-                await _context_after(s, conversation_id, event),
-                outside_of(s.registry),
-                s.unstored(),
-                await _used_after(s, conversation_id, event),
-            )
+        async for event in _shown_events(s, conversation_id, events):
+            yield event
 
+    _line(router)
     return router
+
+
+async def _shown_events(
+    s: ConversationService, conversation_id: uuid.UUID, events: AsyncIterator[ServiceEvent]
+) -> AsyncIterator[ServerSentEvent]:
+    async for event in events:
+        yield _sse(
+            event,
+            s.delivery,
+            await _context_after(s, conversation_id, event),
+            outside_of(s.registry),
+            s.unstored(),
+            await _used_after(s, conversation_id, event),
+        )
+
+
+def _line(router: APIRouter) -> None:
+    """What waits in a chat, for every window, and the reply that runs (ADR 0117)."""
+
+    @router.post("/{conversation_id}/stop")
+    async def stop(
+        conversation_id: uuid.UUID, s: ServiceDep, body: StopIn | None = None
+    ) -> StopOut:
+        """Stop the reply being written (#46), and the helpers it handed work to. What already
+        streamed is kept, and what waits goes next."""
+        await _require(s, conversation_id)
+        said = body or StopIn()
+        return StopOut(
+            stopping=await s.stop(conversation_id, turn=said.turn, reply_only=said.reply_only)
+        )
+
+    @router.patch("/{conversation_id}/waiting/{message_id}", status_code=204)
+    async def change(
+        conversation_id: uuid.UUID, message_id: uuid.UUID, body: WaitingIn, s: ServiceDep
+    ) -> None:
+        await _require(s, conversation_id)
+        if not await s.change_waiting(
+            conversation_id, message_id, text=body.message, later=body.later
+        ):
+            raise HTTPException(409, HAS_IT)
+
+    @router.delete("/{conversation_id}/waiting/{message_id}")
+    async def take_back(
+        conversation_id: uuid.UUID, message_id: uuid.UUID, s: ServiceDep
+    ) -> WaitingOut:
+        """Out of the line, and back to the app that asked, to edit or drop."""
+        await _require(s, conversation_id)
+        taken = await s.take_back(conversation_id, message_id)
+        if taken is None:
+            raise HTTPException(409, HAS_IT)
+        return WaitingOut.of(taken)
+
+    @router.put("/{conversation_id}/waiting", status_code=204)
+    async def reorder(conversation_id: uuid.UUID, body: OrderIn, s: ServiceDep) -> None:
+        await _require(s, conversation_id)
+        await s.reorder_waiting(conversation_id, body.order)
+
+    def following(
+        conversation_id: uuid.UUID, s: ServiceDep, messages: Annotated[int, Query(ge=0)] = 0
+    ) -> AsyncIterator[ServiceEvent]:
+        found = s.follow(conversation_id, messages)
+        if found is None:
+            raise HTTPException(404, "Nothing runs in this chat.")
+        return found
+
+    @router.get("/{conversation_id}/live", response_class=EventSourceResponse)
+    async def live(
+        conversation_id: uuid.UUID,
+        events: Annotated[AsyncIterator[ServiceEvent], Depends(following)],
+        s: ServiceDep,
+    ) -> AsyncIterator[ServerSentEvent]:
+        """The reply that runs, for a window that has read ``messages`` of the chat: from there
+        on, then as it happens."""
+        async for event in _shown_events(s, conversation_id, events):
+            yield event
 
 
 def _context(router: APIRouter) -> None:
@@ -707,6 +815,19 @@ async def _used_after(
         return None
 
 
+def _line_event(event: Joined | TakenBack | AlreadyAnswered) -> ServerSentEvent:
+    """What became of a message that waited in the line (ADR 0117)."""
+    match event:
+        case Joined(message=message, turn=turn):  # sent while Enzo worked: it has it now
+            return ServerSentEvent(
+                event="joined", data={"message": str(message), "turn": str(turn)}
+            )
+        case TakenBack():
+            return ServerSentEvent(event="taken_back", data={})
+        case AlreadyAnswered():  # the app reads the chat again
+            return ServerSentEvent(event="answered", data={})
+
+
 def _sse(  # noqa: PLR0911 - one return per event kind
     event: ServiceEvent,
     delivery: Delivery | None = None,
@@ -717,8 +838,8 @@ def _sse(  # noqa: PLR0911 - one return per event kind
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
-        case AlreadyAnswered():  # the app reads the chat again
-            return ServerSentEvent(event="answered", data={})
+        case Joined() | TakenBack() | AlreadyAnswered():
+            return _line_event(event)
         case TextDelta(text=text):
             return ServerSentEvent(event="text", data={"text": text})
         case ToolStarted(call=call, label=label):

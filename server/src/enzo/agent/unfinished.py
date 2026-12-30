@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 
 from enzo.agent.history import open_calls
 from enzo.brain.models import Message, ToolCall
+from enzo.steer import last_turn
 from enzo.tools.registry import FailureKind, ToolOutcome, ToolRegistry
 
 #: The brain hears this for a step that changes something: it may have sent, saved or deleted.
@@ -125,7 +126,7 @@ def _missed(history: Sequence[Message], left: Unfinished, cards: Mapping[str, Ca
 
 def _worked(history: Sequence[Message]) -> bool:
     """Steps of the cut turn finished: sending the message again would do them twice."""
-    last = max((i for i, m in enumerate(history) if m.role == "user"), default=-1)
+    last = last_turn(history, -1)
     return any(m.role == "tool" for m in history[last + 1 :])
 
 

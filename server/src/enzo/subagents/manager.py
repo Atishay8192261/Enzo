@@ -469,9 +469,15 @@ class Subagents:
         """Nothing: a new message in a helper's chat is part of its work."""
 
     async def stop(self, conversation_id: uuid.UUID) -> bool:
-        """The user stopped the reply in a helper's chat: the helper is closed, its own too."""
+        """The user stopped the reply in a helper's chat: the helper is closed, its own too.
+        In their own chat, Stop ends the work it handed out with it."""
         helper = await self.store.by_chat(conversation_id)
-        if helper is None or not helper.open:
+        if helper is None:
+            working = [h for h in await self.store.open_for(conversation_id) if not h.step_id]
+            for child in working:
+                await self._stop(child, "user")
+            return bool(working)
+        if not helper.open:
             return False
         await self._stop(helper, "user")
         return True
