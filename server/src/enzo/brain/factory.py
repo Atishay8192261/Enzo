@@ -3,12 +3,13 @@
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import cast
+from urllib.parse import urlsplit
 
 import anthropic
 import openai
 
 from enzo.brain.adapters.anthropic_brain import AnthropicBrain, Effort
-from enzo.brain.adapters.openai_brain import OpenAIBrain
+from enzo.brain.adapters.openai_brain import OpenAIBrain, RulesRole
 from enzo.brain.config import BrainConfig
 from enzo.brain.errors import AuthError
 from enzo.brain.provider import BrainProvider
@@ -21,6 +22,10 @@ class PlanLogin:
 
     access_token: Callable[[], Awaitable[str]]
 
+
+#: Services that get Enzo's rules as developer messages. Any other server gets system messages:
+#: some models on Ollama (gpt-oss) leave a developer message out without an error (ADR 0002 #12).
+DEVELOPER_HOSTS = frozenset({"api.openai.com", "api.x.ai", "api.moonshot.ai"})
 
 #: How a provider is paid for: an API key, or a plan sign-in.
 type Auth = str | PlanLogin
@@ -77,7 +82,13 @@ def build_brain(
         provider=cfg.provider_name,
         cache_off=cfg.cache_off,
         tool_search=cfg.tool_search,
+        rules_role=_rules_role(cfg.base_url),
     )
+
+
+def _rules_role(base_url: str | None) -> RulesRole:
+    known = base_url is None or urlsplit(base_url).hostname in DEVELOPER_HOSTS
+    return "developer" if known else "system"
 
 
 def has_key(

@@ -24,6 +24,7 @@ provider behaviour the canonical layer must absorb.
 | 9 | OpenAI runs on the Responses API with `store=False`, reading raw stream events. | Enzo owns history (privacy, replay). The SDK's `responses.stream()` helper adds `parsed` fields the API never sent, breaking exact replay, and its `get_final_response()` raises on a normal max-token stop. Both reproduced in tests. |
 | 10 | OpenAI function tools are sent with `strict: false`. | Pydantic schemas with optional fields are not strict-mode compatible; Responses would silently fall back anyway. Enzo validates every call itself (spec §4.2). |
 | 11 | One Responses adapter serves OpenAI-compatible providers (xAI, Moonshot) via `base_url` and a `provider` name. | Both document an OpenAI-compatible Responses endpoint. To be proven live per provider before it is listed as supported (§1.4, §16). |
+| 12 | Enzo's rules go to OpenAI, xAI and Moonshot as `developer` messages, and to any other server as `system` (2026-12-30). | Ollama hands the role to each model's chat template. gpt-oss's prints only system, user, assistant and tool messages, so a developer message was left out without an error (`ollama show --modelfile`, Ollama 0.40.25). xAI and Moonshot are unchanged: the docs read name no `developer` role, and neither was tried live. |
 
 ## Consequences
 
