@@ -509,7 +509,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     import uvicorn  # noqa: PLC0415 - only the gateway process needs the server stack
 
     from enzo import bundled_db  # noqa: PLC0415
-    from enzo.deploy.service import recorded_port, terminal_env  # noqa: PLC0415
+    from enzo.deploy.service import terminal_env  # noqa: PLC0415
     from enzo.gateway.app import create_app  # noqa: PLC0415
     from enzo.store.migrate import upgrade  # noqa: PLC0415
 
@@ -518,10 +518,8 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     # normally instead, so they run. Set first: a stop can come while the database starts.
     signal.signal(signal.SIGTERM, _exit_normally)
     kept = terminal_env() if service else None
-    if service and (port := recorded_port()) is not None:
-        os.environ["ENZO_PORT"] = str(port)
-        if launcher.health(port) is not None:
-            return 0  # one Enzo runs already: never two on one database
+    if service and (code := _not_now()) is not None:
+        return code
     if kept is not None:
         os.environ.update(kept)
     # An installed gateway (started by the apps) writes only its log file (#48); `enzo serve`
@@ -581,6 +579,18 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     return 0
 
 
+def _not_now() -> int | None:
+    """Why the service does not start, as its exit code (0: for good); None: it does."""
+    port = _service_port()
+    if port is None:
+        return 0  # turned off since: only the service manager starts it again, after a crash
+    os.environ["ENZO_PORT"] = str(port)
+    if launcher.health(port) is None:
+        return None
+    # One Enzo runs already: never two on one database. Another user's: tried again later.
+    return 0 if launcher.listener_is_mine(port) else 1
+
+
 def _restart_on_new_code(log: logging.Logger) -> None:
     """Start this gateway again on the code just installed, in the same process: the launcher
     keeps tracking it by its pid, and the apps reconnect. The pid file stays (another app
@@ -590,7 +600,10 @@ def _restart_on_new_code(log: logging.Logger) -> None:
     log.info("gateway.restart", extra={"version": __version__})
     atexit._run_exitfuncs()  # what a normal exit runs (logging's flush last), before the exec
     alone = "-I" if sys.flags.isolated else "-P"  # -P: not from its folder
-    again = [sys.executable, alone, "-m", "enzo.cli", *sys.argv[1:]]
+    # Turned off meanwhile (ADR 0134): it goes on as an app's own gateway.
+    off = _service_port() is None
+    args = ["--managed" if off and a == "--service" else a for a in sys.argv[1:]]
+    again = [sys.executable, alone, "-m", "enzo.cli", *args]
     os.execv(sys.executable, again)  # noqa: S606
 
 

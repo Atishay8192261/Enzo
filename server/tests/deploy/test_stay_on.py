@@ -105,6 +105,33 @@ def test_turned_off_it_stays_off_and_enzo_works_as_before(
     assert launcher.health(port()) is None  # the last app closed, nothing left to do
 
 
+def _started_by_the_manager(monkeypatch: pytest.MonkeyPatch) -> int:
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
+    monkeypatch.setattr(cli, "_ready_to_migrate", lambda *_: pytest.fail("it started"))
+    return cli.serve_gateway(managed=False, service=True)
+
+
+def test_turned_off_a_crash_does_not_bring_it_back(
+    enzo: service.Systemd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service manager starts what it had loaded once more; nothing on disk asks for it."""
+    assert _started_by_the_manager(monkeypatch) == 0
+
+
+def test_another_users_enzo_on_the_port_is_not_this_ones(
+    enzo: service.Systemd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer = {"status": "ok", "version": __version__}
+    monkeypatch.setattr(launcher, "health", lambda _: answer)
+    monkeypatch.setattr(launcher, "port_taken", lambda _: True)
+    monkeypatch.setattr(launcher, "listener_is_mine", lambda _: False)
+    assert not turn_on()  # else this user's Enzo never starts, on no other port either
+    assert service.recorded_port() is None
+
+    service._write_record(port(), "systemd", {})  # one that came first after a restart
+    assert _started_by_the_manager(monkeypatch) == 1  # tried again
+
+
 @pytest.mark.timeout(120)
 def test_never_a_second_enzo_beside_an_open_app(
     enzo: service.Systemd, machine: dict[str, Path]

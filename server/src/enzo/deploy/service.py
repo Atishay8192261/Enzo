@@ -548,7 +548,9 @@ def install(
     if problem := mgr.problem():
         return Installed(ok=False, port=port, manager=mgr.name, problem=problem)
     current = recorded_port()
-    if healthy(port) is None and launcher.port_taken(port) and current != port:
+    # Another user's Enzo answers like this one, and would keep this user's from ever starting.
+    foreign = healthy(port) is None or not launcher.listener_is_mine(port)
+    if foreign and launcher.port_taken(port) and current != port:
         problem = (
             f"Port {port} is used by another program on this machine. Choose another with "
             "--port (for example --port 8790)."
