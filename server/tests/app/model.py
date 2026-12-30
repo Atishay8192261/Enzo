@@ -51,7 +51,8 @@ def _boxes(tools: list[dict[str, Any]]) -> dict[str, str]:
 def answer(body: dict[str, Any]) -> dict[str, Any]:
     """The one output item to reply with: words, or a tool call."""
     said, since = _said(body["input"])
-    tools = body.get("tools") or []
+    #: OpenAI takes tools in the list, and as an item right after what loaded them (ADR 0134).
+    tools = [*(body.get("tools") or []), *(t for i in body["input"] for t in i.get("tools", ()))]
     asked = re.fullmatch(r"(?:slowly )?tool (\w+) (\{.*\})", said, re.DOTALL)
     calls = [i["name"] for i in since if i.get("type") == "function_call"]
     if asked and asked[1] not in calls:
