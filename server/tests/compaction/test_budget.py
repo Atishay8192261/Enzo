@@ -20,6 +20,7 @@ def test_every_confirmed_limit_says_where_it_was_read() -> None:
         "claude-haiku",
         "gpt-astra",
         "gpt-sol",
+        "gpt-terra",
         "gpt-luna",
     }
     for name in confirmed:
