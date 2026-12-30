@@ -305,7 +305,7 @@ def cause(question: Question, engine: str, run: Run, seen: Any) -> str:  # noqa:
     if not looked:
         return "the model: it never searched or read a page"
     if not any(c.status == "ok" for c in looked):
-        return f"{search}: every search and page failed"
+        return f"{search}, or the internet: every search and page failed ({looked[0].result[:160]})"
     if not seen.reply.strip():
         return "the model: it was shown something and wrote no answer"
     if question.right and re.search(question.right, " ".join(c.result for c in looked)):
