@@ -5,7 +5,8 @@ command can do anything the user can, so there is no list of "safe" ones. Then i
 
 - in the Enzo folder or a folder inside it (never Enzo's hidden one), with no input;
 - with only plain settings from the gateway's environment (``PATH``, ``HOME``, language): never
-  Enzo's own settings, keys or tokens, so a command cannot read a secret it was not given;
+  Enzo's own settings, keys or tokens, so a command cannot read a secret it was not given; git may
+  ask the user's own ``gh`` for its GitHub sign-in (``enzo.tools.gh_git``);
 - under a keeper of its own (``enzo.boxes.keeper``, ADR 0039 #5), which stops everything it started
   when it ends, runs too long, the user stops the turn, or Enzo itself dies;
 - with its output capped, and fenced as outside data (§12.4): a command's output that says
@@ -26,7 +27,7 @@ import shlex
 import signal
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -37,6 +38,7 @@ from enzo.boxes import keeper
 from enzo.paths import shown
 from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
 from enzo.tools.files import FileToolError, Workspace
+from enzo.tools.gh_git import refuse_bare_clone, refuse_setup, settings
 from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, tool
 from enzo.tools.risky import risk
 
@@ -122,10 +124,12 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         """Pins the files the command names (``sh build.sh``) to their contents now, so the yes
         covers the script as it was when the user was asked (security review M1)."""
         refuse_private(params.command, private)
+        refuse_setup(params.command)
         try:
             folder = workspace.resolve(params.folder, folder_ok=True)
         except FileToolError:
             return Prepared(params.model_copy(update={"files": {}}))
+        refuse_bare_clone(params.command, folder)
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         return Prepared(params.model_copy(update={"files": pins}))
 
@@ -142,9 +146,10 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
         description=(
             "Run a shell command in the user's Enzo folder (or a folder inside it) and return "
             "what it printed and its exit code. For tasks that need a program: converting "
-            "files, counting, checking a project. Not for reading or writing files (use the "
-            "file tools) or for the web (use the web tools). A file the command makes goes "
-            "with your reply only if the command names it (python chart.py chart.png)."
+            "files, counting, checking a project, git (clone, commit, push). Not for reading or "
+            "writing files (use the file tools) or for the web (use the web tools). A file the "
+            "command makes goes with your reply only if the command names it (python chart.py "
+            "chart.png)."
         ),
         requires_approval=True,
         reports_made=True,
@@ -168,11 +173,20 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
             await asyncio.to_thread(check_pins, params.files)
         top = workspace.resolve(".", folder_ok=True)
         before = await asyncio.to_thread(stamps, top)
-        result = await run(params.command, folder, params.timeout_s)
+        result = await run_as_user(params.command, folder, params.timeout_s)
         changed = made(before, await asyncio.to_thread(stamps, top), params.command)
         return result.model_copy(update={"made": changed or None})
 
     return [run_command]
+
+
+def call_run_command(command: str) -> str:
+    """The exact calls that run ``command``, for a refusal elsewhere: told only "use run_command",
+    real AI answered that Enzo can't do it (ADR 0132 #4)."""
+    return (
+        'call load_tools with toolboxes ["files"], then call run_command, which shows the user a '
+        f"card to approve it. The command: {command}"
+    )
 
 
 def stamps(root: Path) -> Stamps | None:
@@ -352,9 +366,16 @@ class _ProcessProtocol(asyncio.subprocess.SubprocessStreamProtocol):
 _KEEPER_STOP_S = keeper.STOP_S + 2
 
 
-async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
+async def run_as_user(command: str, folder: Path, timeout_s: float) -> CommandResult:
+    """:func:`run`, with git signed in to GitHub as the user's own ``gh`` is (ADR 0132 #8)."""
+    return await run(command, folder, timeout_s, await settings(command, _env()))
+
+
+async def run(
+    command: str, folder: Path, timeout_s: float, extra: Mapping[str, str] | None = None
+) -> CommandResult:
     """Run ``command`` with ``sh -c`` in ``folder``, under a keeper that stops all it started on
-    timeout, on cancellation, and when Enzo dies."""
+    timeout, on cancellation, and when Enzo dies. ``extra``: settings on top of the plain ones."""
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
@@ -377,7 +398,7 @@ async def run(command: str, folder: Path, timeout_s: float) -> CommandResult:
     assert proc.stdin is not None and proc.stdout is not None  # noqa: S101, PT018 - both piped
     output, lifeline = proc.stdout, proc.stdin
     mark = secrets.token_hex(8)
-    env = _env() | {RUN_MARK: mark}
+    env = _env() | dict(extra or {}) | {RUN_MARK: mark}
     job = {"command": command, "folder": str(folder), "env": env, "tell": tell}
     lifeline.write(json.dumps(job).encode() + b"\n")
     chunks = bytearray()
