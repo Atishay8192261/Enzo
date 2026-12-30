@@ -13,7 +13,7 @@ from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextDelta
 from enzo.brain.router import AllBrainsFailedError
 from enzo.gateway.conversations import AI_AWAY, _sse
-from enzo.schedule.late import LateReply
+from enzo.schedule.late import WORDS, LateReply
 from enzo.schedule.notify import LATE_TITLE
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
@@ -133,7 +133,7 @@ async def test_a_wait_outlives_a_restart_and_is_not_silence(
 
 
 @pytest.mark.parametrize(("long_s", "told"), [(0.02, 1), (0.03, 0)])
-async def test_a_late_answer_is_told_and_a_slow_one_is_not(
+async def test_a_late_answer_is_told_without_its_words_and_a_slow_one_is_not(
     store: Store, monkeypatch: pytest.MonkeyPatch, long_s: float, told: int
 ) -> None:
     monkeypatch.setattr("enzo.schedule.late.LONG_S", long_s)
@@ -148,7 +148,7 @@ async def test_a_late_answer_is_told_and_a_slow_one_is_not(
     svc.add_finished(LateReply(notify))
     chat = await store.create_conversation()
     _ = [e async for e in await svc.send(chat, "Weather in Austin?")]
-    assert shown == [(LATE_TITLE, "Weather in Austin?: Sunny all day.")] * told
+    assert shown == [(LATE_TITLE, WORDS)] * told
 
 
 async def test_a_script_hears_at_once(store: Store) -> None:
