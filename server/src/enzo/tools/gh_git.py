@@ -44,9 +44,8 @@ def refuse_setup(command: str) -> None:
     here gets by itself."""
     if _SETUP.search(command):
         msg = (
-            "Not run: it changes the user's git settings for good, and here git already signs in "
-            "to GitHub as gh does. Run the git command itself. If the user asked for exactly "
-            "this, they can run it in their own terminal."
+            "Not run: it changes the user's git settings for good. Git already signs in as gh here: "
+            "run the git command itself."
         )
         raise NotNeededError(msg)
 
