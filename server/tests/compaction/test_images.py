@@ -70,12 +70,14 @@ def test_fold_lists_tool_images_too() -> None:
 async def test_view_image_brings_one_back_for_a_brain_that_can_see(tmp_path: Path) -> None:
     store = ImageStore(tmp_path)
     kept = store.keep(screenshot(64, 64), source="pasted")
-    registry = ToolRegistry(image_tools(store))
-    call = ToolCall(id="v", name="view_image", arguments_json=f'{{"id": "{kept.id}"}}')
+    registry = ToolRegistry(image_tools(store, tmp_path))
+    call = ToolCall(id="v", name="view_image", arguments_json=f'{{"image": "{kept.id}"}}')
     outcome = await registry.execute(call)
     assert outcome.status == "ok"
     assert outcome.result.images == (kept.part(),)
     assert kept.id in outcome.result.content
     assert registry.specs(vision=False) == []  # never offered to a brain that cannot see
-    missing = ToolCall(id="m", name="view_image", arguments_json='{"id": "img_0000000000000000"}')
+    missing = ToolCall(
+        id="m", name="view_image", arguments_json='{"image": "img_0000000000000000"}'
+    )
     assert (await registry.execute(missing)).status == "failed"

@@ -33,6 +33,7 @@ from pydantic.json_schema import SkipJsonSchema
 from enzo import programs
 from enzo.context import current_conversation
 from enzo.goals.goals_md import GOALS_FILE
+from enzo.images.store import SUFFIXES
 from enzo.memory.store import MEMORY_FILE
 from enzo.paths import shown
 from enzo.people.people_md import PEOPLE_FILE
@@ -100,6 +101,8 @@ MAX_WRITE_CHARS = 1_000_000
 OFFICE = frozenset(
     {".doc", ".docx", ".pdf", ".ppt", ".pptx", ".xls", ".xlsx", ".odt", ".odp", ".ods"}
 )
+#: What a tool for text says of a picture, so the brain takes the tool that shows it.
+A_PICTURE = "is a picture, not text: view_image shows it when it is in the Enzo folder"
 
 
 class FileToolError(Exception):
@@ -449,13 +452,19 @@ class Workspace:
         ]
         return Listing(path=self._show(folder), location=shown(folder), entries=entries)
 
+    def read_bytes(self, relative: str, most: int) -> bytes:
+        path = self._existing_file(relative)
+        if path.stat().st_size > most:
+            msg = f"{relative} is larger than {most // 1_000_000} MB; it was not read"
+            raise FileToolError(msg)
+        return path.read_bytes()
+
     def read(self, relative: str, max_chars: int) -> FileText:
         path = self._existing_file(relative)
-        if path.stat().st_size > MAX_READ_BYTES:
-            msg = f"{relative} is larger than {MAX_READ_BYTES // 1_000_000} MB; it was not read"
-            raise FileToolError(msg)
+        if path.suffix.lower() in SUFFIXES:
+            raise FileToolError(f"{relative} {A_PICTURE}")
         try:
-            text = _plain_newlines(decoded(path.read_bytes()))
+            text = _plain_newlines(decoded(self.read_bytes(relative, MAX_READ_BYTES)))
         except UnicodeDecodeError as exc:
             msg = f"{relative} is not a text file; only text files can be read"
             raise FileToolError(msg) from exc

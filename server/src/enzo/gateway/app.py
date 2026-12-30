@@ -422,7 +422,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             private=(cfg.config_dir,),
         ),
         *stored_tools(outputs),
-        *image_tools(images),
+        *image_tools(images, cfg.workspace_dir),
         *_media_tools(app, store, config, acct, cfg, images),
         # Recordings to transcripts and action items, with the same key (ADR 0078).
         *in_toolbox(
