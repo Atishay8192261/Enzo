@@ -51,7 +51,7 @@ from enzo.deploy.service import ServiceError
 from enzo.deploy.ssh import SshError
 from enzo.deploy.tunnel import TunnelError
 from enzo.paths import data_dir, private_dir, shown, state_dir
-from enzo.store.reach import DatabaseUnreachableError
+from enzo.store.reach import DatabaseUnreachableError, NewerDatabaseError
 from enzo.updates import INSTALL
 
 if TYPE_CHECKING:
@@ -63,12 +63,13 @@ OK, BAD, NOTE = "✓", "✗", "·"
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         """A mistyped command: the one it could be, not a list of all of them."""
+        # Newer Pythons 3.13 list the choices without quotes.
         wrong = re.match(
             r"argument command: invalid choice: '([^']*)' \(choose from (.*)\)", message
         )
         if wrong is None:
             super().error(message)
-        near = difflib.get_close_matches(wrong[1], re.findall(r"'([^']+)'", wrong[2]), n=1)
+        near = difflib.get_close_matches(wrong[1], re.findall(r"[\w-]+", wrong[2]), n=1)
         meant = f" Did you mean: enzo {near[0]}?" if near else ""
         self.exit(
             2, f"{BAD} There is no command '{wrong[1]}'.{meant} See them all with: enzo --help\n"
@@ -333,6 +334,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - one parser fo
         SshError,
         TunnelError,
         DatabaseUnreachableError,
+        NewerDatabaseError,
     ) as exc:
         print(f"{BAD} {exc}", file=sys.stderr)
         return 1
@@ -449,6 +451,36 @@ def show_token() -> int:
     return 0
 
 
+def _ready_to_migrate(url: str, log: logging.Logger) -> bool:
+    """Before the migrations: a restore that was cut is settled, then the database is backed up
+    if they will change it. False, with the reason said, when either fails: nothing may change."""
+    from enzo import backup as backups  # noqa: PLC0415
+
+    try:
+        if (said := backups.settle(url, _backup_folders())) is not None:
+            log.warning("restore.settled", extra={"said": said})
+            print(said, file=sys.stderr)
+    except backups.BackupError as e:
+        print(f"{BAD} {e}", file=sys.stderr)
+        return False
+    # A new version about to change the database backs it up first (the last two are kept):
+    # going back to the older Enzo must never depend on the user having made a backup.
+    try:
+        before = backups.before_update(url, _backup_folders())
+    except backups.BackupError as e:
+        log.error("database.backup_before_update_failed")
+        print(f"{BAD} {e}", file=sys.stderr)
+        return False
+    if before is not None:
+        line = (
+            f"Enzo {__version__} changes its database on this start: backed it up first to"
+            f" {shown(before.path)} ({backups.size_words(before.size)})."
+        )
+        log.info("database.backed_up_before_update", extra={"bytes": before.size})
+        print(line, file=sys.stderr)
+    return True
+
+
 def serve_gateway(*, managed: bool, service: bool = False) -> int:
     """The gateway in this process, on the bundled database unless ENZO_DATABASE_URL is set.
 
@@ -456,7 +488,6 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     logs to its file only and never stops on its own."""
     import uvicorn  # noqa: PLC0415 - only the gateway process needs the server stack
 
-    from enzo import backup as backups  # noqa: PLC0415
     from enzo import bundled_db  # noqa: PLC0415
     from enzo.gateway.app import create_app  # noqa: PLC0415
     from enzo.store.migrate import upgrade  # noqa: PLC0415
@@ -477,12 +508,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
         url = bundled_db.start(data_dir())
         watch = bundled_db.Watch(data_dir())
         log.info("database.ready", extra={"first_start": first, "ms": _ms_since(began)})
-    try:
-        if (said := backups.settle(url, _backup_folders())) is not None:
-            log.warning("restore.settled", extra={"said": said})
-            print(said, file=sys.stderr)
-    except backups.BackupError as e:
-        print(f"{BAD} {e}", file=sys.stderr)
+    if not _ready_to_migrate(url, log):
         return 1
     upgrade(url)  # every start: `enzo update` needs no separate migration step
     settings = Settings(database_url=url, api_token=gateway_token.serving_token(state_dir()))
