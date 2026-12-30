@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -127,7 +128,11 @@ async def test_gh_is_found_where_installers_put_it(
     computer: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Enzo started at login does not get the user's own PATH."""
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    plain = computer / "plain"  # not /usr/bin: GitHub's own test computers have a gh there
+    plain.mkdir()
+    for name in ("sh", "git"):
+        (plain / name).symlink_to(shutil.which(name) or name)
+    monkeypatch.setenv("PATH", str(plain))
     monkeypatch.setattr(gh_git, "USUAL", (str(computer / "bin/gh"),))
     done = await ran(computer, "command -v gh; git remote")
     assert done["output"].splitlines()[0] == str(computer / "bin/gh")
