@@ -67,7 +67,7 @@ class Service:
     """A non-model account that a tool uses."""
 
     name: str
-    #: Shown to the user: what connecting it does, e.g. "raises web search limits".
+    #: Shown to the user: what connecting it does, e.g. "issues and pull requests".
     purpose: str
     tools: tuple[str, ...]
     #: Where an opted-in environment key comes from; None for sign-in accounts.

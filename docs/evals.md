@@ -84,7 +84,7 @@ approval records, the workspace files, memory rows, scheduled jobs, and the fina
 checks are fixed patterns (a time, a refusal, a number that must also appear in a live result).
 There is no model judging a model.
 
-**Offline.** The 5 internet tasks are skipped, not failed, when api.tavily.com or example.com
+**Offline.** The 5 internet tasks are skipped, not failed, when en.wikipedia.org or example.com
 cannot be reached (or with `--offline`). The pass rate counts graded tasks only, and `--compare`
 compares only tasks graded in both runs.
 
