@@ -25,6 +25,7 @@ from enzo.desktop.rules import (
     field_lines,
     hidden_risk,
     key_risk,
+    menu_items,
     menu_key_risk,
     refused,
     secret_of,
@@ -450,7 +451,8 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             msg = "replace works on a one-line field: select the text to replace first"
             raise DesktopError(msg)
         ident = (node.key, node.role, node.name, node.rect) if node else None
-        pin = t.pin("type", app.pid, tree.window if tree else "", ident, args.text, args.replace)
+        window, menu = (tree.window, menu_items(tree.nodes)) if tree else ("", [])
+        pin = t.pin("type", app.pid, window, ident, args.text, args.replace, menu)
         return pin, node, app
 
     async def prepare_type(args: TypeParams) -> Prepared[TypeParams]:
@@ -543,7 +545,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         ident = (focus.key, focus.role, focus.name) if focus else None
         pin = t.pin("press", app.pid, tree.window if tree else "", ident, args.keys, args.times)
         where = plain_words(focus.name, 60) if focus and focus.name else app.name
-        return t.pin(pin, content), risk, where, app.name
+        return t.pin(pin, content, menu_items(nodes)), risk, where, app.name
 
     async def prepare_press(args: PressParams) -> Prepared[PressParams]:
         t = task()
