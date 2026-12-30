@@ -353,3 +353,26 @@ async def test_a_menu_that_a_step_before_it_opened_stops_the_typing(
     app.elements.append(Shown("menu item", "Delete Message", Rect(600, 20, 200, 40)))
     with pytest.raises(DesktopError, match="changed"):
         await tool.handler(ready.args)
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("computer_click", {"ref": "c1", "element": "Next"}),
+        ("computer_press", {"keys": "enter"}),
+    ],
+)
+async def test_a_step_that_would_ask_by_now_is_not_done(
+    fake: FakeDesktop, desktops: Desktops, name: str, args: dict[str, Any]
+) -> None:
+    """A step before it can bring up a button over the same place, or the window's own answer."""
+    app = fake.front()
+    app.elements = [Shown("button", "Next", Rect(300, 300, 60, 20))]
+    app.focus = 0
+    await started_task(desktops)
+    tool, ready = await prepared(desktops, name, **args)
+    assert not ready.ask
+    app.elements.append(Shown("button", "Delete all", Rect(250, 280, 200, 60), default=True))
+    with pytest.raises(DesktopError, match="changed"):
+        await tool.handler(ready.args)
+    assert not any("click" in line or "key" in line for line in fake.log)
