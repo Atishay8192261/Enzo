@@ -199,6 +199,50 @@ def test_a_page_the_model_made_up_is_dropped(answer: Any) -> None:
     assert first.published is not None
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        "https://reviews.example/keyboards?more",
+        "https://reviews.example/keyboards?ref=more",
+        "https://reviews.example/keyboards#more",
+        "http://m.reviews.example/keyboards/",
+    ],
+)
+def test_a_pages_address_is_the_searchs_own_never_the_models_version(written: str) -> None:
+    """What a search found is what the provider's record says, letter for letter."""
+    body = json.loads(json.dumps(OPENAI))
+    page = {"title": "Best quiet keyboards", "url": written, "snippet": "Quiet.", "date": None}
+    body["output"][2]["content"][0]["text"] = json.dumps(page)
+    first = read(openai_answer(output=body["output"]))[0]
+    assert (first.url, first.snippet) == ("https://reviews.example/keyboards", "Quiet.")
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://other.example/a",
+        "HTTP://other.example",
+        "www.other.example/a",
+        "other.example/a?b=1",
+        "(https://other.example/a),",
+        "seehttps://other.example/a",
+    ],
+)
+def test_an_address_in_the_models_own_words_is_no_result(address: str) -> None:
+    page = {
+        "title": f"Quiet {address} keyboards",
+        "url": "https://reviews.example/keyboards",
+        "snippet": f"The Hush 75: 4.5/5, 38 dB. {address} and/or ISO 9241-410.",
+    }
+    body = json.loads(json.dumps(OPENAI["output"]))
+    body[2]["content"][0]["text"] = json.dumps(page)
+    first = read(openai_answer(output=body))[0]
+    assert "other.example" not in f"{first.title} {first.snippet}"
+    assert first.title.split()[-1] == "keyboards"
+    assert first.snippet.startswith("The Hush 75: 4.5/5, 38 dB.")
+    assert first.snippet.endswith("and/or ISO 9241-410.")
+
+
 def test_pages_the_model_left_out_still_count_when_they_have_a_title() -> None:
     assert [p.url for p in read(openai_answer())][1:] == ["https://cited.example/a"]
     assert [p.url for p in read(claude_answer())][1:] == ["https://second.example/b"]
