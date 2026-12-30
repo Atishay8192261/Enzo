@@ -151,6 +151,21 @@ async def test_what_belongs_to_the_chat_stays_too(store: Store) -> None:
     assert gpt.calls == []
 
 
+async def test_a_local_model_that_only_stood_in_keeps_the_chat_here_too(store: Store) -> None:
+    every = Router(CATALOGUE, build=never, available=lambda c: c.model != "mac")
+    for _ in range(8):  # a new chat goes to the company its id chooses: try several
+        attic = ScriptedBrain([Message.assistant("Noted.")])
+        both = router({"mac": ScriptedBrain([DOWN]), "attic": attic}, {"mac", "attic"})
+        svc = ConversationService(store, both, t.registry())
+        chat = await store.create_conversation(brain="mac")
+        await say(svc, chat, "only for you")
+        await store.set_brain(chat, None)
+        info = await store.conversation(chat)
+        assert info is not None
+        plan = every.plan("streaming", affinity=info.routes_as)
+        assert (plan.primary, plan.fallback) == ("attic", None)
+
+
 async def test_a_company_that_is_down_is_told_as_before(store: Store) -> None:
     down = ProviderServerError("busy", provider="gpt", model="gpt")
     brains: dict[str, BrainProvider] = {"gpt": ScriptedBrain([down]), "mac": ScriptedBrain([DOWN])}
