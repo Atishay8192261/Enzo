@@ -168,6 +168,11 @@ type BrainFactory = Callable[[BrainConfig], BrainProvider]
 type Availability = Callable[[BrainConfig], bool]
 
 
+def routes_as(chat: str, company: str | None) -> str:
+    """The ``affinity`` of a chat: its id, and the company that has it once one answered."""
+    return f"{chat}@{company}" if company else chat
+
+
 def classify(config: BrainsConfig, messages: Sequence[Message]) -> tuple[TaskKind, str]:
     """The task of a turn, from explicit rules and no model call (spec §1.3.3), with the reason.
 
@@ -279,11 +284,14 @@ class Router:
         else:
             tier: Tier = override if override in TIERS else self._config.tier_of(task)
             first = self._config.routing.made_for.get(task, ()) if override is None else ()
-            candidates = self._candidates(tier, order, vision=vision, first=first)
+            company = (affinity or "").partition("@")[2]
+            candidates = self._candidates(tier, order, vision=vision, first=first, stays=company)
             if not candidates:
                 if vision and self._candidates(tier, order):
                     raise CantSeeImagesError(self._cant_see(None))
                 raise NoBrainAvailableError(_nothing_connected(self._config))
+            if override is None:  # the chat stays, even where another has a stronger model for this
+                candidates.sort(key=lambda c: brains[c[0]].provider_name != company)
             (primary, got), backup = candidates[0], candidates[1:]
             why = "selected by user" if override else f"task {task}"
             reason = f"tier {tier} ({why}); providers in order: {', '.join(order)}"
@@ -307,14 +315,17 @@ class Router:
         return plan
 
     def _providers(self, affinity: str | None) -> list[str]:
-        """Connected providers, rotated by a stable hash of the conversation: an even spread."""
+        """Connected providers. A chat that one has answered goes on with it, however many are
+        connected since; a new one starts by a stable hash of its id: an even spread."""
         names = sorted(
             {c.provider_name for c in self._config.brains.values() if self._available(c)}
         )
         if not names or affinity is None:
             return names
-        shift = int.from_bytes(hashlib.sha256(affinity.encode()).digest()[:8]) % len(names)
-        return names[shift:] + names[:shift]
+        chat, _, company = affinity.partition("@")
+        return sorted(
+            names, key=lambda n: (n != company, hashlib.sha256(f"{chat} {n}".encode()).digest())
+        )
 
     def _candidates(
         self,
@@ -323,9 +334,12 @@ class Router:
         *,
         vision: bool = False,
         first: Sequence[str] = (),
+        stays: str = "",
     ) -> list[tuple[str, Tier]]:
-        """Per provider: its recommended brain of the nearest tier it has. Same or stronger tiers
-        come first, in provider order; a weaker brain only when no provider has one (§1.3.4).
+        """Per provider: its recommended brain of the nearest tier it has. A weaker brain comes
+        only when no provider has a better one (§1.3.4). Before that, the provider the chat
+        ``stays`` with, then those with a brain of just this tier (an everyday question needs no
+        strongest one), in provider order.
         ``vision``: only brains that can see images. ``first``: brains made for the task."""
         out: list[tuple[str, Tier]] = []
         for provider in providers:
@@ -346,7 +360,13 @@ class Router:
                 if picks:
                     out.append((picks[0], want))
                     break
-        return sorted(out, key=lambda c: TIERS.index(c[1]) < TIERS.index(tier))  # stable
+
+        def rank(found: tuple[str, Tier]) -> tuple[bool, bool, bool]:
+            name, got = found
+            home = self._config.brains[name].provider_name == stays
+            return TIERS.index(got) < TIERS.index(tier), not home, got != tier
+
+        return sorted(out, key=rank)  # stable
 
     def stronger(self, override: str, affinity: str | None) -> tuple[str, str] | None:
         """The brain a user's pick means now, and its provider's next stronger one that their
@@ -553,7 +573,7 @@ class Router:
         usage = response.usage
         record = CallRecord(
             brain=attempt.brain,
-            provider=response.provider,
+            provider=self._config.brains[attempt.brain].provider_name,
             model=response.model,
             task=attempt.task,
             attempt=attempt.number,

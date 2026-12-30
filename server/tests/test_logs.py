@@ -89,7 +89,7 @@ async def test_a_turn_is_logged_step_by_step_and_tied_to_its_ledger_rows(
     assert all(x["turn"] == second for x in found[7:])
     # Spec §1.4: provider, model, tokens and latency on one line.
     call = found[2]
-    assert (call["provider"], call["model"], call["outcome"]) == ("fake", "scripted-1", "ok")
+    assert (call["provider"], call["model"], call["outcome"]) == ("anthropic", "scripted-1", "ok")
     assert {"in", "out", "ms", "billing"} <= call.keys()
     assert (found[3]["tool"], found[3]["status"]) == ("step", "ok")
     assert (found[6]["stop"], found[6]["steps"], found[6]["tools"]) == ("final_answer", 2, 1)
