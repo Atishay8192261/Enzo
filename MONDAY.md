@@ -6,7 +6,8 @@
 This branch is a **test build**. It never merges. It holds every waiting fix together. Each pull request merges by
 itself, only after its own lines below passed with real AI.
 
-**Built new on main `6dcf3707`, Dec 29.** Lines whose fix is already in main are done: 1, 2, 3, 5, 6, 8, 10, 11, 25 to 41.
+**Built new on main `6dcf3707`, Dec 29.** Lines 1 to 4, 6, 10, 11 and 25 to 41 are done: passed and in main. Lines 5, 7, 8 and 9
+are in main too, after a local AI: each still owes its ChatGPT run before the release.
 
 - **In here, with security's OK:** 453, 479, 481, 478, 485, 504, 452, 440, 444, 446, 474, 480, 482 (as joined on
   `test/482-on-queue`), 484, 493, 494, 497, 498 (line 43, was 475), 499 (line 47a, was 461), 500, 501.
