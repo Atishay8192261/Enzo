@@ -57,10 +57,10 @@ from enzo.brain.models import (
 )
 from enzo.brain.tokens import estimate_tokens
 
-PROVIDER = "openai"
-#: A ChatGPT plan sign-in takes function tools only inside a namespace (OpenAI's SIWC docs).
 log = logging.getLogger(__name__)
 
+PROVIDER = "openai"
+#: A ChatGPT plan sign-in takes function tools only inside a namespace (OpenAI's SIWC docs).
 NAMESPACE = "enzo"
 USAGE_URL = "https://chatgpt.com/settings/usage"
 #: ChatGPT plan errors, in words a user can act on (developers.openai.com/siwc, read 2026-11-18).
