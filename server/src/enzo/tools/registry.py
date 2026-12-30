@@ -53,9 +53,18 @@ type FailureKind = Literal[
     "declined",
     "not_run",
     "stopped",
+    "unknown",
 ]
 
 type Handler[P: BaseModel, R: BaseModel] = Callable[[P], Awaitable[R]]
+
+
+#: Said when a change was sent and its answer got lost. A second go then always asks.
+MAY_BE_DONE = "It may have gone through"
+#: Said of a step cut short that changes something: it may have sent or saved it already.
+MAY_HAVE_HAPPENED = (
+    f"{MAY_BE_DONE}: check before trying again, and do not say that it worked or that it failed."
+)
 
 
 class ToolStoppedError(Exception):
@@ -108,10 +117,6 @@ class Outgoing:
     field: str | None = None
 
 
-#: Said when a change was sent and its answer got lost. A second go then always asks.
-MAY_BE_DONE = "It may have gone through"
-
-
 @dataclass(frozen=True, slots=True)
 class SessionRule:
     """What "Approve for this session" covers (ADR 0049): the same kind of action, in this chat,
@@ -135,6 +140,8 @@ class AlwaysAsks:
 ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
 #: Why a card asks in a chat that read outside content (ADR 0096, ADR 0104).
 AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this chat"
+#: Why a step asks when Enzo was cut off in one like it (ADR 0116).
+AFTER_CUT_OFF = "Enzo was cut off while doing this before, so it may be done already"
 #: A shortened result's pointer to its whole text (``enzo.tools.stored.pointer``).
 _POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
 #: What outside content a chat read (``ToolRegistry.read_outside_content``).
@@ -252,6 +259,10 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: A step that acts on a page or app (open, click, type, press). After outside content,
     #: every ``STEP_CAP``-th such step in a turn asks once (ADR 0104, decision 10).
     acts: bool = False
+    #: It only looks something up: doing it twice changes nothing, so Enzo may do it again by
+    #: itself after it was cut off (ADR 0116). Unmarked: it changes something, so a cut one is
+    #: "not known" and waits for the user. Mark a tool only when that is true of every call.
+    reads: bool = False
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -285,6 +296,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     asks_after_remote_content: bool = False,
     typed: Callable[[P], str] | None = None,
     acts: bool = False,
+    reads: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -318,6 +330,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             asks_after_remote_content=asks_after_remote_content,
             typed=typed,
             acts=acts,
+            reads=reads,
         )
 
     return wrap
@@ -685,10 +698,10 @@ class ToolRegistry:
             async with asyncio.timeout(t.timeout_s):
                 value = await t.handler(checked.args)
         except TimeoutError:
-            late = f"{call.name} timed out after {t.timeout_s}s"
-            if t.requires_approval:  # it may be done: another go could send or buy twice
-                late += f". {MAY_BE_DONE}: check before trying again"
-            return self._failed(call, "timeout", late, started, began)
+            why = f"{call.name} timed out after {t.timeout_s}s"
+            if not t.reads:  # sent, saved, deleted: the answer is late, not a no
+                why += f". {MAY_HAVE_HAPPENED}"
+            return self._failed(call, "timeout", why, started, began)
         except (ToolStoppedError, ToolNotRunError) as exc:
             said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
             return self._failed(call, said, str(exc), started, began)
@@ -728,12 +741,23 @@ class ToolRegistry:
         )
 
     async def execute_all(
-        self, calls: Sequence[ToolCall], approved: Collection[str] = ()
+        self,
+        calls: Sequence[ToolCall],
+        approved: Collection[str] = (),
+        finished: dict[str, ToolOutcome] | None = None,
     ) -> list[ToolOutcome]:
         """Run independent calls concurrently (§4.2 parallelism); results keep the calls' order.
-        ``approved``: ids of the calls whose own card the user said yes to."""
+        ``approved``: ids of the calls whose own card the user said yes to. ``finished``: gets
+        each outcome as it comes, so a Stop keeps those of the calls that were done."""
+
+        async def run(call: ToolCall) -> ToolOutcome:
+            outcome = await self.execute(call, approved=call.id in approved)
+            if finished is not None:
+                finished[call.id] = outcome
+            return outcome
+
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(self.execute(c, approved=c.id in approved)) for c in calls]
+            tasks = [group.create_task(run(c)) for c in calls]
         return [t.result() for t in tasks]
 
     @staticmethod

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import text
 
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, ProviderConnectionError, RateLimitError, ToolCall, ToolResult
@@ -112,6 +113,33 @@ async def test_a_run_cut_short_by_a_restart_is_recorded_and_the_next_runs(
     assert (ended.job.id, ended.outcome) == (tid, "failed")
     (again,) = await restarted.claim_tasks(la(21, 9))
     assert again.run == 2
+
+
+async def test_a_run_cut_short_says_what_is_not_known(schedule: Schedule, store: Store) -> None:
+    tid = await task(schedule)
+    chat = await store.create_conversation()
+    await schedule.set_chat(tid, chat)
+    await schedule.claim_tasks(la(21, 8))
+    words = "Enzo was cut off while it was doing this: “Send it”."
+    (ended,) = await Schedule(store.engine).recover(la(21, 8, 30), {chat: words})
+    async with store.engine.connect() as conn:
+        said = await conn.scalar(
+            text("SELECT text FROM job_runs WHERE id = :i"), {"i": ended.run_id}
+        )
+    assert said == words
+
+
+async def test_a_last_run_cut_short_does_not_promise_another(
+    schedule: Schedule, store: Store
+) -> None:
+    await task(schedule)
+    await schedule.claim_tasks(la(21, 8))
+    (ended,) = await Schedule(store.engine).recover(la(21, 8, 30))
+    async with store.engine.connect() as conn:
+        said = await conn.scalar(
+            text("SELECT text FROM job_runs WHERE id = :i"), {"i": ended.run_id}
+        )
+    assert said == "Enzo stopped while this run was going, and it was the last one."
 
 
 # Judging a run, and what the brain is told.
@@ -484,6 +512,24 @@ async def test_all_of_a_tasks_runs_happen_in_its_one_chat(store: Store, schedule
     assert chat is not None
     assert (await schedule.get(tid)).chat_id == chat  # type: ignore[union-attr]
     assert await store.scheduled(chat) == {0, 2}  # both runs, one after the other
+
+
+async def test_a_repeating_task_sends_no_more_than_it_needs(
+    store: Store, schedule: Schedule
+) -> None:
+    """The chat keeps every run whole; the model gets the newest two and what the others said."""
+    brain = ScriptedBrain([Message.assistant(f"Day {n}: {'sunny ' * 200}") for n in range(12)])
+    _svc, _runner, tasks, _bus, _shown = runner_for(store, brain, schedule)
+    tid = await task(schedule, repeat="hourly", max_runs=20)
+    for hour in range(8, 20):
+        await tasks.run((await schedule.claim_tasks(la(21, hour)))[0])
+    sent = brain.calls[-1].messages
+    assert sum(m.role == "user" for m in sent) == 4  # the note, two runs, this one
+    said = [m.text for m in sent if m.role == "assistant"]
+    assert [line.split(": ")[1] for line in said[0].splitlines()] == [f"Day {n}" for n in range(9)]
+    assert [s.split(":")[0] for s in said[1:]] == ["Day 9", "Day 10"]
+    chat = (await schedule.get(tid)).chat_id  # type: ignore[union-attr]
+    assert len(await store.history(chat)) == 24  # type: ignore[arg-type]
 
 
 async def test_a_run_that_breaks_never_finishes_the_next_one(

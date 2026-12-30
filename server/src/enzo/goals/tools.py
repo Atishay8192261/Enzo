@@ -287,6 +287,7 @@ def goal_tools(goals: Goals) -> list[Tool]:  # type: ignore[type-arg]
             "asked, the closed ones), with their numbers."
         ),
         activity=lambda _p: "Looking at your goals",
+        reads=True,
     )
     async def list_goals(p: ListParams) -> GoalList:
         found = await goals.open()
