@@ -87,7 +87,7 @@ class GoogleCredential(BaseModel):
 
 
 class GitHubCredential(BaseModel):
-    """Signed in with GitHub: OAuth device-flow tokens with optional rotation (ADR 0073)."""
+    """Signed in with GitHub: OAuth tokens with optional rotation (ADR 0073, ADR 0127)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -101,9 +101,14 @@ class GitHubCredential(BaseModel):
     scopes: tuple[str, ...] = ()
     expires_at: datetime | None = None
     refresh_expires_at: datetime | None = None
+    #: How the user signed in: tokens from GitHub's own page ("browser") are renewed with the
+    #: app's client secret, ones from a typed code without it. Saved before ADR 0127: a code.
+    flow: Literal["browser", "device"] = "device"
 
     def secret_json(self) -> str:
         tokens = {"access_token", "refresh_token"}
+        if self.flow == "device":  # an older Enzo reads this one as it always did
+            tokens.add("flow")
         out = self.model_dump(mode="json", exclude=tokens)
         out["access_token"] = self.access_token.get_secret_value()
         if self.refresh_token is not None:
