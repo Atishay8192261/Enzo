@@ -8,7 +8,6 @@ A change (an issue, a push, a pull request) is a ``run_command``, which asks wit
 
 import re
 import shlex
-import shutil
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -16,12 +15,11 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.tools.focus import NOT_CONNECTED
+from enzo.tools.gh_git import installed
 from enzo.tools.registry import Outgoing, Tool, tool
-from enzo.tools.shell import run
+from enzo.tools.shell import call_run_command, run
 
 LOOK = "look_on_github"
-#: Where installers put it, for a gateway started without the user's own PATH (a login item).
-_USUAL = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/home/linuxbrew/.linuxbrew/bin/gh")
 #: ``gh`` commands that only read.
 READS = {
     "issue": frozenset({"list", "view", "status"}),
@@ -36,6 +34,8 @@ READS = {
 #: ``gh api`` reads one address under ``repos/``: any flag but these could send or change.
 _API_PATH = re.compile(r"/?repos/[A-Za-z0-9-]+/[\w.-]+(/[\w./-]*)?(\?[\w=&%.:+-]*)?", re.ASCII)
 _API_FLAGS = {"--jq": 1, "-q": 1, "--paginate": 0}
+#: With one of these it changes something.
+_API_CHANGES = frozenset({"-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"})
 #: Opens a browser, or waits.
 _NOT_HERE = frozenset({"-w", "--web", "--watch"})
 #: A short flag stands alone, so nothing hides behind another one (``-cw``, ``-cRevil.com/a/b``).
@@ -93,12 +93,14 @@ def check(args: list[str]) -> None:
     if args[0] == "api":
         _check_api(args[1:])
         return
-    if args[1] not in READS.get(args[0], ()):
+    if args[0] in READS and args[1] not in READS[args[0]]:
+        looks = "/".join(sorted(READS[args[0]]))
+        raise NotALookError(_change(args, f" ({args[0]}: {looks})"))
+    if args[0] not in READS:
         known = "; ".join(f"{group} {'/'.join(sorted(names))}" for group, names in READS.items())
         msg = (
             f"gh {args[0]} {args[1]} is not one of the commands that only look: {known}; "
-            "api repos/owner/name/... (commits: api repos/owner/name/commits). To change "
-            "something, use run_command: the user approves it there."
+            "api repos/owner/name/... (commits: api repos/owner/name/commits)"
         )
         raise NotALookError(msg)
     for repo in _repositories(args):
@@ -117,6 +119,14 @@ def check(args: list[str]) -> None:
         if args[0] != "search" and "://" in word and not word.startswith("https://github.com/"):
             msg = "only addresses on https://github.com/ are looked up"
             raise NotALookError(msg)
+
+
+def _change(args: list[str], looks: str = "") -> str:
+    """A change is a command the user approves: said with the exact calls that make it."""
+    return (
+        f"{LOOK} only looks{looks}, so nothing changed yet. Enzo can do it: "
+        f"{call_run_command(shlex.join(['gh', *args]))}"
+    )
 
 
 def _repositories(args: list[str]) -> list[str]:
@@ -144,15 +154,12 @@ def _check_api(args: list[str]) -> None:
     rest = args[1:]
     while rest:
         takes = _API_FLAGS.get(rest[0])
+        if rest[0].partition("=")[0] in _API_CHANGES:
+            raise NotALookError(_change(["api", *args]))
         if takes is None:
             msg = f"gh api only takes --jq and --paginate here, not {rest[0]}"
             raise NotALookError(msg)
         rest = rest[1 + takes :]
-
-
-def installed() -> str | None:
-    """Where ``gh`` is on this computer, if it is."""
-    return shutil.which("gh") or next((p for p in _USUAL if shutil.which(p)), None)
 
 
 def _activity(p: LookParams) -> str:

@@ -18,7 +18,8 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
 
 If the `gh` command is installed and signed in on the computer Enzo runs on, and no GitHub account is connected in Enzo,
 Enzo looks things up with it (ADR 0132). Looking asks nothing and reaches every repository `gh` can see. Every change is a
-command you approve first. Connect GitHub instead when Enzo should only see the repositories you pick: a connected
+command you approve first. Git in such a command signs in to GitHub as `gh` does, also for an ssh address when ssh doesn't
+work there; your own git settings stay as they are. Connect GitHub instead when Enzo should only see the repositories you pick: a connected
 account is then the only way Enzo uses by itself.
 
 ## Setup

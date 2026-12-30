@@ -32,12 +32,22 @@ could be reached or connected, so it searched the public web for a private repos
    `evil.com/a/b` would be asked there). Its words pass the private-details check as a search; its output is fenced.
    Commits come one line each, and any other long raw `gh api` answer is refused with how to ask for less: 30 commits are
    110,000 characters of JSON, and the model read five parts of it and then answered nothing.
-4. **Every change is a `run_command`** with `gh` or `git`: a card with the exact text, every time (ADR 0049).
+4. **Every change is a `run_command`** with `gh` or `git`: a card with the exact text, every time (ADR 0049). A change asked
+   of `look_on_github`, and a push asked of `run_in_project`, are refused with the exact calls that make them, written by
+   Enzo's code. Measured on 2026-12-29 (ChatGPT, gpt-6-luna): told only "use run_command", or by the code playbook that
+   "Enzo never pushes", it answered that Enzo can't open an issue or push. This ends "no push" in ADR 0041 #3: the push
+   still isn't `run_in_project`'s, and always asks.
 5. **No sign-in check beforehand.** `gh` says it is signed out when it is used (exit 4), also in the middle of a job, and
    Enzo answers "GitHub is not connected", which picks the request up after a sign-in (ADR 0088). No token is ever read.
 6. **The tool is there without `gh` too.** Without it, the brain searched the web for a private repository and offered to
    take a token in the chat. `gh` installed while Enzo runs is found at the next look.
 7. A demo Enzo (ADR 0103) never gets the tool.
+8. **Git in a command signs in to github.com as `gh` does**, when `gh` is signed in (`enzo.tools.gh_git`). Measured the same
+   day: `git clone git@github.com:…` failed, because a command gets no ssh key helper, and Enzo proposed `gh auth setup-git`,
+   which changes the user's own git settings. Now the command's environment holds git settings for that one command: `gh` as
+   the only password helper for `https://github.com`, and ssh addresses there read as https, but only when a quick
+   `git ls-remote` shows that ssh doesn't work. Only a command that names `git` or `gh` and a step that reaches a server gets
+   this. `gh auth setup-git` is refused, with why.
 
 ## Consequences
 
@@ -49,7 +59,16 @@ could be reached or connected, so it searched the public web for a private repos
 - ADR 0118 (a sandbox per command, not merged) closes `gh`'s sign-in. This tool must then run outside that box, which its
   fixed list allows; changes with `gh` ask with the card that says so.
 
+- **What #8 opens:** nothing new. A command the user approved could already use that sign-in by calling `gh`. Enzo never
+  sees the token (the check's output goes nowhere), it is in no setting, and git gives it to no other helper, so the Mac's
+  Keychain gets no copy. The cost is up to a second per command, and one look at a public repository (`cli/cli`) over ssh.
+- With `gh` signed in as one account and a saved https password for another, Enzo's commands use `gh`'s.
+- A script that runs git inside, and a project's add-on servers, get none of this.
+
 ## Alternatives
+
+- **Pass `SSH_AUTH_SOCK` on:** every approved command, and whatever it starts, could then sign in as the user to every
+  server their keys open, not only GitHub. It also doesn't help when GitHub's own key isn't known on the computer.
 
 - **Offer both and let the brain choose:** a small model picks badly, and a wrong pick widens what Enzo reads.
 - **`gh` first when signed in:** a person who picked three repositories would have Enzo reading all of them.

@@ -183,6 +183,38 @@ async def test_what_gh_says_went_wrong_reaches_the_answer(fake_gh: Path) -> None
     assert '"exit_code":1' in result.content
 
 
+@pytest.mark.parametrize(
+    ("words", "command"),
+    [
+        (
+            ["issue", "create", "-R", "o/r", "--title", "It's late"],
+            "gh issue create -R o/r --title 'It'\"'\"'s late'",
+        ),
+        (["pr", "create", "--fill"], "gh pr create --fill"),
+        (["api", "repos/o/r/issues", "-f", "title=x"], "gh api repos/o/r/issues -f title=x"),
+        (["api", "repos/o/r/issues", "--method=POST"], "gh api repos/o/r/issues --method=POST"),
+    ],
+)
+async def test_a_change_is_refused_with_the_exact_calls_that_make_it(
+    fake_gh: Path, words: list[str], command: str
+) -> None:
+    """Real AI was told only "use run_command" and answered that Enzo can't open issues."""
+    result = await look(*words)
+    assert result.is_error
+    said = json.loads(result.content)["message"]
+    assert 'load_tools with toolboxes ["files"], then call run_command' in said
+    assert said.endswith(f"The command: {command}")
+
+
+@pytest.mark.parametrize(
+    "words", [["auth", "token"], ["extension", "install", "x/y"], ["api", "graphql"]]
+)
+async def test_nothing_else_is_turned_into_a_command(fake_gh: Path, words: list[str]) -> None:
+    result = await look(*words)
+    assert result.is_error
+    assert "run_command" not in result.content
+
+
 class Accounts:
     github = tavily = None
 
@@ -265,7 +297,7 @@ async def test_neither_says_to_connect_github_until_gh_is_installed(
     fake_gh: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (fake_gh / "gh").rename(fake_gh / "later")
-    monkeypatch.setattr(gh, "_USUAL", ())
+    monkeypatch.setattr("enzo.tools.gh_git.USUAL", ())
     assert await one_way(monkeypatch, nothing) == ([gh.LOOK], {})
     result = await look("issue", "list")
     assert result.is_error

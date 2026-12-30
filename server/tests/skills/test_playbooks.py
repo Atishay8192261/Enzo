@@ -311,3 +311,10 @@ def test_saving_refuses_a_file_that_changed_or_would_not_load(tmp_path: Path) ->
     with pytest.raises(SkillError, match="how to check the work"):
         books.save("other", DIGEST.replace(CHECK_HEADING, "## Checks"), seen=None)
     assert not (books.folder / "other.md").exists()
+
+
+def test_working_on_code_says_how_a_push_is_made() -> None:
+    """ "Enzo never pushes" made real AI answer that it can't, though run_command can."""
+    text = builtin_text("fix-code") or ""
+    assert "never pushes" not in text
+    assert "use run_command with git or gh" in text
