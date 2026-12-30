@@ -200,8 +200,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   `usePaste` into a ref and draws dots. Tests paste with `mockInput.pasteBracketedText`.
 - GitGuardian flags realistic fake keys: tests use `tests/fakes.py` `fake_key()` (low entropy). Force-push
   is blocked here: to drop a flagged commit, push a new branch, open a new PR, close the old one.
-- Routing never switches brains mid-turn: native reasoning parts are keyed by provider, not model,
-  and replay across models is unverified (ADR 0010). The `done` event's `model` is the served model.
+- Auto may change the model inside a turn, within one provider: when the job shows or its steps keep failing (ADR 0133,
+  `enzo.agent.auto`). A model the user picked never changes. Native reasoning parts are keyed by provider, not model:
+  Claude drops another model's, OpenAI's answer is unverified, so a refusal goes back to the model before. The `done` event's `model` is the served model.
 - `pnpm -s typecheck` hides failing packages' errors: run plain `pnpm typecheck` and read the output.
 - Live streaming replies without real keys: a mock OpenAI-compatible server that streams
   `response.output_text.delta` then `response.completed` drives `OpenAIBrain` end to end.

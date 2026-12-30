@@ -607,6 +607,7 @@ export type ChatAction =
   /** The gateway stopped answering mid-session, or answers again. */
   | { type: "gateway"; online: boolean }
   | { type: "unsent"; reason: "failed" | "unreachable"; message?: string }
+  | { type: "taken_back"; id: string }
   | { type: "stream_lost" }
   /** `at`: when (ms since 1970), so the chat can say how long replies took. */
   | { type: "user_sent"; text: string; at?: number; images?: string[]; id?: string }
@@ -820,6 +821,15 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         online: action.reason === "unreachable" ? false : state.online,
       };
     }
+    case "taken_back":
+      // Enzo refused it: it waits by the message box with the reason, its words and images kept.
+      return {
+        ...state,
+        status: "ready",
+        draft: "",
+        working: 0,
+        items: state.items.filter((i) => i.role !== "user" || i.id !== action.id),
+      };
     case "stream_lost": {
       const items = keepDraft(state, stopSteps(state.items));
       items.push({ role: "notice", text: LOST });
@@ -911,6 +921,8 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         draft: state.draft + event.text,
         firstWordAt: state.firstWordAt ?? at ?? null,
       };
+    case "unsaid":
+      return { ...state, draft: "" };
     case "tool_started": {
       // Words written before this step stay above it, in the order they happened.
       const items = keepDraft(state, [...state.items]);

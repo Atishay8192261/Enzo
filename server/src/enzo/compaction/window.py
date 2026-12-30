@@ -22,7 +22,7 @@ from typing import Any, cast
 
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
-from enzo.brain.models import Message, ToolSpec
+from enzo.brain.models import Message, ToolSpec, looks
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import (
     AllBrainsFailedError,
@@ -84,6 +84,9 @@ class Fit:
     #: Summary calls made for it, for the ledger (spec §1.3.5).
     calls: tuple[CallRecord, ...] = ()
     compacted: Compacted | None = None
+    #: The route's stand-in can take this prompt too. A smaller one is not tried, instead of
+    #: making the chat small enough for it (ADR 0136).
+    stands_in: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,10 +196,28 @@ class ContextWindow:
         override: str | None,
         affinity: str | None,
         reply: int,
+        provider: str | None = None,
     ) -> Fit:
         """The prompt to send for ``messages``: within budget, compacted first if needed."""
-        plan = self._router.plan(task, override=override, affinity=affinity, quiet=True)
-        budget = self._budget(plan, reply)
+        plan = self._router.plan(
+            task,
+            override=override,
+            affinity=affinity,
+            quiet=True,
+            vision=looks(self.view(messages)),
+            provider=provider,
+        )
+        fit = await self._fit(plan, messages, tools, reply)
+        if plan.fallback is None:
+            return fit
+        room = self._budget(plan.fallback, reply).limit
+        small = self._counter.estimate(plan.fallback, fit.messages, tools) > room
+        return replace(fit, stands_in=not small)
+
+    async def _fit(
+        self, plan: RoutePlan, messages: Sequence[Message], tools: Sequence[ToolSpec], reply: int
+    ) -> Fit:
+        budget = self._budget(plan.primary, reply)
         view = self.view(messages)
         fresh = last_turn(messages, -1) == len(messages) - 1 >= 0  # a new turn starts here
         bound = budget.compact_at if fresh else budget.limit
@@ -257,12 +278,14 @@ class ContextWindow:
         """How full the prompt for ``messages`` is (EZ-12): estimated, never a network count.
         ``specs``: the tool definitions, as ``fit`` gets them (the toolboxes the chat loaded).
         No brain the route could use has an account (a pinned one included): NoBrainAvailable."""
-        plan = self._router.plan(task, override=override, affinity=affinity, quiet=True)
+        view = self.view(messages)
+        plan = self._router.plan(
+            task, override=override, affinity=affinity, quiet=True, vision=looks(view)
+        )
         if not any(self._router.available(b) for b in (plan.primary, plan.fallback) if b):
             msg = f"no connected account can answer with {plan.primary}"
             raise NoBrainAvailableError(msg)
-        budget = self._budget(plan, reply)
-        view = self.view(messages)
+        budget = self._budget(plan.primary, reply)
         lead, rest = split_lead(view)
         head = lead + rest[: 1 if self.record is not None else 0]  # the summary comes first
 
@@ -289,12 +312,8 @@ class ContextWindow:
             limit=budget.limit,
         )
 
-    def _budget(self, plan: RoutePlan, reply: int) -> Budget:
-        brains = self._router.config.brains
-        budget = Budget.of(brains[plan.primary], self._ctx, reply=reply)
-        if plan.fallback is not None:  # the fallback must be able to take the same prompt
-            budget = budget.tighter(Budget.of(brains[plan.fallback], self._ctx, reply=reply))
-        return budget
+    def _budget(self, brain: str, reply: int) -> Budget:
+        return Budget.of(self._router.config.brains[brain], self._ctx, reply=reply)
 
     async def _count(
         self, brain: str, messages: Sequence[Message], tools: Sequence[ToolSpec], limit: int

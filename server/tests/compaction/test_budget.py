@@ -20,6 +20,7 @@ def test_every_confirmed_limit_says_where_it_was_read() -> None:
         "claude-haiku",
         "gpt-astra",
         "gpt-sol",
+        "gpt-terra",
         "gpt-luna",
     }
     for name in confirmed:
@@ -88,12 +89,6 @@ def test_the_task_always_has_room_at_a_turns_start() -> None:
         b = budget(name)
         assert b.compact_at <= b.limit * 0.75, name
         assert b.keep <= b.compact_at / 3, name
-
-
-def test_a_fallback_must_fit_the_same_prompt() -> None:
-    both = budget("claude-sonnet").tighter(budget("grok"))
-    assert both.limit == budget("grok").limit
-    assert not both.confirmed
 
 
 def test_a_reply_never_reserves_more_than_the_model_can_write() -> None:

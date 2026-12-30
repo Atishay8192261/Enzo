@@ -64,6 +64,7 @@ CONFIG_PARTS = (
     "feed.json",
     "home.json",
     "quiet.json",
+    "local-ai.json",
     "phone.json",
     "mcp-servers.json",
 )

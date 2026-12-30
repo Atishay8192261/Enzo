@@ -36,6 +36,7 @@ from enzo.agent.loop import (
     ToolStarted,
     TurnDone,
     TurnOutcome,
+    Unsaid,
     run_turn,
 )
 from enzo.agent.prompt import (
@@ -53,8 +54,15 @@ from enzo.agent.unfinished import Starting, Unfinished, settle, unsure_words
 from enzo.agent.used import Used, read_back
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
-from enzo.brain.models import ImagePart, Message, TextDelta, TextPart, ToolResult
-from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
+from enzo.brain.models import ImagePart, Message, TextDelta, TextPart, ToolResult, looks
+from enzo.brain.router import (
+    CallRecord,
+    CantSeeImagesError,
+    LocalAwayError,
+    NoBrainAvailableError,
+    Router,
+    classify,
+)
 from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
@@ -100,7 +108,8 @@ from enzo.store.turns import (
     Turns,
 )
 from enzo.today import user_today
-from enzo.tools.focus import focused, loaded_toolboxes
+from enzo.tools.addresses import exact, named_in
+from enzo.tools.focus import HAVE_READ, focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
 from enzo.tools.unstored import is_stub, stub
@@ -259,6 +268,11 @@ class TurnPlan:
     tools: tuple[str, ...] | None = None
     #: Tools that always wait for the user's approval in this turn.
     ask: tuple[str, ...] = ()
+    #: What the turn is, when its planner knows (ADR 0134); None: the message decides.
+    task: TaskKind | None = None
+    #: Another turn waits for this one: it gets its brief alone, with nothing Enzo remembers,
+    #: and shows the user no card.
+    waited: bool = False
 
 
 #: Hears a finished turn: the chat, the user's words, who wrote them and how it ended.
@@ -311,10 +325,13 @@ class _Said:
         self._words: list[str] = []
         self._next = time.monotonic() + SAID_EVERY_S
 
-    async def more(self, text: str) -> None:
-        self._words.append(text)
-        if time.monotonic() >= self._next:
-            await self.keep()
+    async def hear(self, event: AgentEvent) -> None:
+        if isinstance(event, Unsaid):
+            self._words.clear()
+        elif isinstance(event, TextDelta):
+            self._words.append(event.text)
+            if time.monotonic() >= self._next:
+                await self.keep()
 
     async def keep(self) -> None:
         if not self._words:
@@ -344,7 +361,7 @@ class ConversationService:
         people: People | None = None,
         tracked: Tracked | None = None,
         index: SemanticIndex | None = None,
-        max_steps: int = 16,
+        max_steps: int | None = None,
         outputs: OutputStore | None = None,
         hooks: Sequence[TurnHooks] = (),
         discretion: Discretion | None = None,
@@ -503,7 +520,7 @@ class ConversationService:
                 "streaming",
                 override=info.brain,
                 affinity=info.routes_as,
-                vision=any(m.images for m in prompt),
+                vision=looks(prompt),
             )
             # The tools the compaction check counts: those the whole chat loaded (``_ask_brain``).
             specs = focused(tools, loaded_toolboxes(prompt)).specs(vision=sees)
@@ -799,6 +816,8 @@ class ConversationService:
         attached = self._attached(asked.images)
         meta = _meta_of(asked)
         history, closing = await self._moved_on(conversation_id)
+        if plan.waited:
+            return self._brief_alone(text, meta, origin, history, saved)
         # "/weekly-review …" runs that playbook: its steps come with the message (ADR 0060).
         ran = playbook_run(text, self.playbooks.skills()) if self.playbooks else None
         if ran is not None and origin == "user":
@@ -869,6 +888,24 @@ class ConversationService:
         saved.recalled = (len(prompt) - 1, _recalled(memory, past, recalled, always))
         return prompt
 
+    def _brief_alone(
+        self, text: str, meta: TurnMeta, origin: Origin, history: list[Message], saved: _Saved
+    ) -> list[Message]:
+        """The prompt of a helper another turn waits for (ADR 0134)."""
+        timezone_var.set(meta.timezone)
+        request_var.set(None)
+        origin_var.set(origin)
+        prompt = compose_prompt(
+            system=self._system,
+            developer=None,
+            memory=[],
+            history=repair(history),
+            user_message=_user_message(text, meta),
+        )
+        saved.messages = len(prompt) - 1
+        saved.marked = (len(prompt) - 1, origin)
+        return prompt
+
     async def _read_message(
         self, info: ConversationInfo, text: str, history: list[Message], origin: Origin
     ) -> list[str]:
@@ -914,8 +951,12 @@ class ConversationService:
             self.router.plan(
                 task, override=info.brain, affinity=info.routes_as, quiet=True, vision=True
             )
-        except NoBrainAvailableError:
-            return  # nothing connected at all: the turn says so in its usual words
+        except (NoBrainAvailableError, LocalAwayError):
+            return  # nothing to answer it: the turn says so in its usual words
+        except CantSeeImagesError:  # unless another takes it by itself (ADR 0140)
+            picked = info.brain if info.brain in self.router.config.brains else None
+            if self.router.next_up(picked, task, info.routes_as, vision=True) is None:
+                raise
 
     async def _past_chats(self, text: str, conversation_id: uuid.UUID) -> list[PastExcerpt]:
         """Turns of other chats this message is about, by meaning only (spec §6.3)."""
@@ -930,7 +971,20 @@ class ConversationService:
             other_chats_only=True,
             by_meaning_only=True,
         )
-        return [PastExcerpt(h.text, where(h), h.conversation_id) for h in hits]
+        found = []
+        for h in hits:
+            known = await self._others_wrote(h.text, h.conversation_id)
+            found.append(PastExcerpt(h.text, where(h), h.conversation_id, known))
+        return found
+
+    async def _others_wrote(self, text: str, chat: uuid.UUID | None) -> tuple[str, ...]:
+        """The addresses in an excerpt that needed no yes in the chat it is from (ADR 0104)."""
+        named = [exact(a if "://" in a else f"https://{a}") for a in named_in(text)]
+        if not named or chat is None:
+            return ()
+        history = await self.store.history(chat)
+        outside = self.registry.read_outside_content(history)
+        return tuple(a for a in named if not self.registry.made_up(a, history, outside))
 
     async def _documents(self, text: str) -> list[DocumentHint]:
         """Library documents this message is about, by meaning only, named but never quoted:
@@ -1286,7 +1340,7 @@ class ConversationService:
         began = time.perf_counter()
         done: TurnOutcome | None = None
         window = await self._window(info.id)
-        task = self._classified(prompt, resume=saved.messages == len(prompt))
+        task, up = await self._routed(info.id, plan, prompt, resume=saved.messages == len(prompt))
         # The message is kept before any work starts (ADR 0116).
         await self._save(info.id, saved, prompt, job=job.id, running=True)
         words = self._saying[info.id] = _Said(self.store, info.id)
@@ -1360,10 +1414,11 @@ class ConversationService:
             before_calls=keep,  # if it fails, nothing runs
             steer=steer if steers else None,
             granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
+            cards=not plan.waited,
+            up=up,
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
-            if isinstance(event, TextDelta):
-                await words.more(event.text)
+            await words.hear(event)
             if isinstance(event, TurnDone):
                 # Persist, and end what the turn had running, before telling the client.
                 o = event.outcome
@@ -1430,7 +1485,17 @@ class ConversationService:
         note = " ".join(n for n in (asked.note, STEER_NOTE) if n)
         return self._typed(replace(asked, note=note))
 
-    def _classified(self, prompt: list[Message], *, resume: bool) -> TaskKind:
+    async def _routed(
+        self, chat: uuid.UUID, plan: TurnPlan, prompt: Sequence[Message], *, resume: bool
+    ) -> tuple[TaskKind, tuple[str, str] | None]:
+        """What the turn is routed as, and the stronger model it goes on with if its job went up
+        before it waited or was cut off (ADR 0140)."""
+        up = await self.store.went_up(chat) if resume else None
+        if up is not None and not self.router.still_up(*up):
+            up = None
+        return plan.task or self._classified(prompt, resume=resume), up
+
+    def _classified(self, prompt: Sequence[Message], *, resume: bool) -> TaskKind:
         task, why = classify(self.router.config, prompt)
         log.info(
             "turn.start",
@@ -1472,6 +1537,8 @@ class ConversationService:
         )
         if info.kind == "external":
             tools = tools.without({"search_notes"})
+        if not self.router.has_reader(override=info.brain, affinity=info.routes_as):
+            tools = tools.without({HAVE_READ})
         return tools.without(TEMPORARY_NEVER) if info.temporary else tools
 
     async def _ended(

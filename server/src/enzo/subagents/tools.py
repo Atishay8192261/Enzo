@@ -11,8 +11,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.context import current_conversation
-from enzo.subagents.manager import HelperRefusedError, Subagents
-from enzo.tools.registry import Tool, plain_words, tool
+from enzo.subagents.manager import READ_WAIT_S, HelperRefusedError, Subagents
+from enzo.tools.addresses import named_in
+from enzo.tools.focus import HAVE_READ
+from enzo.tools.registry import Outgoing, Tool, plain_words, tool
 
 
 class _Params(BaseModel):
@@ -70,6 +72,58 @@ HANDED = (
 )
 
 
+type Source = Literal["web", "mail", "drive", "files"]
+
+#: What a reading helper may use for each source: only tools that look things up, and never the
+#: web together with something private (ADR 0134).
+READING: dict[Source, tuple[str, ...]] = {
+    "web": ("web_search", "read_page"),
+    "mail": ("gmail_search_threads", "gmail_get_thread"),
+    "drive": ("drive_search_files", "drive_read_file_content"),
+    "files": ("list_files", "read_file", "read_document"),
+}
+#: The source in the user's words, for the step the chat shows.
+_PLACES: dict[Source, str] = {
+    "web": "the web",
+    "mail": "your mail",
+    "drive": "your Drive",
+    "files": "your files",
+}
+
+
+class HaveReadParams(_Params):
+    title: str = Field(min_length=3, max_length=60, description="What it reads for, in short.")
+    source: Source = Field(description="Where it reads. It gets no other tools.")
+    task: str = Field(
+        min_length=10,
+        max_length=4000,
+        description=(
+            "What to find and what to write down for each item, complete: it sees only this, "
+            "not the chat. Name the addresses, searches, dates or folders to start from. For "
+            "the web, never put private details about the user or their family in it."
+        ),
+    )
+
+
+class HadRead(BaseModel):
+    status: Literal["done", "unfinished"]
+    report: str
+    #: Written by Enzo's code from the pages that were really read.
+    opened: list[str]
+
+
+def _reading_card(p: HaveReadParams) -> str:
+    named = named_in(p.title, p.task)
+    where = f", which may open {', '.join(named)}" if named else ""
+    return plain_words(f"Read {_PLACES[p.source]} for “{p.title}”{where}", 400)
+
+
+def _handing_summary(p: DelegateParams) -> str:
+    named = named_in(p.title, p.task, p.limits, p.context or "")
+    where = f", which may open {', '.join(named)}" if named else ""
+    return plain_words(f"Hand “{p.title}” to a helper{where}", 400)
+
+
 def subagent_tools(helpers: Subagents) -> list[Tool[Any, Any]]:
     def handing(p: DelegateParams) -> str:
         return f"Handing to a helper: {plain_words(p.title, 60)}"
@@ -84,6 +138,9 @@ def subagent_tools(helpers: Subagents) -> list[Tool[Any, Any]]:
             "which splits it among helpers of its own."
         ),
         activity=handing,
+        # The helper opens what its brief names, so an address Enzo made up asks here (ADR 0104).
+        address=lambda p: named_in(p.title, p.task, p.limits, p.context or ""),
+        summary=_handing_summary,
     )
     async def delegate(p: DelegateParams) -> Delegated:
         chat = current_conversation()
@@ -117,3 +174,55 @@ def subagent_tools(helpers: Subagents) -> list[Tool[Any, Any]]:
         return StoppedOut(helper=done.id, status=done.status)
 
     return [delegate, stop_helper]
+
+
+def reading_tool(helpers: Subagents) -> Tool[Any, Any]:
+    """Always offered where the chat's company has a lighter model (``Router.has_reader``)."""
+
+    @tool(
+        name=HAVE_READ,
+        description=(
+            "Have a faster, cheaper model read a lot and report the facts with their sources, "
+            "while you wait. Use it when the answer needs 3 or more web pages, or many mails, "
+            "Drive files or documents; read fewer yourself. For separate questions call it up "
+            "to 4 times in one reply: they run at once. It only searches and reads: writing, "
+            "deciding and doing stay with you. Before you rely on a fact that decides the "
+            "answer, open its source yourself."
+        ),
+        activity=lambda p: f"Reading {_PLACES[p.source]}: {plain_words(p.title, 60)}",
+        timeout_s=READ_WAIT_S + 60,
+        untrusted_output=True,
+        reads=True,
+        # It opens and searches what its task names, so that is checked here (§12.5, ADR 0104).
+        outbound=lambda p: (
+            [Outgoing(f"{p.title}. {p.task}", "search")] if p.source == "web" else []
+        ),
+        address=lambda p: named_in(p.title, p.task),
+        summary=_reading_card,
+    )
+    async def have_read(p: HaveReadParams) -> HadRead:
+        chat = current_conversation()
+        if chat is None:
+            msg = "Only a chat can have something read."
+            raise ValueError(msg)
+        registry = helpers.service.registry
+        tools = [n for n in READING[p.source] if (t := registry.get(n)) is not None and t.reads]
+        if not tools:
+            msg = f"{_PLACES[p.source].capitalize()} cannot be read now: it is not connected."
+            raise ValueError(msg)
+        if registry.get("read_stored_output") is not None:  # a long result is kept in parts
+            tools.append("read_stored_output")
+        try:
+            read = await helpers.read(chat, title=p.title, task=p.task, tools=tools)
+        except HelperRefusedError as exc:
+            raise ValueError(str(exc)) from None
+        if read.helper.status != "done" and not (read.helper.report or "").strip():
+            msg = "It brought nothing back: read it yourself."
+            raise ValueError(msg)
+        return HadRead(
+            status="done" if read.helper.status == "done" else "unfinished",
+            report=read.helper.report or "",
+            opened=read.opened,
+        )
+
+    return have_read

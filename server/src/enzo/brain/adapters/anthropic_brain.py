@@ -9,6 +9,7 @@ from typing import Any, Literal
 import anthropic
 from anthropic.types import Message as WireMessage
 
+from enzo.brain.adapters.call_ids import CallIds
 from enzo.brain.errors import (
     AuthError,
     BadRequestError,
@@ -200,6 +201,7 @@ def to_wire_messages(
     A result that loads tools among the deferred ``referable`` ones refers to them instead."""
     system: list[str] = []
     wire: list[dict[str, Any]] = []
+    ids = CallIds()
     for message in messages:
         if message.role == "system":
             if wire:
@@ -209,7 +211,9 @@ def to_wire_messages(
         elif message.role == "user":
             wire.append({"role": "user", "content": _user_blocks(message)})
         elif message.role == "assistant":
-            wire.append({"role": "assistant", "content": _assistant_blocks(message)})
+            blocks = _assistant_blocks(message, ids)
+            if blocks:  # another model's reply may hold only its hidden thinking
+                wire.append({"role": "assistant", "content": blocks})
         else:
             # All results of one turn go back in a single user message, which keeps parallel
             # tool calling working.
@@ -219,7 +223,7 @@ def to_wire_messages(
                     "content": [
                         {
                             "type": "tool_result",
-                            "tool_use_id": r.call_id,
+                            "tool_use_id": ids.result(r.call_id),
                             "content": _result_content(r, referable),
                             "is_error": r.is_error,
                         }
@@ -263,19 +267,27 @@ def _image_block(image: ImagePart) -> dict[str, Any]:
     }
 
 
-def _assistant_blocks(message: Message) -> list[dict[str, Any]]:
+def _assistant_blocks(message: Message, ids: CallIds) -> list[dict[str, Any]]:
+    ids.reply()
     native = message.native(PROVIDER)
     if native is not None:
         # Replay exactly what Claude sent, thinking blocks included, so history is unedited.
+        for call in message.tool_calls:
+            ids.own(call.id)
         blocks: list[dict[str, Any]] = native.payload["content"]
         return blocks
     out: list[dict[str, Any]] = []
     for part in message.parts:
-        if isinstance(part, TextPart) and part.text:
+        if isinstance(part, TextPart) and part.text.strip():
             out.append({"type": "text", "text": part.text})
         elif isinstance(part, ToolCall):
             out.append(
-                {"type": "tool_use", "id": part.id, "name": part.name, "input": _input(part)}
+                {
+                    "type": "tool_use",
+                    "id": ids.call(part.id),
+                    "name": part.name,
+                    "input": _input(part),
+                }
             )
     return out
 

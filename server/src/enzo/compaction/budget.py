@@ -44,14 +44,3 @@ class Budget:
             compact_at=compact_at,
             keep=min(ctx.keep_recent, compact_at // 3),
         )
-
-    def tighter(self, other: "Budget") -> "Budget":
-        """A budget both brains can serve: a fallback must fit the same prompt."""
-        return Budget(
-            window=min(self.window, other.window),
-            confirmed=self.confirmed and other.confirmed,
-            reply=min(self.reply, other.reply),
-            limit=min(self.limit, other.limit),
-            compact_at=min(self.compact_at, other.compact_at),
-            keep=min(self.keep, other.keep),
-        )

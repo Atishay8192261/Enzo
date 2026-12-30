@@ -7,20 +7,24 @@ Every brain has a tier. Tasks map to tiers, and the router picks the brain of th
 providers the user connected, so no provider is favoured.
 """
 
+import ipaddress
 import tomllib
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from enzo.brain.pricing import Pricing
 
-type TaskKind = Literal["light", "hard", "streaming"]
+type TaskKind = Literal["light", "reading", "hard", "streaming", "computer"]
 type Tier = Literal["fast", "balanced", "powerful"]
 TIERS: tuple[Tier, ...] = ("fast", "balanced", "powerful")
 type Api = Literal["anthropic", "openai-responses"]
 
+#: Names that only a home or office network answers to (RFC 6762, ICANN's .internal).
+_OWN_NETWORK = (".local", ".internal", ".lan", ".home.arpa", ".localhost")
 ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 type BrainName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
 
@@ -88,6 +92,10 @@ class BrainConfig(_Strict):
     #: references; OpenAI, GPT-5.4 and later: client-run ``tool_search``; ADR 0040 #7), so a
     #: load never rewrites the prompt cache. Off until checked live.
     tool_search: bool = False
+    #: Toolbox tools are added to the chat where they were loaded (OpenAI's ``additional_tools``,
+    #: also on a ChatGPT plan), not to the list the prompt starts with, so a load never rewrites
+    #: the prompt cache (ADR 0134). If OpenAI refuses it, Enzo goes on with the list.
+    late_tools: bool = False
     #: Its provider searches the web itself when asked (ADR 0128): used by Enzo's own search for
     #: a chat on this provider. Off for any other server, a local AI above all.
     web_search: bool = False
@@ -103,6 +111,9 @@ class BrainConfig(_Strict):
     def _tool_search_is_claude(self) -> Self:
         if self.tool_search and self.provider_name not in {"anthropic", "openai"}:
             msg = "tool_search is only for Claude and OpenAI's own GPT models"
+            raise ValueError(msg)
+        if self.late_tools and self.provider_name != "openai":
+            msg = "late_tools is only for OpenAI's own GPT models"
             raise ValueError(msg)
         return self
 
@@ -130,12 +141,27 @@ class BrainConfig(_Strict):
     def provider_name(self) -> str:
         return self.provider or ("anthropic" if self.api == "anthropic" else "openai")
 
+    @property
+    def local(self) -> bool:
+        """It runs on this computer or in its own network: nothing said to it goes to a company."""
+        host = (urlsplit(self.base_url or "").hostname or "").rstrip(".")
+        try:
+            return not ipaddress.ip_address(host).is_global
+        except ValueError:
+            return bool(host) and ("." not in host or host.endswith(_OWN_NETWORK))
+
+    @property
+    def replays(self) -> str:
+        """Whose hidden thinking and calls it is sent back as they were."""
+        return "anthropic" if self.api == "anthropic" else self.provider_name
+
 
 class ClassifyConfig(_Strict):
     """Rules that pick a turn's task before any brain is called: explicit, logged, free."""
 
-    #: A new message longer than this (a pasted document) is a hard task: long-document reasoning.
-    long_message_chars: int = Field(default=20_000, gt=0)
+    #: A new message longer than this (a pasted document) is a hard task. None: length says
+    #: nothing about how hard it is.
+    long_message_chars: int | None = Field(default=None, gt=0)
 
 
 class ContextConfig(_Strict):
@@ -256,10 +282,20 @@ class VoiceConfig(_Strict):
     source: str = Field(min_length=1)
 
 
+class TroubleConfig(_Strict):
+    #: So many failed steps in a row, with none working between them, make a job a hard task.
+    failed_steps: int = Field(default=3, gt=0)
+
+
 class RoutingConfig(_Strict):
     #: Tier for any task not listed in ``tasks``.
     default: Tier = "balanced"
     tasks: dict[TaskKind, Tier] = Field(default_factory=dict)
+    #: A toolbox a turn works with, and the task that makes its replies (ADR 0133).
+    jobs: dict[str, TaskKind] = Field(default_factory=dict)
+    #: Brains made for a task: chosen before their provider's recommended one of the same tier.
+    made_for: dict[TaskKind, tuple[BrainName, ...]] = Field(default_factory=dict)
+    trouble: TroubleConfig = Field(default_factory=TroubleConfig)
     classify: ClassifyConfig = Field(default_factory=ClassifyConfig)
 
 
@@ -300,6 +336,15 @@ class BrainsConfig(_Strict):
         if clash:  # users choose "/model <brain or tier>": a brain may not be named like a tier
             msg = f"brain names cannot be tier names: {', '.join(clash)}"
             raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _made_for_fits(self) -> Self:
+        for task, names in self.routing.made_for.items():
+            tier = self.tier_of(task)
+            if wrong := [n for n in names if n not in self.brains or self.brains[n].tier != tier]:
+                msg = f"routing.made_for.{task} must name {tier} brains: {', '.join(wrong)}"
+                raise ValueError(msg)
         return self
 
     def tier_of(self, task: TaskKind) -> Tier:

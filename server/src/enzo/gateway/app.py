@@ -32,6 +32,7 @@ from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
+from enzo.brain.companies import Companies
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import CallRecord, Router
@@ -83,6 +84,7 @@ from enzo.gateway.home import home_routes
 from enzo.gateway.ideas import idea_routes
 from enzo.gateway.images import image_routes
 from enzo.gateway.library import library_routes
+from enzo.gateway.local_ai import local_ai_routes
 from enzo.gateway.logins import login_routes
 from enzo.gateway.media import build_media, media_routes
 from enzo.gateway.memory import memory_routes
@@ -146,7 +148,7 @@ from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
 from enzo.store.repository import Store
-from enzo.subagents import HelperStore, Subagents, subagent_tools
+from enzo.subagents import HelperStore, Subagents, reading_tool, subagent_tools
 from enzo.tools.cards import card_tools
 from enzo.tools.chats import chat_tools
 from enzo.tools.focus import in_toolbox
@@ -178,7 +180,8 @@ class BrainOut(BaseModel):
     note: str | None
     #: The provider is connected (or has an environment key), so this brain can answer now.
     available: bool
-    #: It can see images (its vision profile in brains.toml, ADR 0033).
+    #: It can see images (its vision profile in brains.toml, ADR 0033), or one that can takes
+    #: such a message by itself (ADR 0140).
     vision: bool = False
 
 
@@ -294,7 +297,8 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
                 recommended=b.recommended,
                 note=b.note,
                 available=router.available(n),
-                vision=router.config.sees(n),
+                vision=router.config.sees(n)
+                or router.next_up(n, "streaming", None, vision=True) is not None,
             )
             for n, b in router.config.brains.items()
         ]
@@ -357,6 +361,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(home_routes(auth, cfg))
     app.include_router(panel_routes(auth))
     app.include_router(quiet_routes(auth))
+    app.include_router(local_ai_routes(auth))
     app.include_router(phone_routes(auth))
     app.include_router(login_routes(auth))
     app.include_router(draft_routes(auth))
@@ -696,6 +701,7 @@ def _accounts_and_brains(
         build=lambda c: build_brain(c, env, keys=acct.auth),
         available=lambda c: acct.usable(c) or has_key(c, env),
         images=images,
+        companies=Companies(cfg.config_dir),
     )
     acct.on_change(router.forget)
     return acct, google, router
@@ -782,7 +788,7 @@ def _helpers(cfg: Settings, service: ConversationService, bus: Bus, notify: Noti
         tokens=cfg.helper_tokens or None,
         notify=notify,
     )
-    for t in in_toolbox("helpers", subagent_tools(helpers)):
+    for t in (*in_toolbox("helpers", subagent_tools(helpers)), reading_tool(helpers)):
         service.registry.register(t)
     return helpers
 

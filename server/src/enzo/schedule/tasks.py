@@ -111,7 +111,7 @@ class TaskRunner:
         if job.chat_id is not None and await self._service.store.conversation(job.chat_id):
             return job.chat_id
         chat = await self._service.store.create_conversation(
-            title=f"⏰ {plain_words(job.text, 56)}"
+            title=f"⏰ {plain_words(job.text, 56)}", asked_in=job.conversation_id
         )
         await self._schedule.set_chat(job.id, chat)
         return chat

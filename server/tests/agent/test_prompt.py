@@ -87,6 +87,7 @@ def test_each_rule_sits_under_its_own_heading() -> None:
         "Goals",
         "Using the browser",
         "Using the computer",
+        "Reading a lot",
         "Helpers",
         "Workflows",
     ]
