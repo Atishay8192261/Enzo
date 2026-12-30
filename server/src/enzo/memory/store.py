@@ -46,7 +46,7 @@ from enzo.memory.facts import (
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, before_ends, parse, render
 from enzo.memory.sensitive import KeepOut, Topic
-from enzo.store.recalled import Gone, take_out
+from enzo.store.recalled import FORGOTTEN, Gone, take_out
 from enzo.store.schema import Conversation, MemoryRow, MessageRow
 
 if TYPE_CHECKING:
@@ -656,8 +656,9 @@ def gone_memories(
         marks=[s.removeprefix("- ") for s in starts],
         record=lambda line: line.startswith(starts),
         tools=MEMORY_TOOLS,
-        ids=ids,
+        in_result=lambda shown: _forgotten(shown, set(ids)),
         arguments_of=("remember",),
+        card=lambda args: args.get("id") in set(ids),
         texts=texts,
         chats=chats,
     )
@@ -679,6 +680,16 @@ async def gone_since(session: AsyncSession, conversation_id: uuid.UUID, newest: 
         return []
     known = set(await session.scalars(select(MemoryRow.id).where(MemoryRow.id.in_(named))))
     return sorted(named - known)
+
+
+def _forgotten(shown: dict[str, object], ids: set[int]) -> dict[str, object] | None:
+    """A memory as a memory tool showed it (``{"id": 3, "text": …}``), its words forgotten."""
+    if shown.get("id") not in ids or "text" not in shown:
+        return None
+    return {
+        k: FORGOTTEN if k in ("text", "about") and isinstance(v, str) else v
+        for k, v in shown.items()
+    }
 
 
 def _named(message: Message) -> set[int]:
