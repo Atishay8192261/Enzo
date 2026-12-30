@@ -10,10 +10,10 @@ like it holds keys, a link that leads out, or anything outside the folders.
 import asyncio
 import contextlib
 import os
-import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from enzo import programs
 from enzo.coding.projects import Project, ProjectError, inside, secret_file
 from enzo.coding.search import SearchError, kept, listed
 from enzo.tools.files import FileToolError, Workspace
@@ -79,7 +79,7 @@ async def project_files(project: Project) -> list[Found]:
     holds up the gateway."""
     try:
         inside(project, ".", folder_ok=True)  # moved, removed or now a link: nothing
-        files = await listed(project.path, project.path, rg=shutil.which("rg"))
+        files = await listed(project.path, project.path, rg=programs.find("rg"))
     except (ProjectError, SearchError, OSError):
         return []
     return await asyncio.to_thread(_checked, project, files)

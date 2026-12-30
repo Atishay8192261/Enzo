@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from enzo import programs
+
 #: Files at the top of the Enzo folder that Enzo reads back as the user's own words.
 OWN_WORDS = ("Memory.md", "People.md", "Goals.md")
 #: Git settings that cannot make git run anything: the only ones a command may change for good.
@@ -113,7 +115,7 @@ def _repositories(top: Path) -> set[Path]:
     another names it as the place of its settings and hooks (``commondir``)."""
     top = top.resolve()
     args = ["find", str(top), "(", "-name", "HEAD", "-o", "-name", "commondir", ")", "-print0"]
-    found = subprocess.run(args, capture_output=True, check=False).stdout  # noqa: S603
+    found = programs.run(args, capture_output=True, check=False).stdout
     repos = set()
     for file in (Path(os.fsdecode(name)) for name in found.split(b"\0") if name):
         repo = file.parent
@@ -246,8 +248,8 @@ def _quoted(text: str) -> str:
 def _settings(body: bytes | None) -> list[tuple[str, str]] | None:
     """The settings in a git file, read by git itself, which runs nothing for that."""
     try:
-        done = subprocess.run(
-            ["git", "config", "--file", "-", "--no-includes", "--null", "--list"],  # noqa: S607
+        done = programs.run(
+            ["git", "config", "--file", "-", "--no-includes", "--null", "--list"],
             input=body or b"",
             capture_output=True,
             check=False,

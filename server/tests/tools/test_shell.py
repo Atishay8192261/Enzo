@@ -24,7 +24,7 @@ from enzo.brain.router import Router
 from enzo.context import conversation_var
 from enzo.tools import ToolRegistry
 from enzo.tools import shell as sh
-from enzo.tools.shell import shell_tools
+from enzo.tools.shell import ShellParams, shell_tools, visible
 from enzo.tools.stored import OutputStore
 
 
@@ -469,3 +469,28 @@ async def test_a_name_spelled_with_escapes_is_named(registry: ToolRegistry, root
     done = await registry.execute(call(command="seq 3 > sales\\ report.csv"))
     body = json.loads(done.result.content.split("\n", 1)[1].rsplit("\n", 1)[0])
     assert body["made"] == ["sales report.csv"]
+
+
+@pytest.mark.parametrize(
+    ("text", "seen"),
+    [
+        ("echo hi\n\tthere", "echo hi\n\tthere"),
+        ("a \u202egnp.exe", "a ⟨U+202E⟩gnp.exe"),
+        ("a\u200bb\u2066c\ufeff", "a⟨U+200B⟩b⟨U+2066⟩c⟨U+FEFF⟩"),
+        ("a\U000e0041\U000e0100", "a⟨U+E0041⟩⟨U+E0100⟩"),
+        ("a\ufe0f\ufe00\ufe01", "a\ufe0f⟨U+FE00⟩⟨U+FE01⟩"),
+        ("\u3164x\x1b[2K\r", "⟨U+3164⟩x⟨U+001B⟩[2K⟨U+000D⟩"),
+        ("👩\u200d💻 ❤\ufe0f 👍🏽 é ñ 日本 «\u00a0oui\u00a0»", None),  # as people write
+        ("a\u200db", "a⟨U+200D⟩b"),
+    ],
+)
+def test_the_card_shows_what_hides(text: str, seen: str | None) -> None:
+    assert visible(text) == (text if seen is None else seen)
+
+
+async def test_the_card_of_a_command_shows_what_hides(tmp_path: Path) -> None:
+    tool = ToolRegistry(shell_tools(tmp_path)).get("run_command")
+    assert tool is not None
+    assert tool.prepare is not None
+    ready = await tool.prepare(ShellParams(command="echo 'a\u202eb'"))
+    assert (ready.summary or "").endswith("echo 'a⟨U+202E⟩b'")

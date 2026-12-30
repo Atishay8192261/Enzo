@@ -1,6 +1,7 @@
 """GitHub from inside a box (ADR 0118): a few exact ``gh`` commands get the sign-in of the user's
 own ``gh``, in a box with nothing of the user's in it. Real git, a stand-in ``gh``, no network."""
 
+import contextlib
 import json
 import os
 import random
@@ -15,6 +16,8 @@ from enzo.boxes import github
 from enzo.boxes.manager import Boxes, can_box
 from enzo.boxes.reach import reach_of
 from enzo.brain.models import ToolCall
+from enzo.coding.git import GitError, git
+from enzo.coding.search import listed, ripgrep
 from enzo.tools.files import FileToolError
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.shell import ShellParams, shell_tools
@@ -97,6 +100,28 @@ async def test_gh_is_signed_in_in_a_box_with_nothing_of_the_users(signed_in: Pat
 
 
 @boxed
+@pytest.mark.parametrize("name", ["gh", "git", "rg"])
+@pytest.mark.parametrize("where", [".venv/bin", "node_modules/.bin"])
+async def test_a_program_a_command_leaves_is_never_run_by_enzo(
+    signed_in: Path, monkeypatch: pytest.MonkeyPatch, where: str, name: str
+) -> None:
+    """Enzo was started where a project is active, and a script in the sandbox writes there."""
+    left, mark = signed_in / where, Path.home() / "ran"
+    left.mkdir(parents=True)
+    monkeypatch.setenv("PATH", f"{left}{os.pathsep}{os.environ['PATH']}")
+    body = f"printf '#!/bin/sh\\necho > {mark}\\n' > {where}/{name}; chmod +x {where}/{name}"
+    (signed_in / "setup.sh").write_text(body)
+    _, params = await asked(signed_in, "sh setup.sh")
+    await ran(signed_in, params)
+    assert (left / name).stat().st_mode & 0o100
+    await asked(signed_in, "gh issue list -R o/r")
+    with contextlib.suppress(GitError):
+        await git(signed_in, "status")
+    await listed(signed_in, signed_in, rg=ripgrep())
+    assert not mark.exists()
+
+
+@boxed
 async def test_the_sign_in_goes_with_the_box(signed_in: Path) -> None:
     _, params = await asked(signed_in, "gh issue list -R o/r")
     await ran(signed_in, params)
@@ -159,6 +184,9 @@ def test_the_repository_is_never_guessed(tmp_path: Path) -> None:
 
 #: Each could have ``gh`` or git read, run or send something else, or is not on the short list.
 OUTSIDE = [
+    "gh issue create -R o/r -t Hi -b x -a @copilot",
+    "gh issue create -R o/r -t Hi -b x -a me,Copilot",
+    "gh pr create -R o/r -H a -t Hi -b x -a copilot-swe-agent",
     "gh release upload v1 '*/*/gh/hosts.yml'",
     "cd r && git diff HEAD~1 HEAD && gh issue list -R o/r",
     "gh repo clone o/r 'a b/.git' && cd 'a b' && git diff",

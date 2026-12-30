@@ -10,11 +10,11 @@ import fnmatch
 import json
 import os
 import re
-import shutil
 import signal
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from enzo import programs
 from enzo.coding.git import SAFE, env
 
 MAX_FILE_BYTES = 2_000_000
@@ -33,11 +33,11 @@ class Hit:
 
 
 def ripgrep() -> str | None:
-    return shutil.which("rg")
+    return programs.find("rg")
 
 
 async def _run(*args: str, cwd: Path) -> tuple[int, str, str]:
-    proc = await asyncio.create_subprocess_exec(
+    proc = await programs.start(
         *args,
         cwd=cwd,
         stdin=asyncio.subprocess.DEVNULL,

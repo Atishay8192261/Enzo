@@ -1,6 +1,5 @@
 """``@`` file references: what a message may name (EZ-08, ADR 0076)."""
 
-import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -80,7 +79,7 @@ async def test_a_link_to_a_hidden_or_key_file_is_never_offered(
     """Judged by where a link leads, not by its own name (Codex's review of #154). Without
     ripgrep the project is walked, links included."""
     if not ripgrep:
-        monkeypatch.setattr(shutil, "which", lambda _name: None)
+        monkeypatch.setattr("enzo.programs.find", lambda *_: None)
     folder = enzo_folder(tmp_path)
     (folder / "notes/meeting.md").symlink_to(folder / ".enzo/changes.jsonl")
     (folder / "notes/keys.md").symlink_to(folder / "notes/.env")

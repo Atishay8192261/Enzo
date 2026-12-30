@@ -83,6 +83,13 @@ kept in memory; active work is never reaped; every ending has a name; a command 
     Killed together with its keeper, Enzo deletes it at its next start. `gh` is told a proxy that is not there for every address but GitHub's.
   - **Everything else that needs the sign-in** (a push, a pull from GitHub, any other `gh`) runs outside the box, on the card that says so, as in
     0.4.1. Only the command decides that: the words of a message, a note or a comment in it are left out (`enzo.boxes.needs`).
+- **What Enzo starts by itself (2026-12-30)** runs outside every box, with no card: `git` for a project's state, `gh`, `rg`, `uv`, `ssh`. A command
+  could leave a program with such a name in its own folder, and that folder is on Enzo's `PATH` when Enzo was started where a project is
+  active. So Enzo takes programs only from folders no box may ever change (the system's, and the tool folders of the home folder), never
+  from the Enzo folder or a project, follows links on the way, and gives what it starts that same short `PATH` (`enzo.programs`). A test
+  fails on a start that goes round it. A program that is only in `~/bin` or `~/miniconda3` is not used by Enzo itself; the user's own
+  commands still find it, with their whole `PATH`.
+- **A character that shows nothing**, or turns the others around, stands on the card as its number (`⟨U+202E⟩`).
 - **Shared memory:** Linux programs share memory in `/dev/shm`, which opens whole or not at all. It opens only while no other program of
   this user has something there; Python's `multiprocessing` needs it. Enzo's own database keeps its shared memory in its own folder.
 - **Something was refused:** the result says what ("The sandbox kept the command from ~/Music/a.mp3") and the way on. Wider

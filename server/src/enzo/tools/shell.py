@@ -26,6 +26,7 @@ import re
 import shlex
 import sys
 import time
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Coroutine, Sequence
 from pathlib import Path
@@ -489,25 +490,52 @@ def how_it_ended(result: CommandResult) -> str | None:
     return "the sandbox stopped part of it" if result.refused else None
 
 
+#: Letters and marks that show nothing, though they count as letters and marks.
+_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+#: Joins a drawing from several (a family); and the marks that pick a sign's look, one at a time.
+_JOINER = "\u200d"
+_LOOKS = frozenset(map(chr, range(0xFE00, 0xFE10)))
+
+
+def visible(text: str) -> str:
+    """``text`` with every character that shows nothing, or turns the others around, written out
+    (``⟨U+202E⟩``): the user says yes to all of it."""
+    return "".join(
+        c if _shows(c, text[i - 1 : i], text[i + 1 : i + 2]) else f"⟨U+{ord(c):04X}⟩"
+        for i, c in enumerate(text)
+    )
+
+
+def _shows(c: str, before: str, after: str) -> bool:
+    if c in _LOOKS:
+        return bool(before) and before not in _LOOKS
+    if c == _JOINER:  # between two drawings only
+        return all(a and unicodedata.category(a) in ("So", "Sk", "Mn") for a in (before, after))
+    if c in _BLANK or "\U000e0100" <= c <= "\U000e01ef":
+        return False
+    return c in "\n\t" or c.isprintable() or unicodedata.category(c) == "Zs"
+
+
 def card_words(
     where: str, asked: Asked, folder: Path, top: Path, private: Sequence[Path] = ()
 ) -> str:
     """The approval card for one command: where it runs, what it may reach beyond that, and then the
     exact text, last, so that nothing in it can pass for Enzo's words."""
+    command = visible(asked.command)
     if asked.outside_sandbox:
         why = f"\nWhy: {plain_words(asked.why_outside, 200)}" if asked.why_outside else ""
-        return f"Run this in {where}, outside the sandbox ({_ALL}): {asked.command}{why}"
+        return f"Run this in {where}, outside the sandbox ({_ALL}): {command}{why}"
     if not can_box():
-        return f"Run this in {where} (no sandbox here: {_ALL}): {asked.command}"
+        return f"Run this in {where} (no sandbox here: {_ALL}): {command}"
     more = _network(asked)
     if asked.github:  # it opens nothing: a path in its text is only text
-        return f"Run this in {where}{more}: {asked.command}"
+        return f"Run this in {where}{more}: {command}"
     reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
     if reach.named:
         more += f", opening {_listed(reach.named)}"
     if reach.hidden:
         more += f", reading {_listed(reach.hidden)} (hidden files can hold passwords or keys)"
-    return f"Run this in {where}{more}: {asked.command}"
+    return f"Run this in {where}{more}: {command}"
 
 
 _ALL = "it can reach your whole computer"

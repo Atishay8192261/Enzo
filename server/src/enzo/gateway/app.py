@@ -509,6 +509,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
+    await app.state.projects.all()  # no program of Enzo's own comes from one (enzo.programs)
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
     gone = await Boxes(private=(cfg.config_dir,)).recover()  # commands an Enzo that died left
     if not gone.sure:
