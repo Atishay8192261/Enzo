@@ -117,8 +117,8 @@ class Loaded(BaseModel):
     tools: list[str]
 
 
-#: What loading a connector's toolbox says when its account is not connected at all: the
-#: sign-in command, so the request is picked up after it (ADR 0088).
+#: What the catalog, and loading a connector's toolbox, say when its account is not connected at
+#: all: the sign-in command, so the request is picked up after it (ADR 0088).
 NOT_CONNECTED = {
     "github": "GitHub is not connected: run /login github",
     "google": "Google is not connected: run /login google",
@@ -135,6 +135,11 @@ def load_tool(
         f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} ({', '.join(names)})"
         for box, names in catalog.items()
     ] + [f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} (cannot load now)" for box in why]
+    lines += [
+        f"- {box}: {TOOLBOXES[box]} ({how})"
+        for box, how in NOT_CONNECTED.items()
+        if box not in catalog and box not in why
+    ]
     description = (
         "Load more of Enzo's tools. Only the core ones are offered at first; the rest come in "
         "toolboxes, loaded by name, and stay loaded for this chat. Load one as soon as a task "
@@ -147,7 +152,7 @@ def load_tool(
         listed = " and ".join([", ".join(what[:-1]), what[-1]] if len(what) > 1 else what)
         return f"Getting ready to work with {listed}"
 
-    @tool(name=LOAD_TOOLS, description=description, activity=loading)
+    @tool(name=LOAD_TOOLS, description=description, activity=loading, reads=True)
     async def load_tools(p: LoadParams) -> Loaded:
         unknown = list(dict.fromkeys(b for b in p.toolboxes if b not in catalog))
         if unknown:

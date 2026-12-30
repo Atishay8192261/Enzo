@@ -103,6 +103,10 @@ class Conversation(Base):
     #: When a turn last started here (or the chat was made): a temporary chat is never deleted
     #: while a reply is on its way, and a fresh fork of an old one is fresh (ADR 0065).
     active_at: Mapped[datetime] = _created_at()
+    #: Set while a turn runs here: the words of the reply that reached the user but are not in a
+    #: saved message yet ("" before the first). NULL: no turn runs. Found set at a start, Enzo
+    #: closed in the middle of that turn (ADR 0116).
+    reply_so_far: Mapped[str | None] = mapped_column(Text)
 
 
 class MessageRow(Base):
@@ -245,6 +249,26 @@ class ApprovalRow(Base):
     granted_by: Mapped[str | None] = mapped_column(Text)
 
 
+class StartedCallRow(Base):
+    """A tool call that was about to run, written before it does and removed with its result's
+    save (ADR 0116). Found without a result, nobody knows whether the action went through: it
+    never runs again on the same yes, and the user is told so."""
+
+    __tablename__ = "started_calls"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    call_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    #: The approval it ran on (its card, or the session rule's record); NULL: it needed none.
+    approval_id: Mapped[str | None] = mapped_column(Text)
+    #: The step in plain words, as its card or the chat said it.
+    words: Mapped[str] = mapped_column(Text)
+    #: It only looks something up: after a crash it may simply be done again.
+    reads: Mapped[bool] = mapped_column(server_default=text("false"))
+    started_at: Mapped[datetime] = _created_at()
+
+
 class CompactionRow(Base):
     """A summary of a chat's older turns (spec §5.2): what the brain reads instead of them.
 
@@ -291,6 +315,7 @@ class MemoryRow(Base):
         ),
         CheckConstraint("said_by IN ('user', 'inferred')", name="said_by"),
         CheckConstraint("status IN ('active', 'replaced')", name="status"),
+        CheckConstraint("always IN ('safety', 'diet', 'self', 'manner', 'off')", name="always"),
         Index(None, "search", postgresql_using="gin"),
     )
 
@@ -316,6 +341,9 @@ class MemoryRow(Base):
     imported_from: Mapped[str | None] = mapped_column(Text)
     #: Kept and found by search, but never brought up unasked (ADR 0094).
     quiet: Mapped[bool] = mapped_column(server_default="false")
+    #: Why it comes with every message (ADR 0121); None: only when a message is about it. "off":
+    #: the user took it off, so nothing puts it back.
+    always: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
     search: Mapped[Any] = mapped_column(
         TSVECTOR,
@@ -730,6 +758,9 @@ class PersonFactRow(Base):
     happened_on: Mapped[date | None] = mapped_column(Date)
     #: Imported from another assistant (ADR 0064): its name, as the user gave it.
     imported_from: Mapped[str | None] = mapped_column(Text)
+    #: What they cannot eat or take, or a medical or access need: it comes with every message
+    #: (ADR 0121), first among what Enzo knows about them.
+    safety: Mapped[bool] = mapped_column(server_default="false")
     status: Mapped[str] = mapped_column(Text, server_default="active")
     replaces: Mapped[int | None] = mapped_column(
         ForeignKey("person_facts.id", ondelete="CASCADE"), index=True
