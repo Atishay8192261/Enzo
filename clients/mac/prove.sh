@@ -16,7 +16,7 @@ DOMAIN="gui/$(id -u)"
 
 build() { # $1: where. The same source must give the same bytes: that is what the switches hold on to
   rm -rf "$1" && mkdir -p "$1/Contents/MacOS"
-  clang -O2 -arch arm64 -mmacosx-version-min=14.0 -Wl,-no_uuid -o "$1/Contents/MacOS/EnzoProof" enzo.c
+  clang -O2 -arch arm64 -mmacosx-version-min=14.0 -o "$1/Contents/MacOS/EnzoProof" enzo.c
   cat >"$1/Contents/Info.plist" <<X
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
