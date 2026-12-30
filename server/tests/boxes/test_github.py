@@ -78,7 +78,8 @@ boxed = pytest.mark.skipif(not can_box(), reason="this system cannot box a comma
 
 @boxed
 async def test_gh_and_git_are_signed_in_in_the_box_and_reach_only_github(signed_in: Path) -> None:
-    words, params = await asked(signed_in, "gh issue create -t Hi -b 'It is `red` & <b>big</b>'")
+    (signed_in.parent / "Documents").mkdir(exist_ok=True)  # in the text only: never opened
+    words, params = await asked(signed_in, "gh issue create -t Hi -b 'It is `red`, in ~/Documents'")
     assert words.startswith("Run this in your Enzo folder, signed in to GitHub as you: gh issue")
     out = (await ran(signed_in, params))["output"]
     assert out.count("[hidden]") == 2, out  # gh's own, and git's for github.com: not example.com's
