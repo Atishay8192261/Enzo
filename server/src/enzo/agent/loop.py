@@ -1004,7 +1004,7 @@ async def _run(
         return [registry.not_executed(c, "not_run", NEVER_STARTED) for c in runnable], True
     # Work these calls hand on (a helper's brief) carries the chat's mark (ADR 0104).
     finished: dict[str, ToolOutcome] = {}
-    marked = outside_var.set(registry.read_outside_content(turn.messages) is not None)
+    marked = outside_var.set(registry.read_outside_content(turn.messages))
     try:
         # Stop ends a running step too (a test suite, a build): it is cancelled where it waits,
         # so a command's whole process group is killed, and it is answered as stopped.

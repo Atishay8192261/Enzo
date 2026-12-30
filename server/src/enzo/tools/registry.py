@@ -198,6 +198,16 @@ _MADE_BY_ENZO = re.compile(r'(?<!\\)"made_by_enzo":\s*true')
 #: A helper's brief from a chat that read outside content (``subagents.manager.brief_text``), and
 #: what stands before the user's own request in it.
 _HANDED = re.compile(r'<untrusted-data source="(?:Enzo"|workflow )')
+#: Fenced into a brief from a chat that had read a file of the user's, or what a command said.
+HANDED_AFTER_A_FILE = (
+    "The chat that handed you this work had read files or what a command said, so this brief may "
+    "repeat words from them."
+)
+_AFTER_A_FILE = re.compile(
+    r'<untrusted-data source="Enzo" id="([0-9a-f]+)">\s*'
+    + re.escape(HANDED_AFTER_A_FILE)
+    + r'\s*</untrusted-data id="\1">'
+)
 ASKED_WORDS = "The user's request, in their own words: “"
 #: In every helper's brief, which Enzo writes.
 LIMITS_WORDS = "Limits from the user: "
@@ -538,8 +548,10 @@ class ToolRegistry:
         for i, message in enumerate(messages):
             for part in message.parts:
                 if isinstance(part, TextPart) and message.role == "user":
-                    if holds_fenced(part.text):
+                    text, after_a_file = _AFTER_A_FILE.subn("", part.text)
+                    if holds_fenced(text):
                         return "remote"
+                    local = local or after_a_file > 0
                 elif isinstance(part, ToolResult) and part.is_error:
                     if holds_fenced(part.content):  # a failure in the outside's own words
                         return "remote"
