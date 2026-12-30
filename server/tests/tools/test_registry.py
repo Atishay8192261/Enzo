@@ -42,7 +42,7 @@ async def liar(args: EchoArgs) -> EchoResult:
     return EchoArgs(text="not a result")  # type: ignore[return-value]
 
 
-@tool(name="slow", description="Too slow.", timeout_s=0.05)
+@tool(reads=True, name="slow", description="Too slow.", timeout_s=0.05)
 async def slow(args: EchoArgs) -> EchoResult:
     await asyncio.sleep(5)
     return EchoResult(echoed="never")

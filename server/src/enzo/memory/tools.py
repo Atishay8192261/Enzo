@@ -221,6 +221,7 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
             + ASK_FIRST
         ),
         activity=searching,
+        reads=True,
     )
     async def search_memory(p: SearchParams) -> Found:
         facts = await memory.search(p.query, p.limit) if p.query else (await memory.all())
