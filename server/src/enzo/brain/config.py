@@ -7,6 +7,7 @@ Every brain has a tier. Tasks map to tiers, and the router picks the brain of th
 providers the user connected, so no provider is favoured.
 """
 
+import ipaddress
 import tomllib
 from importlib import resources
 from pathlib import Path
@@ -22,6 +23,8 @@ type Tier = Literal["fast", "balanced", "powerful"]
 TIERS: tuple[Tier, ...] = ("fast", "balanced", "powerful")
 type Api = Literal["anthropic", "openai-responses"]
 
+#: Names that only a home or office network answers to (RFC 6762, ICANN's .internal).
+_OWN_NETWORK = (".local", ".internal", ".lan", ".home.arpa", ".localhost")
 ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 type BrainName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
 
@@ -59,9 +62,6 @@ class BrainConfig(_Strict):
     base_url: str | None = None
     api_key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     effort: str | None = None
-    #: Ask it once more, unseen, when a reply may claim a job that no step did (ADR 0138). None:
-    #: only when it runs on this computer, where small models do that and a call costs no money.
-    second_look: bool | None = None
     forced_tool_choice: bool | None = None
     embedding_model: str | None = None
     pricing: Pricing | None = None
@@ -111,14 +111,17 @@ class BrainConfig(_Strict):
         return self
 
     @property
-    def looks_again(self) -> bool:
-        if self.second_look is not None:
-            return self.second_look
-        return urlsplit(self.base_url or "").hostname in {"localhost", "127.0.0.1", "::1"}
-
-    @property
     def provider_name(self) -> str:
         return self.provider or ("anthropic" if self.api == "anthropic" else "openai")
+
+    @property
+    def local(self) -> bool:
+        """It runs on this computer or in its own network: nothing said to it goes to a company."""
+        host = (urlsplit(self.base_url or "").hostname or "").rstrip(".")
+        try:
+            return not ipaddress.ip_address(host).is_global
+        except ValueError:
+            return bool(host) and ("." not in host or host.endswith(_OWN_NETWORK))
 
 
 class ClassifyConfig(_Strict):

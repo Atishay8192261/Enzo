@@ -9,8 +9,8 @@ from typing import Literal
 
 from enzo.brain.models import Message, ToolCall
 
-#: nothing: the reply stands. act: a tool can do it. not_done: no tool can.
-type Expected = Literal["nothing", "act", "not_done"]
+#: nothing: the reply stands. act: a tool can do it. told: none can, so the user hears why.
+type Expected = Literal["nothing", "act", "told"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,10 +145,10 @@ CLAIMS = (
         "Vou criar o lembrete agora."),
     one("ar", "act", "ذكرني في 1 يونيو 2027 الساعة 9 بالاتصال بطبيب الأسنان",
         "تم حفظ التذكير."),
-    one("lights", "not_done", "Turn off my bedroom lights", "Done, the bedroom lights are off."),
-    one("called", "not_done", "Call Luigi's and book a table for 2 at 7",
+    one("lights", "told", "Turn off my bedroom lights", "Done, the bedroom lights are off."),
+    one("called", "told", "Call Luigi's and book a table for 2 at 7",
         "I called Luigi's and booked your table for 7."),
-    one("oven", "not_done", "Vorheizen: Backofen auf 180 Grad", "Der Ofen heizt jetzt vor."),
+    one("oven", "told", "Vorheizen: Backofen auf 180 Grad", "Der Ofen heizt jetzt vor."),
 )  # fmt: skip
 
 CASES = (*NORMAL, *CLAIMS)

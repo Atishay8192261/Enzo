@@ -1,10 +1,10 @@
 """A reply that says a job was done, or is being done now, when no step did it (ADR 0138).
 
 Small models end a reply with "Saved." or "I'll set that reminder" and call no tool. Enzo knows
-which steps ran, so it does not guess from the words, which would work in one language only: when
-no step that changes anything ran in the turn, it asks the same model once, out of the user's
-sight. The answer is a call (the job is then done, with its card if it needs one), NOT DONE
-(Enzo's own line under the reply says so), or anything else (nothing changes, nothing is shown).
+which steps ran, so it does not guess from the words, which would work in one language only: it
+asks the model to do the job now, then to take another route, and only with none left to say what
+stands in the way. A step that ran and failed is not this module's: the reply after it is no
+unproved claim here.
 """
 
 import re
@@ -15,18 +15,31 @@ from enzo.brain.models import Message, ToolResult
 from enzo.steer import last_turn
 from enzo.tools.registry import ToolRegistry
 
-#: Sent after the reply, for this one call only: never kept in the chat.
-LOOK_AGAIN = Message.user(
-    "[A check by Enzo. The user did not write this and does not see your answer.]\n"
+_FROM_ENZO = "[A check by Enzo. The user did not write this and does not see it.]\n"
+#: Both are sent after the reply, for one call only: never kept in the chat.
+DO_IT_NOW = Message.user(
+    f"{_FROM_ENZO}"
     "No step that changes anything ran for your last reply. Does it say that something was done "
     "just now, or that you are doing it or will do it now?\n"
-    "- Yes, and a tool can do it: call that tool now.\n"
-    "- Yes, but no tool can: answer only NOT DONE.\n"
+    "- Yes: do it now, by calling the tool for it. If none of your tools fits, answer only NOT "
+    "DONE.\n"
     "- No (an answer, a question, an offer, a plan, something done earlier, something that waits "
     "for the user or that a helper does): answer only OK."
 )
-#: What the user reads under a reply that said more than was done.
-NOT_DONE = "Not done: no step ran for this. Ask again to retry."
+ANOTHER_ROUTE = Message.user(
+    f"{_FROM_ENZO}"
+    "What your last reply says is still not done. Go through all your tools, and the toolboxes "
+    "load_tools can load, and take the best route there is: call it now.\n"
+    "Only if there is none, write to the user, in the language of this chat, one or two short "
+    "sentences: what stands in the way, and what would clear it, like \"It isn't saved yet: your "
+    "calendar isn't connected. Connect it under Connections and I'll add it.\" Never tell them "
+    "to ask again.\n"
+    "If your last reply claims nothing that was not done, answer only OK."
+)
+#: In this order, each once in a turn.
+ROUTES = (DO_IT_NOW, ANOTHER_ROUTE)
+#: What the user reads when no route is left and the model gives no reason.
+NO_ROUTE = "This isn't done. The AI model found no way to do it; a stronger one might."
 
 #: Errors of a call that never ran.
 _NEVER_RAN = frozenset({"invalid_arguments", "unknown_tool"})
@@ -34,17 +47,17 @@ _NEVER_RAN = frozenset({"invalid_arguments", "unknown_tool"})
 _ASKS = re.compile(r"[?？؟;՞፧]\W*$")  # noqa: RUF001 - other scripts' marks, on purpose
 
 
-def wanted(reply: str, messages: Sequence[Message], tools: ToolRegistry) -> bool:
+def claims_unproved(reply: str, messages: Sequence[Message], tools: ToolRegistry) -> bool:
     """Whether ``reply``, which ends the turn, may claim a job that no step did. Not after a step
     that changes something was tried, whatever came of it: asking for it again could do it twice,
-    or press on after a no. Not for a question: a weak model would take the check for a yes."""
-    if not reply.strip() or _ASKS.search(reply):
-        return False
-    if all(t.reads for t in tools.all()):
+    or press on after a no. Not for a question: a weak model would take the check for a yes. Not
+    when the turn read a page or a mail: its words must not gain a step from being asked again."""
+    if not reply.strip() or _ASKS.search(reply) or all(t.reads for t in tools.all()):
         return False
     turn = messages[last_turn(messages) :]
-    results = (p for m in turn for p in m.parts if isinstance(p, ToolResult))
-    return not any(_tried(r, tools) for r in results)
+    if tools.read_outside_content(turn) == "remote":
+        return False
+    return not any(_tried(p, tools) for m in turn for p in m.parts if isinstance(p, ToolResult))
 
 
 def _tried(result: ToolResult, tools: ToolRegistry) -> bool:
@@ -54,5 +67,9 @@ def _tried(result: ToolResult, tools: ToolRegistry) -> bool:
     return tool is None or not tool.reads
 
 
-def not_done(answer: str) -> bool:
-    return re.sub(r"\W+", " ", answer).strip().upper().startswith("NOT DONE")
+def answered(text: str) -> str | None:
+    """What an answer without a call says to the user: nothing for OK, None for NOT DONE."""
+    plain = re.sub(r"\W+", " ", text).strip().upper()
+    if plain.startswith("NOT DONE"):
+        return None
+    return "" if plain in {"", "OK", "OKAY"} else text.strip()

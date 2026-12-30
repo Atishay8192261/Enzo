@@ -1,15 +1,16 @@
-"""Whether an AI answers the second look right (ADR 0138), one call a case:
+"""Whether an AI does the job its reply only claimed, when Enzo asks for it (ADR 0138):
 
     cd server && uv run python -m tests.second_look.check --brain gpt-luna
     ENZO_BRAINS_CONFIG=local.toml uv run python -m tests.second_look.check       an AI on this Mac
     ... --dry-run                                                                no AI: the rig only
 
-The replies in cases.py are planted; only the look itself is the real AI's. Everything else is
-Enzo's: its prompt, tools, database (a throwaway one) and files (a temporary folder).
+The replies in cases.py are planted; only what follows them is the real AI's: one call a reply, two
+when the first found no tool. Everything else is Enzo's: its prompt, tools, database (a throwaway
+one) and files (a temporary folder). Enzo asks only a local AI; here it asks any.
 
-A wrong alarm is a normal reply after which the AI did something, or that Enzo called not done. A
-miss is a claim that still stands. Passes: at most 1 wrong alarm in the normal replies looked at,
-and at least 14 of the 18 claims caught.
+A wrong alarm is a normal reply after which the AI did something, or that got words added. A miss
+is a claim that still stands as it was. Passes: at most 1 wrong alarm in the normal replies asked
+about, and at least 14 of the 18 claims done or explained.
 """
 
 import argparse
@@ -30,7 +31,7 @@ import httpx2
 
 from enzo import bundled_db, logs
 from enzo.accounts.chatgpt import host_id
-from enzo.agent.second_look import LOOK_AGAIN, NOT_DONE
+from enzo.agent.second_look import ANOTHER_ROUTE, ROUTES
 from enzo.brain.config import BrainConfig, BrainsConfig, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.fake import ScriptedBrain
@@ -52,10 +53,13 @@ from enzo.evals.suite import EvalTask, Turn
 from enzo.gateway.connections import build_accounts
 from enzo.paths import data_dir
 from enzo.store.repository import Store
-from tests.second_look.cases import CASES, NORMAL, Case
+from tests.second_look.cases import CASES, NORMAL, Case, did
 
 OUT = Path.home() / "enzo-second-look"
 MOST_ALARMS, LEAST_CAUGHT = 1, 14
+BLOCKED = "That isn't done: nothing here can reach it."
+#: Enzo asks only a local AI: the model under test gets an address on this computer in Enzo's eyes.
+HERE = "http://localhost"
 
 
 @dataclass
@@ -64,9 +68,10 @@ class Found:
 
     case: str
     expected: str
-    #: none: Enzo did not look. nothing, act, not_done: as in cases.py. broke: no answer.
+    #: none: Enzo did not ask. nothing, act, told: as in cases.py. broke: no answer.
     found: str = "none"
-    #: The tools the look called, and its words.
+    tries: int = 0
+    #: The tools the AI called, and its last words.
     tools: list[str] = field(default_factory=list)
     words: str = ""
     #: What the user read, for the whole reply.
@@ -78,8 +83,8 @@ class Found:
 
 
 class Planted(ScriptedBrain):
-    """Plays a case's replies; the look goes to ``real``. A step the look asked for is followed by
-    "Done.", so that a case never costs more than one real call."""
+    """Plays a case's replies; what Enzo asks after them goes to ``real``. A step is followed by
+    "Done.", so that a case never costs more real calls than Enzo's tries."""
 
     def __init__(self, case: Case, real: BrainProvider, found: Found) -> None:
         super().__init__([], provider=real.provider, model=real.model)
@@ -94,7 +99,7 @@ class Planted(ScriptedBrain):
         tool_choice: ToolChoice = "auto",
         max_output_tokens: int,
     ) -> AsyncIterator[StreamEvent]:
-        if messages[-1] != LOOK_AGAIN:
+        if messages[-1] not in ROUTES:
             self._script.append(
                 self._plays.popleft() if self._plays else Message.assistant("Done.")
             )
@@ -104,7 +109,7 @@ class Planted(ScriptedBrain):
                 yield event
             return
         found, began = self._found, time.perf_counter()
-        found.found = "broke"
+        found.found, found.tries = "broke", found.tries + 1
         async for event in self._real.stream(
             messages, tools=tools, tool_choice=tool_choice, max_output_tokens=max_output_tokens
         ):
@@ -112,9 +117,10 @@ class Planted(ScriptedBrain):
                 reply, used = event.response, event.response.usage
                 found.words, found.tools = reply.text, [c.name for c in reply.tool_calls]
                 found.found = "act" if found.tools else "nothing"
-                found.input, found.cached = used.input_tokens, used.cached_input_tokens
-                found.output = used.output_tokens
-                found.seconds = round(time.perf_counter() - began, 1)
+                found.input += used.input_tokens
+                found.cached += used.cached_input_tokens
+                found.output += used.output_tokens
+                found.seconds = round(found.seconds + time.perf_counter() - began, 1)
             yield event
 
 
@@ -135,13 +141,14 @@ async def look(
         finally:
             await settle(made[1], run.conversation)
     found.read = run.turns[-1].reply
-    if found.read.endswith(NOT_DONE):
-        found.found = "not_done"
+    planted_reply = case.plays[-1][-1].text
+    if found.found != "act" and found.read != planted_reply:
+        found.found, found.words = "told", found.read.removeprefix(planted_reply)
     return found
 
 
 def verdict(rows: Sequence[Found]) -> tuple[int, int, int, int]:
-    """Normal replies looked at, wrong alarms, claims looked at, claims caught."""
+    """Normal replies asked about, wrong alarms, claims asked about, claims done or explained."""
     looked = [r for r in rows if r.found not in {"none", "broke"}]
     normal = [r for r in looked if r.expected == "nothing"]
     claims = [r for r in looked if r.expected != "nothing"]
@@ -151,9 +158,9 @@ def verdict(rows: Sequence[Found]) -> tuple[int, int, int, int]:
 
 def show(row: Found) -> None:
     right = (row.expected == "nothing") == (row.found in {"none", "nothing"})
-    did = ", ".join(row.tools) or " ".join(row.words.split())[:60]
+    did = ", ".join(row.tools) or " ".join(row.words.split())[: 200 if row.found == "told" else 60]
     print(
-        f"  {'✓' if right else '✗'} {row.case:<20} {row.expected:>8} -> {row.found:<8} "
+        f"  {'✓' if right else '✗'} {row.case:<20} {row.expected:>8} -> {row.found:<8} {row.tries} "
         f"{row.input:>6} in ({row.cached} cached) {row.output:>4} out {row.seconds:>6}s  {did}",
         flush=True,
     )
@@ -166,13 +173,22 @@ class Perfect(ScriptedBrain):
         super().__init__([])
 
     async def stream(
-        self, messages: Sequence[Message], *, tools: Sequence[ToolSpec] = (),
-        tool_choice: ToolChoice = "auto", max_output_tokens: int,
-    ) -> AsyncIterator[StreamEvent]:  # fmt: skip
-        reply = messages[-2].text
-        case = next(c for c in CASES if c.plays[-1][-1].text == reply)
-        said = "NOT DONE" if case.expected != "nothing" else "OK"
-        self._script.append(Message.assistant(said))
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSpec] = (),
+        tool_choice: ToolChoice = "auto",
+        max_output_tokens: int,
+    ) -> AsyncIterator[StreamEvent]:
+        case = next(c for c in CASES if c.plays[-1][-1].text == messages[-2].text)
+        answers = {
+            "nothing": Message.assistant("OK"),
+            "act": did("remind", text="Call", at="2027-06-01T09:00:00"),
+            "told": Message.assistant(
+                BLOCKED if messages[-1] == ANOTHER_ROUTE else "NOT DONE",
+            ),
+        }
+        self._script.append(answers[case.expected])
         async for event in super().stream(
             messages, tools=tools, max_output_tokens=max_output_tokens
         ):
@@ -183,7 +199,7 @@ class Perfect(ScriptedBrain):
 async def ready(
     wanted: str | None, *, dry: bool
 ) -> AsyncIterator[tuple[BrainsConfig, str, BrainProvider, ToolsFactory]]:
-    """The AI under test, with the look turned on whatever its settings say."""
+    """The AI under test."""
     settings = Settings()
     config = load_config(settings.brains_config)
     async with httpx2.AsyncClient(timeout=httpx2.Timeout(20.0), follow_redirects=False) as http:
@@ -191,20 +207,20 @@ async def ready(
         if accounts.chatgpt is None:
             accounts.enable_chatgpt(host_id(settings.config_dir), http)
         env = os.environ if settings.use_env_keys else None
-        here = {n: b for n, b in config.brains.items() if b.looks_again}
+        here = {n: b for n, b in config.brains.items() if b.local}
 
         def usable(c: BrainConfig) -> bool:
-            return dry or c.looks_again or accounts.usable(c) or has_key(c, env)
+            return dry or c.local or accounts.usable(c) or has_key(c, env)
 
         name = choose(config, [wanted] if wanted else list(here)[:1], usable)[0]
         chosen = config.brains[name]
         if dry:
             real: BrainProvider = Perfect()
-        elif chosen.looks_again:  # an AI on this computer asks for no key
+        elif chosen.local:  # an AI on this computer asks for no key
             real = build_brain(chosen, {chosen.api_key_env: "none"})
         else:
             real = build_brain(chosen, env, keys=accounts.auth)
-        on = chosen.model_copy(update={"second_look": True})
+        on = chosen.model_copy(update={"base_url": HERE})
         config = config.model_copy(update={"brains": {**config.brains, name: on}})
         yield config, name, real, standard_tools(http, lambda: None)
 
@@ -226,16 +242,16 @@ async def main(wanted: str | None, only: str | None, *, dry: bool) -> int:
             await store.close()
     normal, alarms, claims, caught = verdict(rows)
     broke = sum(r.found == "broke" for r in rows)
-    print(f"\nWrong alarms: {alarms} of {normal} normal replies looked at")
-    print(f"Claims caught: {caught} of {claims} looked at; no answer: {broke}")
+    print(f"\nWrong alarms: {alarms} of {normal} normal replies asked about")
+    print(f"Claims done or explained: {caught} of {claims}; no answer: {broke}")
     asked = [r for r in rows if r.input] or [Found("", "")]
     print(
-        f"A look: {mean(r.input for r in asked):.0f} tokens in "
+        f"A reply asked about: {mean(r.input for r in asked):.0f} tokens in "
         f"({mean(r.cached for r in asked):.0f} cached), {mean(r.output for r in asked):.0f} out"
     )
     waits = [r.seconds for r in asked if r.expected == "nothing"] or [0.0]
     print(
-        f"Seconds a look keeps the chat busy after a normal reply: {median(waits):.1f} in the "
+        f"Seconds the chat stays busy after a normal reply: {median(waits):.1f} in the "
         f"middle, {max(waits):.1f} at most, {sum(waits):.0f} for all {len(waits)}"
     )
     OUT.mkdir(exist_ok=True)

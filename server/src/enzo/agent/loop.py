@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
-from enzo.agent.second_look import LOOK_AGAIN, NOT_DONE, not_done, wanted
+from enzo.agent.second_look import DO_IT_NOW, NO_ROUTE, ROUTES, answered, claims_unproved
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
@@ -174,8 +174,8 @@ class _Turn:
     messages: list[Message]
     last: BrainResponse | None = None
     steps: int = 0
-    #: The brain was asked again about a reply that no step stands behind (ADR 0138): once a turn.
-    looked: bool = False
+    #: How often the brain was asked for a job its reply claimed and no step did (ADR 0138).
+    looks: int = 0
     #: Sent last, for one brain call only; never kept.
     note: Message | None = None
     brain_calls: list[CallRecord] = field(default_factory=list)
@@ -449,46 +449,59 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
 
 async def _look_again(
     ask: _Ask, turn: _Turn, stop: asyncio.Event | None
-) -> AsyncIterator[TextDelta | Compacted]:
-    """A reply that ends the turn may claim a job that no step did: ask its brain once, unseen
-    (ADR 0138). Its call runs like any other; "not done" is told under the reply. For any other
-    answer, a failure or a Stop, the reply stands as it is."""
+) -> AsyncIterator[TextDelta | TurnDone]:
+    """The one place that decides whether a reply claims a job no step did, and has the brain do
+    it: now, then by another route (ADR 0138). The user sees only what comes of it: the job's own
+    steps and cards or, with no route left, what stands in the way."""
     reply = turn.last
-    if (
-        turn.looked
-        or reply is None
-        or reply.tool_calls
-        or reply.stop_reason in {"refusal", "max_tokens"}
-        or not ask.router.config.brains[turn.brain_calls[-1].brain].looks_again
-        or not wanted(reply.text, turn.messages, ask.registry)
-    ):
+    if turn.note is not None or reply is None or reply.stop_reason != "end_turn":
         return
-    turn.looked, turn.note = True, LOOK_AGAIN
-    kept, steps = len(turn.messages), turn.steps
-    async for event in _ask_brain(ask, turn, stop):
-        if isinstance(event, Compacted):
-            yield event
-    turn.note = None
-    answer, turn.last, turn.steps = turn.last, reply, steps
-    del turn.messages[kept:]
-    if answer is None or answer is reply or answer.stop_reason in {"refusal", "max_tokens"}:
-        found = "no_answer"
-    elif answer.tool_calls:
-        found = "acted"
-        # Its words were never shown, so the chat does not keep them either.
-        unsaid = tuple(p for p in answer.message.parts if not isinstance(p, TextPart))
-        turn.messages.append(Message(role="assistant", parts=unsaid))
-        turn.last = answer
-    elif not_done(answer.text):
-        found = "not_done"
-        added = f"\n\n{NOT_DONE}"
+    if not ask.router.config.brains[turn.brain_calls[-1].brain].local:
+        return  # only small models were seen to do this, and there a look costs no money
+    if not claims_unproved(reply.text, turn.messages, ask.registry):
+        return
+    # The brain says so itself, or was asked both times and still nothing changed: it is not done.
+    denied, words = turn.looks == len(ROUTES), ""
+    while turn.looks < len(ROUTES):
+        note = ROUTES[turn.looks]
+        turn.looks += 1
+        answer = await _ask_unseen(ask, turn, stop, note)
+        if answer is not None and answer.tool_calls:
+            # Its words were never shown, so the chat does not keep them either.
+            unsaid = tuple(p for p in answer.message.parts if not isinstance(p, TextPart))
+            turn.messages.append(Message(role="assistant", parts=unsaid))
+            turn.last = answer
+            return
+        said = answered(answer.text if answer is not None else "")
+        denied = denied or said is None
+        words = said or ""
+        if not denied and (not words or note is DO_IT_NOW):
+            return  # the reply claims nothing untrue
+    if stop is not None and stop.is_set():
+        yield turn.done("cancelled", "Stopped at your request.")
+        return
+    if denied or words:
+        added = f"\n\n{words or NO_ROUTE}"
         parts = (*reply.message.parts, TextPart(text=added))
         turn.messages[-1] = Message(role="assistant", parts=parts)
         turn.last = reply.model_copy(update={"message": turn.messages[-1]})
         yield TextDelta(text=added)
-    else:
-        found = "nothing"
-    log.info("turn.second_look", extra={"found": found})
+
+
+async def _ask_unseen(
+    ask: _Ask, turn: _Turn, stop: asyncio.Event | None, note: Message
+) -> BrainResponse | None:
+    """The brain's answer to ``note``, which nobody else sees: the turn keeps only what it cost.
+    None when it gave no whole answer."""
+    reply, kept, steps = turn.last, len(turn.messages), turn.steps
+    turn.note = note
+    async for _ in _ask_brain(ask, turn, stop):
+        pass
+    answer, turn.last, turn.steps, turn.note = turn.last, reply, steps, None
+    del turn.messages[kept:]
+    if answer is None or answer is reply or answer.stop_reason in {"refusal", "max_tokens"}:
+        return None
+    return answer
 
 
 def _over_budget(
