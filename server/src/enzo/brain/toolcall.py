@@ -37,15 +37,8 @@ def validate_call(
         available = ", ".join(sorted(params)) or "none"
         return ToolCallRejection(call, f"Unknown tool '{call.name}'. Available tools: {available}.")
     try:
-        args = model.model_validate_json(call.arguments_json, strict=True)
+        args = _parse(model, call.arguments_json)
     except ValidationError as exc:
-        if (kept := _without_empty(model, call.arguments_json, exc)) is not None:
-            again = validate_call(call.model_copy(update={"arguments_json": kept}), params)
-            return (
-                ValidatedCall(call, again.args)
-                if isinstance(again, ValidatedCall)
-                else (ToolCallRejection(call, again.reason))
-            )
         problems = "; ".join(
             f"{'.'.join(str(p) for p in err['loc']) or '(root)'}: {err['msg']}"
             for err in exc.errors(include_url=False)
@@ -54,16 +47,16 @@ def validate_call(
     return ValidatedCall(call, args)
 
 
-def _without_empty(model: type[BaseModel], arguments: str, exc: ValidationError) -> str | None:
-    """The arguments without the refused settings that are null and have a default: some models
-    name every setting and send null for "not used". None: there are none."""
-    refused = {err["loc"][0] for err in exc.errors() if err["loc"]}
-    if not refused:  # not even JSON, or not an object
-        return None
-    given = json.loads(arguments)
-    empty = {
-        name
-        for name, field in model.model_fields.items()
-        if name in refused and not field.is_required() and given.get(name, 0) is None
-    }
-    return json.dumps({k: v for k, v in given.items() if k not in empty}) if empty else None
+def _parse(model: type[BaseModel], arguments: str) -> BaseModel:
+    """Some models name every setting and send null for the ones they do not use: a refused null
+    counts as left out where there is a default."""
+    try:
+        return model.model_validate_json(arguments, strict=True)
+    except ValidationError as exc:
+        refused = {err["loc"][0] for err in exc.errors() if err["loc"]}
+        optional = {name for name, field in model.model_fields.items() if not field.is_required()}
+        if not refused & optional:
+            raise
+        given = json.loads(arguments)
+        kept = {k: v for k, v in given.items() if v is not None or k not in refused & optional}
+        return model.model_validate_json(json.dumps(kept), strict=True)
