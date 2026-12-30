@@ -460,6 +460,7 @@ async def test_a_repository_enzo_was_not_given_says_where_to_add_it(
         ("ghu_app", 403, "Resource not accessible by integration", "was not given this repository"),
         (TOKEN, 404, "Not Found", "GitHub answered HTTP 404"),
         (TOKEN, 403, "nope", "GitHub rejected the token"),
+        (TOKEN, 307, "Moved", "has moved, so nothing was done"),  # not "created release v1"
     ],
 )
 async def test_rest_refusals_of_the_app_are_not_called_a_bad_token(

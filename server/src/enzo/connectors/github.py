@@ -608,5 +608,8 @@ async def _json(
         if method != "GET" and response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
             msg = may_be_done("GitHub", msg)
         raise ConnectorError(msg)
+    if response.is_redirect:  # a repository that was renamed: nothing was done under the old name
+        msg = f"GitHub says {path} has moved, so nothing was done. Look up its new name"
+        raise ConnectorError(msg)
     data = response.json()
     return data if isinstance(data, dict) else {"items": data}
