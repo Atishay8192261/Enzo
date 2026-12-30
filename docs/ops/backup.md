@@ -54,6 +54,20 @@ enzo restore ~/Enzo-backups/enzo-2026-12-07-0930.tar.gz
   back.
 - Then start Enzo (`enzo`) and sign in again (`/login`, or Accounts on the web).
 
+## Going back a version
+
+A newer Enzo changes the database, so an older one can't open it. Enzo makes a copy before it changes anything, in
+`~/Enzo-backups/before-updates`. Quit the apps, install the older version, then put the newest copy back:
+
+```bash
+enzo stop
+curl -fsSL https://github.com/Atishay8192261/Enzo/releases/download/v0.4.2/install.sh | sh
+enzo restore --replace "$(ls -t ~/Enzo-backups/before-updates/*.tar.gz | head -1)"
+```
+
+What you did since the update is not in that copy. The restore backs it up first and says where. This works for going
+back to 0.4.2 or newer: 0.4.1 can't open that database, not even to restore over it.
+
 ## Moving to a new computer
 
 1. On the old one: `enzo backup --to /path/to/usb`.
