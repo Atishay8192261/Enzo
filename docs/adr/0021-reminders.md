@@ -1,6 +1,6 @@
 # ADR 0021 — Reminders: delivered on time, in the chat, on the desktop, even with the app closed
 
-- **Status:** Accepted (2026-11-25).
+- **Status:** Accepted (2026-11-25). Items 5 and 7: Enzo now stays on by default (ADR 0134).
 - **Spec:** §9.2 (persistent runtime: jobs survive restarts), §9.3 (scheduled work: owner, stop
   condition, delivery destination; verify it runs once, stops, and a cancelled job never runs).
 - **Decisions it follows:** 2026-11-18 (background work runs while the computer is awake; missed

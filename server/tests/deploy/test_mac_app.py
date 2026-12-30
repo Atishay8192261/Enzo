@@ -81,3 +81,16 @@ def test_enzo_stays_on_without_it(
     assert mac_app.ready(exe, tmp_path) is None
     plist = plistlib.loads(service.launchd_plist(exe, 8787, tmp_path / "log", None))
     assert plist["ProgramArguments"][0] == str(exe)
+
+
+def test_a_deleted_app_is_said_at_once_so_that_opening_enzo_mends_it(
+    exe: Path, tmp_path: Path
+) -> None:
+    """launchd itself never says that a program is gone."""
+    mgr = service.Launchd(tmp_path)
+    mgr.plist_path.parent.mkdir(parents=True)
+    app = mac_app.ready(exe, tmp_path)
+    mgr.plist_path.write_bytes(service.launchd_plist(exe, 8787, tmp_path / "log", app))
+    mac_app.remove(tmp_path)
+    with pytest.raises(service.ServiceError, match="is gone"):
+        mgr.start()

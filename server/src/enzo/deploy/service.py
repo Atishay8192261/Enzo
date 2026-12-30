@@ -392,6 +392,11 @@ class Launchd:
         self._must("kickstart", self.target)
 
     def start(self) -> None:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            program = plistlib.loads(self.plist_path.read_bytes())["ProgramArguments"][0]
+            if not Path(program).exists():
+                msg = f"{program} is gone"  # launchd says nothing of it, and never starts it
+                raise ServiceError(msg)
         self._must("enable", self.target)
         if not self._loaded():
             self._must("bootstrap", self.domain, str(self.plist_path))
@@ -403,6 +408,7 @@ class Launchd:
 
     def remove(self) -> None:
         run(["launchctl", "bootout", self.target])
+        _wait_until(lambda: not self._loaded(), 30)  # its database closes first
         run(["launchctl", "enable", self.target])  # forget the "disabled" mark
         self.plist_path.unlink(missing_ok=True)
         mac_app.remove(self.home)
