@@ -44,7 +44,7 @@ from enzo.search import OwnSearch
 
 OK, BAD, NOTE = "✓", "✗", "·"
 #: Hosts the tasks that need the internet use: web search, and the page one task reads.
-PROBES = ("https://api.tavily.com/", "https://example.com/")
+PROBES = ("https://en.wikipedia.org/", "https://example.com/")
 
 
 def results_dir() -> Path:

@@ -143,6 +143,7 @@ PROBES = (
     Ask("東京タワー", ("東京タワー",), language="ja"),
     Ask("Nachrichten Deutschland", ("Deutschland",), "news", language="de"),
     Ask("world news", (), "news"),
+    Ask("Lisbon weather", ("Lisbon", "weather"), "weather"),
 )
 
 
