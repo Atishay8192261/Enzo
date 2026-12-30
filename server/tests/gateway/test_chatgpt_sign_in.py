@@ -138,7 +138,6 @@ async def test_a_sign_out_openai_did_not_confirm_is_said_and_still_forgets(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
     caplog.set_level(logging.DEBUG)
     app, fake, _ = plan_app(database_url, tmp_path, monkeypatch)
     fake.revoke_replies = ["offline", 503, "offline"]

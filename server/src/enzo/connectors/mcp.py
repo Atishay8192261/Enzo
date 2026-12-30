@@ -46,6 +46,7 @@ from enzo.tools.registry import (
     Tool,
     ToolNotRunError,
 )
+from enzo.tries import passes
 
 log = logging.getLogger("enzo.connectors.mcp")
 
@@ -108,12 +109,15 @@ class ConnectorError(Exception):
         outside_words: bool = False,
         status: int | None = None,
         temporary: bool = False,
+        unsent: bool = False,
     ) -> None:
         super().__init__(message)
         #: The HTTP status it failed with, when the server gave one.
         self.status = status
         #: It may well work later as it is: the server is down, busy or out of reach.
         self.temporary = temporary
+        #: The same, and a change was surely not sent: Enzo may try it again by itself (ADR 0139).
+        self.unsent = unsent
         #: The message carries the server's own words: fenced as outside data (§12.4).
         self.outside_words = outside_words
         #: The server answered 401 and offers OAuth sign-in (ADR 0098).
@@ -268,9 +272,9 @@ def refusal(label: str, what: str, failure: HttpFailure, *, lost: bool = False) 
     code = f"(HTTP {failure.status})"
     if failure.status >= httpx2.codes.INTERNAL_SERVER_ERROR:
         why = f"{label} is having trouble right now {code}{said}"
-        return may_be_done(label, why) if lost else f"{why}. Try again in a few minutes"
+        return may_be_done(label, why) if lost else why
     if failure.status == httpx2.codes.TOO_MANY_REQUESTS:
-        return f"{label} refused the {what} {code}{said}. It is busy: try again in a few minutes"
+        return f"{label} is busy and refused the {what} {code}{said}"
     return f"{label} refused the {what} {code}{said}"
 
 
@@ -282,14 +286,6 @@ def may_be_done(label: str, why: str) -> str:
 def never_sent(exc: BaseException) -> bool:
     """No connection was ever made, so the service cannot have done anything."""
     return isinstance(leaf(exc), httpx2.ConnectError | httpx2.ConnectTimeout)
-
-
-def passes(status: int) -> bool:
-    """An HTTP error that waiting may end, with nothing to change here."""
-    return status >= httpx2.codes.INTERNAL_SERVER_ERROR or status in (
-        httpx2.codes.REQUEST_TIMEOUT,
-        httpx2.codes.TOO_MANY_REQUESTS,
-    )
 
 
 def leaf(exc: BaseException) -> BaseException:
@@ -308,13 +304,13 @@ def unreachable(label: str, exc: BaseException, *, lost: bool = False) -> str | 
         why = "did not answer in time" if slow else "was asked, but its answer got lost"
         return may_be_done(label, f"{label} {why}")
     if isinstance(found, httpx2.TimeoutException):
-        return f"{label} did not answer in time. Try again in a few minutes"
+        return f"{label} did not answer in time"
     if isinstance(found, httpx2.TransportError):
-        return f"Enzo could not reach {label}. Check your internet connection, then try again"
+        return f"Enzo could not reach {label}. The internet connection may be down"
     if "Unexpected content type" in str(found):
         return (
             f"{label} answered with a web page, not as a connector. It may be down, or the "
-            "network asks you to sign in first: try again in a few minutes"
+            "network asks you to sign in first"
         )
     return None
 
@@ -501,12 +497,13 @@ class McpConnector:
         confirmed: bool = False,
         changes: bool = False,
     ) -> McpResult:
-        """Run one server-side tool. One attempt: no retry, ever (§8.3). ``still_reads``: it runs
-        unasked as a read, so the server must still mark it read-only right now (ADR 0062).
-        ``confirmed``: the user said yes to a card for this exact call, so a question of the
-        server's that the card showed is answered "allow once". A question no card showed is
-        never answered: the server asks again (ConfirmationNeededError). ``changes``: it may
-        change something, so a lost answer is not a no."""
+        """Run one server-side tool, once: whether it runs again is decided where the step runs
+        (``tools.registry``, ADR 0139). ``still_reads``: it runs unasked as a read, so the server
+        must still mark it read-only right now (ADR 0062). ``confirmed``: the user said yes to a
+        card for this exact call, so a question of the server's that the card showed is answered
+        "allow once". A question no card showed is never answered: the server asks again
+        (ConfirmationNeededError). ``changes``: it may change something, so a lost answer is not
+        a no."""
         try:
             return await self._call(
                 name, arguments, still_reads=still_reads, confirmed=confirmed, changes=changes
@@ -533,7 +530,7 @@ class McpConnector:
         self._check_running()
         if self._ready is not None:
             await self._ready()
-        asked = self._asked.pop(_exact(name, arguments), None)
+        asked = self._asked.get(_exact(name, arguments))
         answer = asked if confirmed and asked is not None and asked.shown else None
         seen: list[HttpFailure] = []
         mark = _HTTP_FAILURES.set(seen)
@@ -544,10 +541,13 @@ class McpConnector:
                 # Raised only after the session closes: inside, it reaches here as a group.
                 if not still_reads or await _marked_read_only(client, name):
                     sent = changes
+                    self._asked.pop(_exact(name, arguments), None)
                     result = await self._send(client, name, arguments, answer)
         except Exception as exc:
             if result is None:
-                raise self._failed(exc, seen, name, arguments, sent=sent) from exc
+                failed = self._failed(exc, seen, name, arguments, sent=sent)
+                failed.unsent = failed.temporary and changes and not sent
+                raise failed from exc
             log.info("mcp session closed badly after its answer", extra={"tool": name})
         finally:
             _HTTP_FAILURES.reset(mark)

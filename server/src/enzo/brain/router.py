@@ -7,8 +7,10 @@ Rules this module enforces:
   providers and prompt caches stay warm;
 - the fallback is the next connected provider's brain of the same tier, never a weaker one when a
   same-tier brain exists;
+- a failure that may pass is tried again first, three times at most, waiting as long as the
+  provider asks (ADR 0139); a used-up plan limit is not;
 - only rate-limit, server, connection and timeout failures fall back, exactly once;
-- a stream only falls back before its first token, so the user never sees two half-answers;
+- both only before the first token: a reply that broke off goes on in the loop, which has its words;
 - every attempt, failed or not, becomes a ``CallRecord`` with tokens, latency and cost (or None);
 - a prompt with an image goes only to brains that can see it, each getting its own copy sized to
   its limits (ADR 0033); when none can, nothing is sent and the user is told why.
@@ -18,6 +20,7 @@ import asyncio
 import hashlib
 import logging
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -25,7 +28,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from enzo.brain.config import TIERS, BrainConfig, BrainsConfig, TaskKind, Tier
-from enzo.brain.errors import BrainError, ProviderServerError
+from enzo.brain.errors import NO_ANSWER, BrainError, ProviderServerError
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.models import (
     BrainResponse,
@@ -42,6 +45,7 @@ from enzo.brain.models import (
 )
 from enzo.brain.pricing import cost_usd
 from enzo.brain.provider import BrainProvider
+from enzo.tries import Tries
 
 if TYPE_CHECKING:
     from enzo.images.store import ImageStore
@@ -99,8 +103,9 @@ class RoutePlan:
     reason: str
 
 
-#: Outcomes of a call that no model answered.
-_NO_ANSWER = {"connection", "timeout", "server_error", "rate_limit"}
+#: No new try of a call starts this long after its first one: a reply may think for a minute or
+#: two before it breaks, but one that stayed silent to the end (5 minutes) is not asked again.
+TRY_FOR_S = 4 * 60.0
 #: What the user reads when a local model gave no answer (ADR 0137).
 LOCAL_AWAY = "Your local AI didn't answer. Start it or pick another model."
 #: Nearest tiers first when a provider has no brain in the asked tier: stronger before weaker.
@@ -156,12 +161,16 @@ class RoutedDone:
 class AllBrainsFailedError(Exception):
     """The primary and its fallback both failed. Lists what was tried (spec §1.3.4 step 3)."""
 
-    def __init__(self, attempts: Sequence[CallRecord]) -> None:
+    kind = "all_brains_failed"
+
+    def __init__(self, attempts: Sequence[CallRecord], last: BrainError) -> None:
         self.attempts = tuple(attempts)
-        tried = "; ".join(
+        self.passing = last.passing
+        tried = Counter(
             f"{a.brain} ({a.provider}/{a.model}): {a.outcome}: {a.error}" for a in self.attempts
         )
-        super().__init__(f"all brains failed: {tried}")
+        each = (f"{what} ({n} times)" if n > 1 else what for what, n in tried.items())
+        super().__init__(f"all brains failed: {'; '.join(each)}")
 
 
 class PromptOverBudgetError(Exception):
@@ -388,7 +397,7 @@ class Router:
         tried = [a for a in exc.attempts if isinstance(a, CallRecord)]
         if not tried or not all(self._config.brains[a.brain].local for a in tried):
             return None
-        if tried[-1].outcome not in _NO_ANSWER:
+        if tried[-1].outcome not in NO_ANSWER:
             return None
         return LOCAL_AWAY
 
@@ -576,8 +585,10 @@ class Router:
             task, override=override, affinity=affinity, vision=vision, provider=provider
         )
         attempts: list[CallRecord] = []
-        candidates = [plan.primary] + ([plan.fallback] if plan.fallback and fallback else [])
-        for number, name in enumerate(candidates, start=1):
+        others = [plan.fallback] if plan.fallback and fallback else []
+        name, tries = plan.primary, Tries(TRY_FOR_S)
+        while True:
+            number = len(attempts) + 1
             attempt = _Attempt(
                 name, label or task, number, plan.primary, self._clock(), time.perf_counter()
             )
@@ -616,16 +627,21 @@ class Router:
                 raise
             except BrainError as exc:
                 attempts.append(self._record_error(attempt, exc, first))
-                # Fall back once, only on transient failures, and never after text reached the user.
-                if exc.fallback_eligible and not emitted and number < len(candidates):
-                    log.warning(
-                        "fallback", extra={"from": name, "to": candidates[number], "kind": exc.kind}
-                    )
-                    continue
-                if number == 1:
-                    exc.attempts = tuple(attempts)
-                    raise
-                raise AllBrainsFailedError(attempts) from exc
+                wait = None
+                if not emitted:  # never after text reached the user
+                    wait = tries.again(exc.wait_s) if exc.passing else None
+                    if wait is None and exc.fallback_eligible and others:
+                        name, tries, wait = others.pop(), Tries(TRY_FOR_S), 0.0
+                if wait is None:
+                    if name == plan.primary:
+                        exc.attempts = tuple(attempts)
+                        raise
+                    raise AllBrainsFailedError(attempts, exc) from exc
+                log.warning(
+                    "brain.again",
+                    extra={"from": attempt.brain, "to": name, "kind": exc.kind, "wait": wait},
+                )
+            await asyncio.sleep(wait)
 
     async def attach(self, name: str, messages: Sequence[Message]) -> list[Message]:
         """The prompt with every image filled in as brain ``name`` takes it (its own size)."""

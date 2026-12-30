@@ -49,6 +49,12 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 
 @pytest.fixture(autouse=True)
+def _no_wait_between_tries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As many tries as in real use, without the waits (ADR 0139)."""
+    monkeypatch.setattr("enzo.tries.WAITS_S", (0.0, 0.0))
+
+
+@pytest.fixture(autouse=True)
 def _vault_secrets_forgotten() -> Iterator[None]:
     """A value one test stored in a vault is not redacted from a later test's log."""
     yield

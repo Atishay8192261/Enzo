@@ -213,7 +213,7 @@ async def test_a_failed_summary_falls_back_to_the_whole_chat_when_it_fits() -> N
     assert compacted[0].failed == "the model could not be reached"
     assert list(main_requests(fakes)[0].messages) == history  # it fit, so it went whole
     assert window.made == []
-    assert [c.outcome for c in out.brain_calls] == ["server_error", "ok"]  # both on record
+    assert [c.outcome for c in out.brain_calls] == ["server_error"] * 3 + ["ok"]  # all on record
 
 
 async def test_a_summary_the_model_did_not_write_is_a_failure_not_a_guess() -> None:
@@ -358,7 +358,7 @@ async def test_a_failed_summary_never_falls_back_to_another_provider() -> None:
         "the model could not be reached"
     ]
     assert fakes["other-1"].requests == []  # connected, same tier: still never asked
-    assert [c.brain for c in out.brain_calls if c.task == "compact"] == ["quick"]
+    assert {c.brain for c in out.brain_calls if c.task == "compact"} == {"quick"}
 
 
 async def test_a_summary_that_would_lose_a_correction_is_never_used(

@@ -23,6 +23,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
@@ -32,9 +33,18 @@ from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
-from enzo.brain.errors import BrainError
-from enzo.brain.models import BrainResponse, Message, TextDelta, TextPart, ToolCall, ToolSpec, looks
+from enzo.brain.errors import NO_ANSWER, BrainError
+from enzo.brain.models import (
+    BrainResponse,
+    Message,
+    TextDelta,
+    TextPart,
+    ToolCall,
+    ToolSpec,
+    looks,
+)
 from enzo.brain.router import (
+    TRY_FOR_S,
     AllBrainsFailedError,
     CallRecord,
     PromptOverBudgetError,
@@ -64,7 +74,9 @@ from enzo.tools.registry import (
     ToolRegistry,
     in_background,
     plain_words,
+    tried,
 )
+from enzo.tries import Tries
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +99,11 @@ type StopReason = Literal[
 
 #: What the brain hears when the user says no to a card.
 DECLINED = "The user declined this action. Do not retry it unasked."
+#: What it hears when its reply reached the length limit in the middle of a call.
+CUT_CALL = (
+    "Not run: your reply reached its length limit before this call was whole. Make the call "
+    "again, shorter or in parts."
+)
 ALREADY_DECLINED = (
     "Not asked again: the user already said no to this exact action in this turn. Do not ask "
     "again; tell the user what you could not do, or offer a different way."
@@ -189,6 +206,18 @@ class _Turn:
     refused: set[TaskKind] = field(default_factory=set)
     #: The last call only found that out: ask again.
     again: bool = False
+    #: The words of a reply that broke off: the next call goes on from there (ADR 0139).
+    begun: str = ""
+    #: The tries of that reply, and how long the next one waits.
+    tries: Tries | None = None
+    wait_s: float = 0.0
+
+    def goes_on(self) -> bool:
+        """Whether a reply that broke off gets another try; the next call waits for it."""
+        self.tries = self.tries or Tries(TRY_FOR_S)
+        wait = self.tries.again()
+        self.wait_s = wait or 0.0
+        return wait is not None
 
     def progress(self) -> Progress:
         return Progress(tuple(self.messages), tuple(self.brain_calls), tuple(self.tool_outcomes))
@@ -289,9 +318,15 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
                 _gate(offered, c, privacy, turn.messages, declined, outside=outside)
                 for c in unanswered
             )
-            gates = dict(
-                zip((c.id for c in unanswered), await asyncio.gather(*checks), strict=True)
-            )
+            try:
+                async with _stoppable(stop):
+                    found = await asyncio.gather(*checks)
+            except _StoppedError:
+                never = (registry.not_executed(c, "not_run", NEVER_STARTED) for c in unanswered)
+                turn.messages.append(Message.tool(*(o.result for o in never)))
+                yield turn.done("cancelled", "Stopped at your request.")
+                return
+            gates = dict(zip((c.id for c in unanswered), found, strict=True))
             # The one place where a saved yes becomes a step that runs, right before it does. A yes
             # that no longer counts (too old by now) is left out here, and its card asks again.
             known = {
@@ -332,7 +367,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
             for ending in _ending(ask, turn, halt):
                 yield ending
             return
-        if steer is not None and turn.steps:
+        if steer is not None and turn.steps and not turn.begun:
             turn.messages.extend(await steer(turn.progress()))
         async for event in _ask_brain(ask, turn, stop):
             yield event
@@ -437,19 +472,21 @@ def _halt(
     turn: _Turn, stop: asyncio.Event | None, max_steps: int, registry: ToolRegistry
 ) -> TurnDone | None:
     if stop is not None and stop.is_set():
+        _keep_partial(turn, ())
         return turn.done("cancelled", "Stopped at your request.")
     if turn.steps >= max_steps:
+        _keep_partial(turn, ())
         return turn.done("max_steps", _max_steps_report(turn, registry))
     return None
 
 
-async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
+async def _ask_brain(
     ask: _Ask, turn: _Turn, stop: asyncio.Event | None
 ) -> AsyncIterator[TextDelta | Compacted | TurnDone]:
     """Stream one brain reply into the turn; a failure ends the turn with an honest report.
 
-    What already streamed is never thrown away: if the reply breaks off (lost connection, Stop),
-    the part the user saw is kept in the conversation (#46).
+    What already streamed is never thrown away: a reply that breaks off goes on from there, and
+    what the user saw stays in the conversation, also after Stop (#46, ADR 0139).
     """
     ask = ask.auto(turn)
     routed = None
@@ -457,6 +494,8 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
     sent: list[Message] = turn.messages
     try:
         async with _stoppable(stop):
+            await asyncio.sleep(turn.wait_s)
+            turn.wait_s = 0.0
             _, everything = ask.offer(turn.messages)
             fit = await ask.fit(turn.messages, everything)
             turn.brain_calls.extend(fit.calls)
@@ -465,6 +504,8 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
             sent = fit.messages
             # Loads a summary replaced are dropped with it: the prompt is rebuilt then anyway.
             turn.offered, specs = ask.offer(sent)
+            if turn.begun:
+                sent = [*sent, Message.assistant(turn.begun), GO_ON]
             async for event in ask.router.stream(
                 ask.task,
                 with_references(sent),
@@ -486,33 +527,44 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
         yield turn.done("cancelled", "Stopped at your request.")
         return
     except (PromptOverBudgetError, ContextOverflowError) as exc:
+        _keep_partial(turn, partial)
         for stopped in _over_budget(turn, exc):
             yield stopped
         return
     except (BrainError, AllBrainsFailedError) as exc:
-        turn.brain_calls.extend(a for a in exc.attempts if isinstance(a, CallRecord))
-        kind = exc.kind if isinstance(exc, BrainError) else "all_brains_failed"
-        if not partial and _go_back(ask, turn, exc):
-            return
-        if _keep_partial(turn, partial):
-            text = (
-                f"The reply was cut off ({_why(exc)}). "
-                "The part above is kept; send again to continue."
-            )
-        else:
-            text = ask.router.no_answer(exc) or f"I could not get an answer: {exc}"
-        yield turn.done("brain_failure", text, failure=kind)
+        if (failed := _no_reply(ask, turn, exc, partial)) is not None:
+            yield failed
         return
     if routed is None:  # router.stream always ends in RoutedDone or raises; guard regardless
         yield turn.done("brain_failure", "I could not get an answer: no response.")
         return
     turn.steps += 1
     turn.brain_calls.extend(routed.attempts)
-    turn.messages.append(routed.response.message)
+    turn.last = _whole(turn, routed.response)
+    turn.messages.append(turn.last.message)
     brain_var.set(routed.brain)  # the steps it asks for are its (an image's provenance)
-    turn.last = routed.response
     if ask.window is not None:  # the exact size of what was sent: sharper estimates next time
         ask.window.learn(routed.brain, sent, specs, routed.response.usage.input_tokens)
+
+
+def _no_reply(
+    ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError, partial: Sequence[str]
+) -> TurnDone | None:
+    """A call that ended without a whole reply. None: the turn goes on, by the model before it or
+    from the words that came (ADR 0139)."""
+    turn.brain_calls.extend(a for a in exc.attempts if isinstance(a, CallRecord))
+    if not partial and _go_back(ask, turn, exc):
+        return None
+    if partial and exc.passing and turn.goes_on():
+        log.warning("reply.goes_on", extra={"kind": exc.kind, "wait": turn.wait_s})
+        turn.begun += "".join(partial)
+        turn.again = True
+        return None
+    if _keep_partial(turn, partial):
+        text = f"The reply broke off ({_why(exc)}), and Enzo could not go on with it."
+    else:
+        text = ask.router.no_answer(exc) or f"I could not get an answer: {exc}"
+    return turn.done("brain_failure", text, failure=exc.kind)
 
 
 def _over_budget(
@@ -569,9 +621,29 @@ async def _expire_when_set(stop: asyncio.Event, deadline: asyncio.Timeout) -> No
     deadline.reschedule(asyncio.get_running_loop().time())
 
 
+#: Sent after the words of a reply that broke off, for one call; the chat never holds it.
+GO_ON = Message.user(
+    "[From Enzo. The user did not write this and does not see it.]\n"
+    "Your reply above broke off after its last character. Go on from exactly there, so that both "
+    "read as one text: repeat nothing, and say nothing about the break."
+)
+
+
+def _whole(turn: _Turn, response: BrainResponse) -> BrainResponse:
+    """The reply with the words it began with before it broke off, as one message. The model's own
+    record of it holds only the second part, so it is left out, as for a reply of another model."""
+    if not turn.begun:
+        return response
+    words = TextPart(text=turn.begun + response.text)
+    message = Message(role="assistant", parts=(words, *response.tool_calls))
+    turn.begun = ""
+    return response.model_copy(update={"message": message})
+
+
 def _keep_partial(turn: _Turn, partial: Sequence[str]) -> bool:
     """Keep the words that already reached the user as an assistant message. True if any."""
-    text = "".join(partial)
+    text = turn.begun + "".join(partial)
+    turn.begun = ""
     if not text.strip():
         return False
     turn.messages.append(Message.assistant(text))
@@ -603,7 +675,7 @@ def _ending(ask: _Ask, turn: _Turn, done: TurnDone) -> list[TextDelta | TurnDone
     return [TextDelta(text=added), turn.done(stop, text + added)]
 
 
-_GO_BACK = {"bad_request", "auth", "rate_limit", "server_error", "connection", "timeout"}
+_GO_BACK = NO_ANSWER | {"bad_request", "auth"}
 
 
 def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> bool:
@@ -619,11 +691,25 @@ def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> 
 
 
 def _why(exc: BrainError | AllBrainsFailedError) -> str:
-    kind = exc.kind if isinstance(exc, BrainError) else "all_brains_failed"
     return {
         "connection": "lost the connection to the model",
         "timeout": "the model stopped answering",
-    }.get(kind, str(exc))
+    }.get(exc.kind, str(exc))
+
+
+def _judge_cut(turn: _Turn, registry: ToolRegistry, response: BrainResponse) -> TurnDone | None:
+    """A reply that reached its length limit goes on, a few times at most (ADR 0139)."""
+    if response.tool_calls:
+        # A cut-off tool input can parse as a valid but wrong call: never run it. Answer each
+        # call so the history stays consistent and a resume does not run it either.
+        outcomes = [registry.not_executed(c, "not_run", CUT_CALL) for c in response.tool_calls]
+        turn.messages.append(Message.tool(*(o.result for o in outcomes)))
+        if turn.goes_on():
+            return None
+    elif response.text.strip() and turn.goes_on():
+        turn.begun = turn.messages.pop().text
+        return None
+    return turn.done("truncated", response.text or "The reply was cut off (output limit).")
 
 
 def _judge_reply(turn: _Turn, registry: ToolRegistry) -> TurnDone | None:
@@ -637,15 +723,8 @@ def _judge_reply(turn: _Turn, registry: ToolRegistry) -> TurnDone | None:
     if response.stop_reason == "refusal":
         return turn.done("refusal", response.text or "The model declined this request.")
     if response.stop_reason == "max_tokens":
-        # A cut-off tool input can parse as a valid but wrong call: never run it. Answer each
-        # call so the history stays consistent and a resume does not run it either.
-        if response.tool_calls:
-            outcomes = [
-                registry.not_executed(c, "not_run", "Not run: the reply was cut off.")
-                for c in response.tool_calls
-            ]
-            turn.messages.append(Message.tool(*(o.result for o in outcomes)))
-        return turn.done("truncated", response.text or "The reply was cut off (output limit).")
+        return _judge_cut(turn, registry, response)
+    turn.tries = None
     if not response.tool_calls:
         return turn.done("final_answer", response.text)
     return None
@@ -748,8 +827,13 @@ async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
-            async with asyncio.timeout(tool.timeout_s):
-                prepared = await tool.prepare(args)
+            prepared = await tried(
+                partial(tool.prepare, args),
+                name=call.name,
+                timeout_s=tool.timeout_s,
+                reads=True,  # it only looks up what the card shows
+                tries=Tries(),
+            )
         except Exception as exc:  # a lookup failed: nothing is asked and nothing runs
             return _Gate(None, call, error=f"{type(exc).__name__}: {exc}")
         args, detail, summary = prepared.args, prepared.detail, prepared.summary

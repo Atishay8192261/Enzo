@@ -6,6 +6,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass
 
+from enzo import tries
 from enzo.brain.errors import BrainError
 from enzo.brain.models import (
     BrainResponse,
@@ -40,7 +41,8 @@ def estimate_tokens(text: str) -> int:
 
 
 class ScriptedBrain:
-    """Replays scripted replies (messages, full responses or errors) in order; records calls."""
+    """Replays scripted replies (messages, full responses or errors) in order; records calls. One
+    error stands for a call that fails however often it is tried (ADR 0139)."""
 
     def __init__(
         self,
@@ -55,6 +57,7 @@ class ScriptedBrain:
         self._model = model
         self._tool_search = tool_search
         self.calls: list[RecordedCall] = []
+        self._raised = 0
 
     @property
     def provider(self) -> str:
@@ -91,6 +94,11 @@ class ScriptedBrain:
             raise ScriptExhaustedError(msg)
         step = self._script.popleft()
         if isinstance(step, BrainError):
+            self._raised += 1
+            if step.passing and self._raised <= len(tries.WAITS_S):
+                self._script.appendleft(step)  # it lasts through all tries of its call
+            else:
+                self._raised = 0
             raise step
         if isinstance(step, BrainResponse):
             return step

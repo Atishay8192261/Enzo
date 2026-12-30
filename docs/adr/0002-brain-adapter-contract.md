@@ -13,7 +13,7 @@ provider behaviour the canonical layer must absorb.
 
 | # | Decision | Why (evidence) |
 |---|---|---|
-| 1 | Adapters disable SDK retries (`max_retries=0`). | The Anthropic SDK retries 429/5xx twice by default. Spec §1.3.4 / §8.3 forbid retry loops; the router owns the single fallback. A test asserts exactly one HTTP attempt per failure. |
+| 1 | Adapters disable SDK retries (`max_retries=0`). | Changed by ADR 0139: the router itself tries again, on record. The SDKs' own unseen retries stay off, and a test still asserts one HTTP attempt per call of an adapter. |
 | 2 | Assistant messages carry a `NativePart` holding the provider's raw output, replayed unchanged to the same provider and ignored by others. | Claude's thinking blocks must be sent back exactly in a tool loop. The payload uses `model_dump(mode="json", exclude_unset=True)`, verified byte-identical to what the SDK sends for `response.content`. |
 | 3 | Canonical `Usage.input_tokens` is the whole prompt; cache read/write are subsets. | Providers disagree (Anthropic reports uncached input only). One definition keeps cost accounting comparable across brains. |
 | 4 | `Capabilities.forced_tool_choice` is explicit; `tool_call()` uses `auto` when forcing is unavailable. | Forced `tool_choice` returns 400 on current Claude models (Opus 5.5, Sonnet 5.5). Enzo must not claim a capability a brain lacks (§1.3.2). |

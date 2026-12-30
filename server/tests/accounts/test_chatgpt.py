@@ -323,12 +323,6 @@ async def test_an_outage_while_renewing_keeps_the_sign_in(tmp_path: Path) -> Non
     assert await sign_in.access_token()  # and it renews once OpenAI is back
 
 
-@pytest.fixture
-def no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
-
-
-@pytest.mark.usefixtures("no_backoff")
 @pytest.mark.parametrize(
     ("replies", "expected", "tries"),
     [

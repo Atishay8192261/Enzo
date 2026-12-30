@@ -26,6 +26,7 @@ from openai.types.responses import (
     ResponseTextDeltaEvent,
 )
 
+from enzo.brain.adapters.asked_wait import with_wait
 from enzo.brain.adapters.call_ids import CallIds
 from enzo.brain.errors import (
     AuthError,
@@ -36,6 +37,7 @@ from enzo.brain.errors import (
     ProviderTimeoutError,
     RateLimitError,
     UnsupportedCapabilityError,
+    UsedUpError,
 )
 from enzo.brain.models import (
     BrainResponse,
@@ -63,20 +65,22 @@ log = logging.getLogger(__name__)
 PROVIDER = "openai"
 #: A ChatGPT plan sign-in takes function tools only inside a namespace (OpenAI's SIWC docs).
 NAMESPACE = "enzo"
+#: The code of a key with no credit left.
+USED_UP = "insufficient_quota"
 USAGE_URL = "https://chatgpt.com/settings/usage"
 #: ChatGPT plan errors, in words a user can act on (developers.openai.com/siwc, read 2026-11-18).
 PLAN_LIMIT = (
     "Your ChatGPT plan's usage limit for Enzo is reached. Review or raise it at " + USAGE_URL
 )
 _PLAN_ERRORS: dict[str, tuple[type[BrainError], str]] = {
-    "subscription_sharing_usage_limit_exceeded": (RateLimitError, PLAN_LIMIT),
+    "subscription_sharing_usage_limit_exceeded": (UsedUpError, PLAN_LIMIT),
     "subscription_sharing_usage_unavailable": (
         ProviderServerError,
-        "ChatGPT could not check your plan's usage right now. Try again shortly.",
+        "ChatGPT could not check your plan's usage right now.",
     ),
     "subscription_sharing_user_unavailable": (
         ProviderServerError,
-        "ChatGPT could not look up your account right now. Try again shortly.",
+        "ChatGPT could not look up your account right now.",
     ),
     "subscription_sharing_user_not_eligible": (
         AuthError,
@@ -107,7 +111,7 @@ class OpenAIBrain:
         tool_search: bool = False,
         late_tools: bool = False,
     ) -> None:
-        # The SDK retries 429/5xx by default; Enzo never retries around a failure (ADR 0002).
+        # The SDK retries 429/5xx by default, unseen; the router does it, on record (ADR 0139).
         self._client = (client or openai.AsyncOpenAI()).with_options(max_retries=0)
         self._model = model
         self._reasoning_effort = reasoning_effort
@@ -204,7 +208,7 @@ class OpenAIBrain:
                         final = event.response
                     elif isinstance(event, ResponseErrorEvent):
                         msg = f"stream error {event.code}: {event.message}"
-                        raise ProviderServerError(msg, provider=self._provider, model=self._model)
+                        raise _inside(event.code)(msg, provider=self._provider, model=self._model)
         if final is None:
             msg = "stream ended without a terminal response event"
             raise ProviderServerError(msg, provider=self._provider, model=self._model)
@@ -219,7 +223,8 @@ class OpenAIBrain:
                 raise kind(message, provider=self._provider, model=self._model)
             detail = f"{error.code}: {error.message}" if error else "no error details"
             msg = f"response failed ({detail})"
-            raise ProviderServerError(msg, provider=self._provider, model=self._model)
+            failure = _inside(error.code if error else None)
+            raise failure(msg, provider=self._provider, model=self._model)
         latency_ms = (time.perf_counter() - started) * 1000
         response = from_wire(final, latency_ms, self._provider, search=self._search(tools))
         if self._plan:
@@ -671,7 +676,20 @@ def mapped_errors(provider: str, model: str, *, plan: bool = False) -> Iterator[
     except openai.APIStatusError as exc:
         raise status_error(exc, ctx, plan=plan) from exc
     except openai.APIError as exc:  # an error event inside a 200 stream: a code, no HTTP status
-        raise ((_worded(exc, ctx) if plan else None) or BrainError(str(exc), **ctx)) from exc
+        raise (
+            (_worded(exc, ctx) if plan else None) or _inside(exc.code, exc.type)(str(exc), **ctx)
+        ) from exc
+
+
+def _inside(code: object, kind: object = None) -> type[BrainError]:
+    """What an error inside a reply that had begun is, by its code: there is no HTTP status."""
+    if code == USED_UP:
+        return UsedUpError
+    if code == "rate_limit_exceeded":
+        return RateLimitError
+    if code in ("context_length_exceeded", "invalid_prompt") or kind == "invalid_request_error":
+        return BadRequestError
+    return ProviderServerError
 
 
 def status_error(exc: openai.APIStatusError, ctx: dict[str, str], *, plan: bool) -> BrainError:
@@ -680,11 +698,12 @@ def status_error(exc: openai.APIStatusError, ctx: dict[str, str], *, plan: bool)
     if plan and (worded := _plan_error(exc, ctx)) is not None:
         return worded
     if isinstance(exc, openai.RateLimitError):
-        return RateLimitError(str(exc), **ctx)
+        kind = UsedUpError if exc.code == USED_UP else RateLimitError
+        return with_wait(kind(str(exc), **ctx), exc.response.headers)
     if isinstance(exc, openai.AuthenticationError | openai.PermissionDeniedError):
         return AuthError(str(exc), **ctx)
     if exc.status_code >= 500:
-        return ProviderServerError(str(exc), **ctx)
+        return with_wait(ProviderServerError(str(exc), **ctx), exc.response.headers)
     if exc.status_code == 402:  # billing problem: the account cannot use it
         return AuthError(str(exc), **ctx)
     return BadRequestError(str(exc), **ctx)

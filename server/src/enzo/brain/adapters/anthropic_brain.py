@@ -9,6 +9,7 @@ from typing import Any, Literal
 import anthropic
 from anthropic.types import Message as WireMessage
 
+from enzo.brain.adapters.asked_wait import with_wait
 from enzo.brain.adapters.call_ids import CallIds
 from enzo.brain.errors import (
     AuthError,
@@ -66,8 +67,8 @@ class AnthropicBrain:
         prompt_caching: bool = True,
         tool_search: bool = False,
     ) -> None:
-        # The SDK retries 429/5xx twice by default. Enzo never retries around a failure; the router
-        # decides on one recorded fallback instead (spec §1.3.4, §8.3).
+        # The SDK retries 429/5xx twice by default, unseen. The router does it instead, and records
+        # every try (ADR 0139).
         self._client = (client or anthropic.AsyncAnthropic()).with_options(max_retries=0)
         self._model = model
         self._effort = effort
@@ -367,6 +368,14 @@ def from_wire(message: WireMessage, latency_ms: float) -> BrainResponse:
     )
 
 
+_INSIDE: dict[str, type[BrainError]] = {
+    "overloaded_error": ProviderServerError,
+    "api_error": ProviderServerError,
+    "timeout_error": ProviderServerError,
+    "rate_limit_error": RateLimitError,
+}
+
+
 @contextmanager
 def mapped_errors(model: str) -> Iterator[None]:
     """Map every SDK failure onto one canonical error. Most specific first."""
@@ -378,12 +387,15 @@ def mapped_errors(model: str) -> Iterator[None]:
     except anthropic.APIConnectionError as exc:
         raise ProviderConnectionError(str(exc), **ctx) from exc
     except anthropic.RateLimitError as exc:
-        raise RateLimitError(str(exc), **ctx) from exc
+        raise with_wait(RateLimitError(str(exc), **ctx), exc.response.headers) from exc
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
         raise AuthError(str(exc), **ctx) from exc
     except anthropic.APIStatusError as exc:
         if exc.status_code >= 500:
-            raise ProviderServerError(str(exc), **ctx) from exc
+            raise with_wait(ProviderServerError(str(exc), **ctx), exc.response.headers) from exc
+        # An error inside a reply that had begun comes with status 200: its type tells.
+        if (kind := _INSIDE.get(str(exc.type))) is not None:
+            raise kind(str(exc), **ctx) from exc
         if exc.status_code == 402:  # billing problem: the account cannot use it
             raise AuthError(str(exc), **ctx) from exc
         raise BadRequestError(str(exc), **ctx) from exc

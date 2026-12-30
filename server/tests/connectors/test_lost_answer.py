@@ -56,15 +56,17 @@ NOT_DONE: dict[str, Fault] = {
 
 
 class Wire(httpx2.AsyncBaseTransport):
-    """The real way to the server; ``fault`` replaces what a tool call gets back."""
+    """The real way to the server; ``fault`` replaces what a request with ``on`` in it gets
+    back, while there are ``left`` of them."""
 
-    def __init__(self, fault: Fault, *, arrives: bool) -> None:
+    def __init__(self, fault: Fault, left: list[None], *, arrives: bool, on: bytes) -> None:
         self._real = httpx2.AsyncHTTPTransport()
-        self._fault, self._arrives = fault, arrives
+        self._fault, self._left, self._arrives, self._on = fault, left, arrives, on
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        if b'"tools/call"' not in await request.aread():
+        if self._on not in await request.aread() or not self._left:
             return await self._real.handle_async_request(request)
+        self._left.pop()
         if self._arrives:
             await (await self._real.handle_async_request(request)).aread()
         return self._fault(request)
@@ -74,14 +76,20 @@ class Wire(httpx2.AsyncBaseTransport):
 
 
 @asynccontextmanager
-async def notes(fault: Fault, *, arrives: bool) -> AsyncIterator[tuple[ToolRegistry, Notes]]:
+async def notes(
+    fault: Fault, *, arrives: bool, times: int = 99, on: bytes = b'"tools/call"'
+) -> AsyncIterator[tuple[ToolRegistry, Notes]]:
     state = Notes()
+    left: list[None] = []
+
+    def client() -> Client:
+        return Client(http_transport(url, {}, transport=Wire(fault, left, arrives=arrives, on=on)))
+
     async with http_notes(state) as url:
-        connector = McpConnector(
-            McpServer(name="notes", label="Notes"),
-            lambda: Client(http_transport(url, {}, transport=Wire(fault, arrives=arrives))),
-        )
-        yield ToolRegistry(await connector.tools()), state
+        connector = McpConnector(McpServer(name="notes", label="Notes"), client)
+        registry = ToolRegistry(await connector.tools())
+        left.extend([None] * times)
+        yield registry, state
 
 
 async def ran(registry: ToolRegistry, name: str, **args: Any) -> ToolResult:
@@ -126,11 +134,42 @@ async def test_an_answer_that_came_counts_though_the_goodbye_failed() -> None:
     assert "Added" in result.text
 
 
-async def test_a_read_that_got_lost_can_simply_be_tried_again() -> None:
-    async with notes(LOST["too slow"], arrives=True) as (registry, _):
+@pytest.mark.parametrize("why", LOST)
+async def test_a_read_whose_answer_got_lost_is_done_again_by_itself(why: str) -> None:
+    async with notes(LOST[why], arrives=True, times=2) as (registry, state):
         result = await ran(registry, "notes_search_notes", query="pasta")
-    assert "Try again in a few minutes" in result.content
+    assert "Buy basil." in result.content
+    assert state.searched == ["pasta"] * 3
+
+
+async def test_a_read_nobody_answers_ends_after_three_tries() -> None:
+    async with notes(LOST["too slow"], arrives=True) as (registry, state):
+        result = await ran(registry, "notes_search_notes", query="pasta")
+    assert state.searched == ["pasta"] * 3
+    assert "Notes did not answer in time (Enzo tried 3 times" in result.content
     assert MAY not in result.content
+
+
+@pytest.mark.parametrize("why", ["refused", "busy"])
+async def test_a_service_that_says_no_or_slow_down_is_asked_once(why: str) -> None:
+    asked = []
+
+    def says(request: httpx2.Request) -> httpx2.Response:
+        asked.append(why)
+        return NOT_DONE[why](request)
+
+    async with notes(says, arrives=False) as (registry, _):
+        result = await ran(registry, "notes_search_notes", query="pasta")
+    assert result.is_error
+    assert asked == [why]
+
+
+async def test_a_change_goes_out_once_the_connection_is_back() -> None:
+    """Offline before anything was sent: the yes is still good, and nothing can happen twice."""
+    async with notes(drops(httpx2.ConnectError), arrives=False, times=2, on=b"") as (reg, state):
+        result = await ran(reg, "notes_add_note", title="Rent", body="Pay it")
+    assert "Added" in result.content
+    assert state.added == [("Rent", "Pay it")]
 
 
 @pytest.mark.parametrize("why", ["too slow", "wifi gone", "a proxy's 502"])

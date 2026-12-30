@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from enzo import tries
 from enzo.brain.config import BrainsConfig
 from enzo.brain.errors import BrainError
 from enzo.brain.models import (
@@ -83,6 +84,15 @@ class RuleBrain:
     script: list[Message] = field(default_factory=list)
     requests: list[Request] = field(default_factory=list)
     counted: int = 0
+    failed: int = 0
+
+    def _failing(self, errors: list[BrainError]) -> BrainError:
+        """The next error, for all tries of one call (ADR 0139)."""
+        self.failed += 1
+        if errors[0].passing and self.failed <= len(tries.WAITS_S):
+            return errors[0]
+        self.failed = 0
+        return errors.pop(0)
 
     @property
     def capabilities(self) -> Capabilities:
@@ -105,10 +115,10 @@ class RuleBrain:
         request = Request(tuple(messages), tuple(tools), max_output_tokens)
         self.requests.append(request)
         if self.fails:
-            raise self.fails.pop(0)
+            raise self._failing(self.fails)
         if request.summarizing:
             if self.summary_errors:
-                raise self.summary_errors.pop(0)
+                raise self._failing(self.summary_errors)
             reply = (
                 Message.assistant("Here is a summary.")
                 if self.refuses_summary

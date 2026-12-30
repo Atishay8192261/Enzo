@@ -14,6 +14,7 @@ import uuid
 
 from enzo.agent.loop import TurnDone, TurnOutcome
 from enzo.agent.service import ConversationService, TurnFailed, TurnInProgressError, TurnMeta
+from enzo.brain.errors import NO_ANSWER
 from enzo.context import job_var
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.notify import TASK_TITLE, Notify, silent
@@ -37,15 +38,7 @@ FAILED_STOPS = {"brain_failure", "refusal", "over_budget", "truncated", "max_ste
 
 #: Why no model answered, when it says nothing about the task: the internet, the provider, a used-up
 #: limit, or the sign-in (``TurnOutcome.failure``). The task goes on once a model answers again.
-OUTAGES = {
-    "connection",
-    "timeout",
-    "server_error",
-    "rate_limit",
-    "all_brains_failed",
-    "auth",
-    "not_connected",
-}
+OUTAGES = NO_ANSWER | {"all_brains_failed", "auth", "not_connected"}
 
 
 class TaskRunner:

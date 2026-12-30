@@ -15,8 +15,17 @@ from enzo.agent.history import (
     open_calls,
     repair,
 )
-from enzo.agent.loop import TurnDone, run_turn
-from enzo.brain import Message, ProviderConnectionError, TextDelta, ToolCall, ToolResult, ToolSpec
+from enzo.agent.loop import GO_ON, AgentEvent, TurnDone, TurnOutcome, run_turn
+from enzo.brain import (
+    BrainResponse,
+    Message,
+    ProviderConnectionError,
+    TextDelta,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+    Usage,
+)
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import StreamEvent, ToolChoice
 from enzo.brain.router import InMemoryLedger
@@ -73,8 +82,19 @@ async def test_stop_ends_a_step_that_is_still_running() -> None:
     check_history(done.outcome.messages)
 
 
+async def last(events: AsyncIterator[AgentEvent]) -> TurnOutcome:
+    async for event in events:
+        if isinstance(event, TurnDone):
+            return event.outcome
+    raise AssertionError
+
+
 class CutOff(ScriptedBrain):
-    """Streams half a reply, then the connection drops."""
+    """Streams half a reply, then the connection drops; so do the next ``times``."""
+
+    def __init__(self, script: Sequence[Message], times: int = 99) -> None:
+        super().__init__(script)
+        self.left = times
 
     async def stream(
         self,
@@ -84,9 +104,61 @@ class CutOff(ScriptedBrain):
         tool_choice: ToolChoice = "auto",
         max_output_tokens: int,
     ) -> AsyncIterator[StreamEvent]:
-        yield TextDelta(text="The robot picked up ")
-        yield TextDelta(text="a whisk")
-        raise ProviderConnectionError("Connection error.", provider="fake", model="m")
+        if self.left:
+            self.left -= 1
+            yield TextDelta(text="The robot picked up ")
+            yield TextDelta(text="a whisk")
+            raise ProviderConnectionError("Connection error.", provider="fake", model="m")
+        async for event in super().stream(
+            messages, tools=tools, tool_choice=tool_choice, max_output_tokens=max_output_tokens
+        ):
+            yield event
+
+
+async def test_a_reply_that_breaks_off_goes_on_from_there_by_itself() -> None:
+    brain = CutOff([Message.assistant(" and began.")], times=1)
+    events = [e async for e in run_turn(make_router(brain), t.registry(), USER)]
+    done = events[-1]
+    assert isinstance(done, TurnDone)
+    out = done.outcome
+    whole = "The robot picked up a whisk and began."
+    assert (out.stop, out.text) == ("final_answer", whole)
+    # What the user watched and what the chat keeps are one text; Enzo's note is in neither.
+    assert out.messages == (*USER, Message.assistant(whole))
+    assert [c.outcome for c in out.brain_calls] == ["connection", "ok"]
+    (asked,) = brain.calls
+    assert asked.messages == (*USER, Message.assistant("The robot picked up a whisk"), GO_ON)
+
+
+async def test_a_reply_at_its_length_limit_goes_on_a_few_times_at_most() -> None:
+    def part(text: str) -> BrainResponse:
+        return BrainResponse(
+            provider="fake",
+            model="m",
+            message=Message.assistant(text),
+            stop_reason="max_tokens",
+            usage=Usage(input_tokens=1, output_tokens=1),
+            latency_ms=0.0,
+        )
+
+    brain = ScriptedBrain([part("One, "), part("two, "), Message.assistant("three.")])
+    out = await last(run_turn(make_router(brain), t.registry(), USER))
+    assert (out.stop, out.text) == ("final_answer", "One, two, three.")
+    assert out.messages == (*USER, Message.assistant("One, two, three."))
+    out = await last(run_turn(make_router(ScriptedBrain([part("x")] * 9)), t.registry(), USER))
+    assert (out.stop, out.text) == ("truncated", "xxx")
+
+
+async def test_stop_ends_the_wait_before_a_reply_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("enzo.tries.WAITS_S", (30.0, 30.0))
+    stop = asyncio.Event()
+    async with asyncio.timeout(5):
+        async for event in run_turn(make_router(CutOff([])), t.registry(), USER, stop=stop):
+            if isinstance(event, TextDelta) and event.text == "a whisk":
+                asyncio.get_running_loop().call_later(0.05, stop.set)
+    assert isinstance(event, TurnDone)
+    assert event.outcome.stop == "cancelled"
+    assert event.outcome.messages == (*USER, Message.assistant("The robot picked up a whisk"))
 
 
 async def test_a_reply_cut_off_mid_stream_keeps_what_the_user_saw() -> None:
@@ -96,10 +168,9 @@ async def test_a_reply_cut_off_mid_stream_keeps_what_the_user_saw() -> None:
     out = done.outcome
     assert (out.stop, out.failure) == ("brain_failure", "connection")
     assert out.text == (
-        "The reply was cut off (lost the connection to the model). "
-        "The part above is kept; send again to continue."
+        "The reply broke off (lost the connection to the model), and Enzo could not go on with it."
     )
-    assert out.messages[-1] == Message.assistant("The robot picked up a whisk")  # saved
+    assert out.messages[-1] == Message.assistant("The robot picked up a whisk" * 3)  # saved
     check_history(out.messages)
 
 
