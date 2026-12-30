@@ -16,6 +16,7 @@ from enzo.agent.loop import (
 from enzo.brain import (
     BrainResponse,
     Message,
+    NativePart,
     RateLimitError,
     TextDelta,
     TextPart,
@@ -311,3 +312,48 @@ async def test_an_interrupted_turn_resumes_without_asking_again() -> None:
     assert t.ran == [("step", "pending")]
     assert out.stop == "final_answer"
     assert len(brain.calls) == 1  # the earlier plan was not re-requested
+
+
+#: What a reasoning model sends when it only thinks: no words, no call.
+ONLY_THOUGHT = Message(
+    role="assistant",
+    parts=(NativePart(provider="fake", payload={"thinking": "I will set the reminder."}),),
+)
+
+
+async def test_an_answer_with_no_words_and_no_step_is_asked_for_once_more() -> None:
+    brain = ScriptedBrain([ONLY_THOUGHT, Message.assistant("done")])
+    events, out = await run(brain, t.registry())
+    assert (out.stop, out.text) == ("final_answer", "done")
+    assert [e.text for e in events if isinstance(e, TextDelta)] == ["done"]
+    # The empty message is not kept: providers refuse thinking that nothing follows.
+    assert brain.calls[1].messages == brain.calls[0].messages
+    assert ONLY_THOUGHT not in out.messages
+    assert len(out.brain_calls) == 2  # both are paid for
+
+
+async def test_a_second_empty_answer_says_so_and_never_loops() -> None:
+    brain = ScriptedBrain([ONLY_THOUGHT, Message.assistant("  \n"), Message.assistant("late")])
+    _, out = await run(brain, t.registry())
+    assert (out.stop, out.failure) == ("brain_failure", "no_answer")
+    assert out.text == "The model gave an empty answer twice, so nothing was done. Try again."
+    assert len(brain.calls) == 2
+    assert list(out.messages) == USER
+
+
+async def test_no_words_after_a_step_is_an_end_as_before() -> None:
+    brain = ScriptedBrain([calls(call("step", "1")), ONLY_THOUGHT])
+    _, out = await run(brain, t.registry())
+    assert (out.stop, out.text) == ("final_answer", "")
+    assert len(brain.calls) == 2
+
+
+async def test_an_empty_answer_after_a_restart_never_says_nothing_was_done() -> None:
+    """The steps before the restart are only in the history."""
+    before = [
+        *USER,
+        calls(call("step", "1")),
+        Message.tool(ToolResult(call_id="c1", name="step", content="ok")),
+    ]
+    _, out = await run(ScriptedBrain([ONLY_THOUGHT]), t.registry(), before)
+    assert (out.stop, out.text) == ("final_answer", "")

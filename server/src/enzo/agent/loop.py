@@ -81,6 +81,8 @@ type StopReason = Literal[
 
 #: What the brain hears when the user says no to a card.
 DECLINED = "The user declined this action. Do not retry it unasked."
+#: What the user hears when the brain answered twice with no words and no step.
+NO_ANSWER = "The model gave an empty answer twice, so nothing was done. Try again."
 ALREADY_DECLINED = (
     "Not asked again: the user already said no to this exact action in this turn. Do not ask "
     "again; tell the user what you could not do, or offer a different way."
@@ -177,6 +179,8 @@ class _Turn:
     tool_outcomes: list[ToolOutcome] = field(default_factory=list)
     #: What the last brain call was offered: its calls run only if offered (ADR 0040).
     offered: ToolRegistry | None = None
+    #: The brain already answered with nothing once, and was asked again.
+    asked_again: bool = False
 
     def progress(self) -> Progress:
         return Progress(tuple(self.messages), tuple(self.brain_calls), tuple(self.tool_outcomes))
@@ -507,7 +511,8 @@ def _why(exc: BrainError | AllBrainsFailedError) -> str:
 
 
 def _judge_reply(turn: _Turn, registry: ToolRegistry) -> TurnDone | None:
-    """Decide whether the reply ends the turn. ``None`` means: run its tool calls next."""
+    """Decide whether the reply ends the turn. ``None`` means: run its tool calls next, or ask
+    once more after an empty answer."""
     response = turn.last
     if response is None:
         return turn.done("brain_failure", "I could not get an answer: no response.")
@@ -523,8 +528,20 @@ def _judge_reply(turn: _Turn, registry: ToolRegistry) -> TurnDone | None:
             ]
             turn.messages.append(Message.tool(*(o.result for o in outcomes)))
         return turn.done("truncated", response.text or "The reply was cut off (output limit).")
-    if not response.tool_calls:
-        return turn.done("final_answer", response.text)
+    if response.tool_calls:
+        return None
+    return _judge_words(turn, response.text)
+
+
+def _judge_words(turn: _Turn, text: str) -> TurnDone | None:
+    """A reply without calls ends the turn, unless it is empty and no step came before it: as an
+    answer, that would look as if the request was done. ``None``: ask the brain once more."""
+    if text.strip() or turn.tool_outcomes or turn.messages[-2].role != "user":
+        return turn.done("final_answer", text)
+    turn.messages.pop()  # only thinking: providers refuse it when nothing follows
+    if turn.asked_again:
+        return turn.done("brain_failure", NO_ANSWER, failure="no_answer")
+    turn.asked_again = True
     return None
 
 
