@@ -1895,6 +1895,7 @@ export function App({
   const empty =
     !(start === "last" && state.status === "connecting") &&
     state.items.length === 0 &&
+    state.waiting.length === 0 &&
     !state.draft &&
     cards.length === 0 &&
     !approval &&

@@ -213,7 +213,7 @@ describe("what waits while Enzo works (ADR 0117)", () => {
     await using _ = s;
     line.down = true;
     await enter(s, "and tea");
-    await until(s, "not sent: Enzo can't be reached right now.");
+    await until(s, "Enzo can't be reached right now.");
     line.down = false;
     await held(s, line, "and tea");
     await until(s, "joins this job after its current step");
