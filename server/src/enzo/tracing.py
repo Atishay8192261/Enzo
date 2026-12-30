@@ -27,7 +27,8 @@ from enzo.brain.models import Message, TextPart
 from enzo.redact import redact
 from enzo.store.schema import ApprovalRow, BrainCallRow, Conversation, MessageRow, ToolCallRow
 
-TURN_ID = re.compile(r"^t_[0-9a-f]{12}$")
+#: A turn's row in the line (ADR 0117), or what turns were called before it.
+TURN_ID = re.compile(r"^(t_[0-9a-f]{12}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 #: How much of an argument or result a trace shows unless asked for all of it.
 ARGS_CHARS = 300
@@ -340,7 +341,7 @@ async def _anchor(session: AsyncSession, turn: str) -> tuple[uuid.UUID | None, s
             raise TraceNotFoundError(msg)
         return newest[0], str(newest[1])
     if not TURN_ID.match(turn):
-        msg = f"{turn!r} is not a turn id: they look like t_9f2c41aa01bc (see `enzo logs`)"
+        msg = f"{turn!r} is not a turn id: see `enzo logs` for them"
         raise TraceNotFoundError(msg)
     for column, chat in (
         (BrainCallRow.turn_id, BrainCallRow.conversation_id),
