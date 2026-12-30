@@ -145,7 +145,7 @@ def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> li
                 p.inputs,
                 chat=chat,
                 started_by="schedule" if job is not None else "enzo",
-                outside=outside_var.get(),
+                outside=outside_var.get() is not None,
             )
         except WorkflowRefusedError as exc:
             raise ValueError(str(exc)) from None

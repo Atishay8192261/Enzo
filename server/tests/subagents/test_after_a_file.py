@@ -12,8 +12,10 @@ from enzo.agent.service import ConversationService
 from enzo.brain import Message, ToolCall
 from enzo.brain.models import ToolResult
 from enzo.store.repository import Store
+from enzo.subagents.manager import brief_text
 from enzo.tools import ToolRegistry
 from enzo.tools import web as w
+from enzo.tools.fence import fence
 from enzo.tools.files import file_tools
 from tests.agent.test_loop import make_router
 from tests.agent.test_page_links import call
@@ -97,3 +99,30 @@ async def test_research_after_a_file_needs_no_card(store: Store, tmp_path: Path)
     )
     assert (ended, told) == ("done", [])
     assert opened == [SHOP, f"{SHOP}/k1", HIT, f"{HIT}/noise?sort=top", f"{HIT}/noise"]
+
+
+async def test_a_file_written_after_a_file_was_read_asks_no_more_than_in_the_chat(
+    store: Store, tmp_path: Path
+) -> None:
+    """Only the web, mail or an app makes that ask, in the chat and in a helper's."""
+    write = step(call("h9", "create_file", path="sum.md", content="K1"))
+    work = [write, Message.assistant("Done.")]
+    ended, _, told = await helped(store, tmp_path, work, first=FILE)
+    assert (ended, told) == ("done", [])
+    assert (tmp_path / "sum.md").exists()
+
+
+async def test_a_file_written_after_the_web_still_asks(store: Store, tmp_path: Path) -> None:
+    write = step(call("h9", "create_file", path="sum.md", content="K1"))
+    ended, _, _ = await helped(store, tmp_path, [write], first=PAGE)
+    assert ended == "waiting"
+    assert not (tmp_path / "sum.md").exists()
+
+
+def test_the_mark_of_a_file_hides_no_other_mark() -> None:
+    tools = ToolRegistry([])
+    local = brief_text("Look", "-", None, None, outside="local")
+    both = f"{local}\n{fence('a page', source='email')}"
+    assert tools.read_outside_content([Message.user(local)]) == "local"
+    assert tools.read_outside_content([Message.user(both)]) == "remote"
+    assert tools.read_outside_content([Message.user(local.replace("files", "it"))]) == "remote"

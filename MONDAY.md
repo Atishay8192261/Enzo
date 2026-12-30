@@ -11,7 +11,8 @@ are in main too, after a local AI: each still owes its ChatGPT run before the re
 
 - **In here, with security's OK:** 453, 479, 481, 485, 452, 440, 444, 446, 474, 480, 482 (as joined on
   `test/482-on-queue`), 484, 493, 494, 497, 498 (line 43, was 475), 499 (line 47a, was 461), 500, 501,
-  502, 505, 506, 437 (`1a527100`), and 469 joined with it (`ffe59546`): part B can run now.
+  502, 505, 506, 437 (`1a527100`), and 469 joined with it (`ffe59546`): part B can run now. 502 is in
+  with its last two commits (`bc8e09ed`).
 - **437 and 480, 498:** 437 lets Enzo start programs from one place only (`enzo/programs.py`). The daily backup (498) and
   staying awake (480) start one each, so whichever merges second changes `asyncio.create_subprocess_exec` to `programs.start`.
 - **In here only on this branch, `test/own-web-042`:** Enzo's own web search (486, 488, 489, 490) and 495. Their steps are in

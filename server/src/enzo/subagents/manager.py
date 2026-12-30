@@ -37,7 +37,7 @@ from enzo.schedule.notify import HELPER_TITLE, WAITING_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
 from enzo.subagents.store import Closed, Helper, HelperStore, NoticeKind
 from enzo.tools.fence import fence
-from enzo.tools.registry import ASKED_WORDS, LIMITS_WORDS, plain_words
+from enzo.tools.registry import ASKED_WORDS, HANDED_AFTER_A_FILE, LIMITS_WORDS, Outside, plain_words
 
 log = logging.getLogger("enzo.subagents")
 
@@ -813,7 +813,12 @@ STATUS_WORDS = {
 
 
 def brief_text(
-    task: str, limits: str, context: str | None, request: str | None, *, outside: bool = False
+    task: str,
+    limits: str,
+    context: str | None,
+    request: str | None,
+    *,
+    outside: Outside | bool = None,
 ) -> str:
     """The helper's first message: the task, then everything that bounds it. ``outside``: the
     chat that hands it on read outside content, so its brief may carry words from it; the
@@ -826,7 +831,8 @@ def brief_text(
     if request and request.strip():
         lines.append(f"{ASKED_WORDS}{request.strip()[:2000]}”")
     if outside:
-        lines += ["", fence(HANDED_AFTER_OUTSIDE, source="Enzo")]
+        words = HANDED_AFTER_A_FILE if outside == "local" else HANDED_AFTER_OUTSIDE
+        lines += ["", fence(words, source="Enzo")]
     return "\n".join(lines)
 
 
