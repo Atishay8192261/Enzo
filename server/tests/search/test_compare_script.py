@@ -15,6 +15,7 @@ from enzo.brain import BrainResponse, Message, ToolCall
 from enzo.brain.errors import BrainError, RateLimitError
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import ToolResult
+from enzo.evals.scripted import CADENCE_URL, GOOD, SUPPORT_URL, SuiteAgent
 from enzo.tools import web
 from tests.search.answers import ANSWERS, Web
 
@@ -54,7 +55,17 @@ class Reader(ScriptedBrain):
 
 
 @pytest.fixture
-def script(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, database_url: str) -> ModuleType:
+def played() -> Web:
+    page = httpx2.Response(200, headers={"content-type": "text/html"}, content=PAGE)
+    answers = Web()
+    answers.answers = ANSWERS | {"www.postgresql.org": page, "api.tavily.com": TAVILY}
+    return answers
+
+
+@pytest.fixture
+def script(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, database_url: str, played: Web
+) -> ModuleType:
     spec = importlib.util.spec_from_file_location("compare_search", SCRIPT)
     assert spec is not None
     assert spec.loader is not None
@@ -65,11 +76,8 @@ def script(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, database_url: str) -
     async def public(_url: str) -> None:
         return None
 
-    answers = Web()
-    page = httpx2.Response(200, headers={"content-type": "text/html"}, content=PAGE)
-    answers.answers = ANSWERS | {"www.postgresql.org": page, "api.tavily.com": TAVILY}
     monkeypatch.setattr(web, "check_public", public)
-    monkeypatch.setattr(module, "public_client", lambda _s: answers.client())
+    monkeypatch.setattr(module, "public_client", lambda _s: played.client())
     monkeypatch.setattr(module, "has_key", lambda *_a: True)
     monkeypatch.setattr(module, "PAUSE_S", 0)
     monkeypatch.setenv("COMPARE_SEARCH_DIR", str(tmp_path / "out"))
@@ -169,3 +177,31 @@ async def test_every_source_is_asked_once_and_its_raw_answer_kept(
     for name in ("Wikipedia", "Hacker News", "Stack Overflow", "GitHub", "GDELT", "arXiv"):
         assert f"ok {name}" in out
     assert len(list((tmp_path / "out" / "raw").iterdir())) >= 8
+
+
+async def test_the_research_says_whether_its_links_were_read(
+    script: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    played: Web,
+) -> None:
+    pages = {CADENCE_URL: "every year, in October", SUPPORT_URL: "two years, then five"}
+    hits = [{"title": f"Python release cadence {u}", "url": u, "points": 1} for u in pages]
+    played.answers["hn.algolia.com"] = {"hits": hits}
+    for url, fact in pages.items():
+        text = (
+            f"<html><body><article><p>Python has its releases {fact}. {'So. ' * 99}</p></article>"
+        )
+        played.answers[httpx2.URL(url).host] = httpx2.Response(
+            200, headers={"content-type": "text/html"}, content=text.encode()
+        )
+    monkeypatch.setattr(script, "build_brain", lambda *_a, **_k: SuiteAgent(GOOD))
+    await script.research("gpt-sol")
+    out = capsys.readouterr().out
+    assert out.count("PASSED: ") == 2
+    assert "NOT PASSED" not in out
+    assert "0 cards beside the plan's own" in out
+    report = (tmp_path / "out" / "research-gpt-sol.md").read_text()
+    assert CADENCE_URL in report
+    assert SUPPORT_URL in report
