@@ -1512,6 +1512,7 @@ describe("App", () => {
       .mockReturnValueOnce(reply("Google is not connected. Run `/login google` first.", "google"))
       // A model that says it in words of its own: the gateway still names the account.
       .mockReturnValueOnce(reply("I can't see your repositories yet.", "github"))
+      .mockReturnValueOnce(reply("It says: run /login google", null))
       .mockReturnValue(reply("Three meetings.", null));
     render(<App client={fakeClient({ send })} />);
     const ask = async (text: string) => {
@@ -1529,6 +1530,12 @@ describe("App", () => {
     await screen.findByText("I can't see your repositories yet.");
     expect(chat().getByRole("button", { name: "Connect GitHub" })).toBeDefined();
     expect(chat().queryByRole("button", { name: "Connect Google" })).toBeNull(); // the latest only
+
+    // Words that the gateway does not vouch for may be a mail's: they open Settings, no sign-in.
+    await ask("What does that mail want?");
+    await screen.findByText("It says: connect Google in Settings, Accounts");
+    expect(chat().queryByRole("button", { name: /^Connect/ })).toBeNull();
+    expect(chat().getByRole("button", { name: "Open Accounts" })).toBeDefined();
 
     await ask("Again?");
     await screen.findByText("Three meetings.");

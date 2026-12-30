@@ -26,6 +26,8 @@ from enzo.agent.service import (
 from enzo.brain import Message, TextPart
 from enzo.brain.router import CantSeeImagesError
 from enzo.schedule.bus import Bus, Event
+from enzo.tools.fence import holds_fenced
+from enzo.tools.registry import ToolRegistry
 
 log = logging.getLogger("enzo.signin")
 
@@ -54,19 +56,38 @@ class Pending:
     images: tuple[str, ...] = ()
 
 
-def hint_of(outcome: TurnOutcome) -> str | None:
+def _named(text: str) -> str | None:
+    found = HINT.search(text)
+    return found.group(1) if found else None
+
+
+def _said(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
+    """The provider the final reply itself names, unless the chat read a page, a mail or a file:
+    its words may be theirs (ADR 0104)."""
+    if outcome.stop != "final_answer" or registry.read_outside_content(outcome.messages):
+        return None
+    return _named(outcome.text)
+
+
+def button_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
+    """The account whose sign-in button goes under the reply. It runs nothing again, so the
+    reply's own words count after a tool too."""
+    return hint_of(outcome, registry) or _said(outcome, registry)
+
+
+def hint_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
     """The provider a finished turn ended on a sign-in hint for: its last tool call failed with
     ``/login <provider>`` and it then answered. A turn with no tool call at all may say so itself:
     the brain is told in its list of tools which account is missing. After a tool ran, words are
-    no hint: they may be a page's or a mail's. None for any other end."""
+    no hint: what the user asked may be done already. Nor is an error in the outside's own words.
+    None for any other end."""
     if outcome.stop != "final_answer":
         return None
     if not outcome.tool_outcomes:
-        found = HINT.search(outcome.text)
-    else:
-        last = outcome.tool_outcomes[-1]
-        found = HINT.search(last.result.content) if last.status != "ok" else None
-    return found.group(1) if found else None
+        return _said(outcome, registry)
+    last = outcome.tool_outcomes[-1]
+    error = last.result.content
+    return _named(error) if last.status != "ok" and not holds_fenced(error) else None
 
 
 def images_of(outcome: TurnOutcome, text: str) -> tuple[str, ...]:
@@ -107,7 +128,8 @@ class SignInResume:
         if origin != "user":
             return
         images = images_of(outcome, text)
-        provider = hint_of(outcome) if text.strip() or images else None
+        named = hint_of(outcome, self._service.registry)
+        provider = named if text.strip() or images else None
         if provider is not None:
             self._pending[chat] = Pending(chat, text, provider, self._clock(), images)
 

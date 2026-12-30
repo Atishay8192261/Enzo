@@ -288,7 +288,7 @@ export function SignInNotice({ notice }: { notice: Notice | null }) {
   if (!notice) return null;
   return (
     <p className="sign-in-notice" role={notice.error ? "alert" : "status"}>
-      {withoutLogin(notice.text).text}
+      {withoutLogin(notice.text, "any").text}
       {notice.code && (
         <>
           {" "}

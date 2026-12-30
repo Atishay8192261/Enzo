@@ -40,7 +40,17 @@ it.each([
     "accounts",
   ],
 ])("%s", (said, shown, connect) => {
-  expect(withoutLogin(said)).toEqual({ text: shown, connect });
+  expect(withoutLogin(said, "any")).toEqual({ text: shown, connect });
+});
+
+it("signs in with one press only where Enzo itself says that the account is missing", () => {
+  const said = "Your session ended. Run `/login google`.";
+  expect(withoutLogin(said, "google").connect).toBe("google");
+  for (const asks of [undefined, "github"] as const)
+    expect(withoutLogin(said, asks)).toEqual({
+      text: "Your session ended. connect Google in Settings, Accounts.",
+      connect: "accounts",
+    });
 });
 
 it.each(["Your login works.", "See https://example.com/login google it", "The /loginx page"])(

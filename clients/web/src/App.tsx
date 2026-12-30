@@ -1133,8 +1133,8 @@ export function App({
         </li>
       );
     }
-    const said = withoutLogin(item.text);
-    const connect = i === state.items.length - 1 ? (said.connect ?? item.connect) : undefined;
+    const said = withoutLogin(item.text, item.failure ? "any" : item.connect);
+    const connect = i === state.items.length - 1 ? (item.connect ?? said.connect) : undefined;
     if (item.role === "assistant")
       return (
         <li key={key} className="assistant" data-side="left">

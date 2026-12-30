@@ -3,6 +3,7 @@
 export type ConnectTo = "chatgpt" | "google" | "github";
 
 const NAMES: Record<string, string> = {
+  chatgpt: "ChatGPT",
   google: "Google",
   github: "GitHub",
   openai: "OpenAI",
@@ -21,13 +22,19 @@ const LOGIN =
   /(\b(?:run|use|type|enter|with)\s+)?[`*]*(?<![\w/.])\/login (chatgpt|google|github|openai|anthropic|xai|moonshot|maps)\b(?: (read|own|token|code|new)\b)?[`*]*/gi;
 
 /** `text` with no command to type in it, and the account its button connects: the first one named
- * that connects in one press; "accounts" when it only takes a key, in Settings. */
-export function withoutLogin(text: string): { text: string; connect?: ConnectTo | "accounts" } {
+ * that connects in one press; "accounts" when it only takes a key, in Settings. `asks`: the account
+ * that Enzo itself says is missing, or "any" when the words are Enzo's own. Another one may be a
+ * page's or a mail's idea, which the AI repeats: that only opens Settings. */
+export function withoutLogin(
+  text: string,
+  asks?: ConnectTo | "any",
+): { text: string; connect?: ConnectTo | "accounts" } {
   let connect: ConnectTo | "accounts" | undefined;
   const said = text.replace(LOGIN, (_all, verb?: string, account = "", how = "") => {
     const to = account.toLowerCase();
     // An app or a token of the user's own is pasted in Settings: no button signs in with it.
-    if (Object.hasOwn(CONNECT_WORDS, to) && how !== "own" && how !== "token") {
+    const one = Object.hasOwn(CONNECT_WORDS, to) && (asks === "any" || asks === to);
+    if (one && how !== "own" && how !== "token") {
       const pressed = to as ConnectTo;
       if (connect === undefined || connect === "accounts") connect = pressed;
       return `${press(verb)}${CONNECT_WORDS[pressed]}`;
