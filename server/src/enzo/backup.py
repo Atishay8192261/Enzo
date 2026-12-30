@@ -429,7 +429,7 @@ def restore(
     only with ``replace``, after a backup of what is there now. Never under a running gateway
     (``ports``: where one would answer; this machine's by default). A backup this Enzo did not
     make (no mark, a wrong one, another computer's) is refused unless ``trust`` (ADR 0086)."""
-    from enzo.store.migrate import upgrade  # noqa: PLC0415 - pulls in the store
+    from enzo.store.migrate import newer, upgrade  # noqa: PLC0415 - pulls in the store
 
     with tempfile.TemporaryDirectory(prefix="enzo-restore-") as tmp:
         root = Path(tmp)
@@ -444,7 +444,10 @@ def restore(
             raise BackupError(_NOT_OURS.format(file=shown(archive)))
         _check_places(folders, manifest)
         settle(url, folders)  # an earlier restore that was cut
-        upgrade(url)  # a fresh database gets its tables first, so it can be counted
+        with plainly(url):
+            going_back = newer(url) is not None
+        if not going_back:  # what a newer Enzo left can't be migrated, only replaced
+            upgrade(url)  # a fresh database gets its tables first, so it can be counted
         held = _held(url, folders, manifest)
         safety = None
         if held is not None:
