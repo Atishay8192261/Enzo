@@ -257,6 +257,15 @@ def test_edit_by_slide_number_keeps_the_previous_version(docs: Documents, tmp_pa
     assert docs.outline("q3.pptx").outline == made.outline
 
 
+def test_a_private_deck_stays_private_when_edited(docs: Documents, tmp_path: Path) -> None:
+    docs.create_deck("q3.pptx", deck(**REVIEW))
+    (tmp_path / "Enzo/q3.pptx").chmod(0o600)
+    docs.edit_deck("q3.pptx", edits({"action": "delete", "slide": 3}), title=None, subtitle=None)
+    (previous,) = (tmp_path / "Enzo/.enzo/history").glob("q3.pptx.*")
+    files = (tmp_path / "Enzo/q3.pptx", previous)
+    assert [f.stat().st_mode & 0o777 for f in files] == [0o600, 0o600]
+
+
 def test_edit_checks_slide_numbers_and_the_title_slide(docs: Documents) -> None:
     docs.create_deck("q3.pptx", deck(**REVIEW))
     with pytest.raises(FileToolError, match="slide 1 is the title slide"):

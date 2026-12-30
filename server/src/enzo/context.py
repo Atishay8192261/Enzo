@@ -34,10 +34,6 @@ approved_var: ContextVar[bool | None] = ContextVar("enzo_approved", default=None
 outside_var: ContextVar[bool] = ContextVar("enzo_outside", default=False)
 
 
-def new_turn_id() -> str:
-    return f"t_{uuid.uuid4().hex[:12]}"
-
-
 def current_conversation() -> uuid.UUID | None:
     value = conversation_var.get()
     return uuid.UUID(value) if value else None
