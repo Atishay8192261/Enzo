@@ -45,7 +45,7 @@ export function withoutLogin(
       : `${/(^|[.!?]\s+|\n)$/.test(text.slice(0, at)) ? "Connect" : "connect"} ${NAMES[to]} in Settings, Accounts`;
   });
   // The words of the button itself: what the AI is told on the web, never a command.
-  const named = connect === undefined && /\bConnect (Google|GitHub)\b/.exec(text)?.[1];
+  const named = connect === undefined && /\bConnect (Google|GitHub)\b(?! [A-Z])/.exec(text)?.[1];
   if (named) {
     const to = named.toLowerCase() as ConnectTo;
     return { text, connect: asks === "any" || asks === to ? to : "accounts" };

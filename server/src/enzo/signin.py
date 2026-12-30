@@ -8,6 +8,7 @@ pictures the user attached go with the words again, by id; one gone since, or no
 now, and the words run alone.
 """
 
+import json
 import logging
 import uuid
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from enzo.agent.service import (
     TurnInProgressError,
     TurnMeta,
 )
-from enzo.brain import Message, TextPart
+from enzo.brain import Message, TextPart, ToolCall
 from enzo.brain.router import CantSeeImagesError
 from enzo.connect_words import NAMES, named
 from enzo.schedule.bus import Bus, Event
@@ -71,9 +72,28 @@ def button_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
 
 
 def _missed(step: ToolOutcome) -> str | None:
-    """The account a step failed for, in Enzo's own words."""
+    """The account a step failed for, in Enzo's own words: not in the outside's, and not in those
+    of the call, which an error repeats and a page can have asked for."""
     error = step.result.content
-    return named(error) if step.status != "ok" and not holds_fenced(error) else None
+    if step.status == "ok" or holds_fenced(error) or named(_all_text(step.call)):
+        return None
+    return named(error)
+
+
+def _all_text(call: ToolCall) -> str:
+    """All text in the call, as an error would repeat it."""
+    try:
+        parts = [call.name, json.loads(call.arguments_json)]
+    except ValueError:
+        return f"{call.name} {call.arguments_json}"
+    said = []
+    while parts:
+        part = parts.pop()
+        if isinstance(part, dict | list):
+            parts += [*part, *part.values()] if isinstance(part, dict) else part
+        else:
+            said.append(str(part))
+    return "\n".join(said)
 
 
 def hint_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:

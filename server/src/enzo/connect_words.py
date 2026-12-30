@@ -16,7 +16,8 @@ from enzo.tools.focus import LOAD_TOOLS
 NAMES = {"google": "Google", "github": "GitHub"}
 WEB_DEVICE = "web"
 
-_NAMED = re.compile(r"/login\s+(google|github)\b|\bConnect (Google|GitHub)\b")
+#: Not "Connect GitHub Actions to AWS": the button's own words end with the account.
+_NAMED = re.compile(r"/login\s+(google|github)\b|\bConnect (Google|GitHub)\b(?! [A-Z])")
 _COMMAND = re.compile(
     r"(?P<verb>\b(?:run|use|with)\s+)?`?/login\s+(?P<account>[a-z]+)\b"
     r"(?:\s+(?P<how>read|own|token|code|key)\b)?`?"

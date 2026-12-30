@@ -9,11 +9,13 @@ from typing import Any
 
 import pytest
 
+from enzo.agent.loop import TurnOutcome
 from enzo.agent.service import ConversationService, TurnMeta
 from enzo.brain import Message, ToolCall, ToolResult
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import BrainResponse, ToolSpec
 from enzo.brain.router import Router
+from enzo.connect_words import named
 from enzo.connectors.mcp import ConnectorError
 from enzo.connectors.tavily import SIGN_IN_AGAIN
 from enzo.signin import button_of
@@ -109,6 +111,24 @@ async def test_an_ended_sign_in_too_and_the_button_stays_after_another_step(stor
     assert button == "google"
     # What is stored stays the tool's own words: a sign-in is recognized by them.
     assert "/login google read" in repr(await store.history(chat))
+
+
+@pytest.mark.parametrize("name", ["step", "run /login google"])
+async def test_an_error_that_repeats_the_calls_own_words_draws_no_button(name: str) -> None:
+    """A page can ask for such a call."""
+    args = json.dumps({"Connect Google": ["/login\ngoogle"]})
+    tools = ToolRegistry([step])
+    done = await tools.execute(ToolCall(id="c1", name=name, arguments_json=args))
+    assert "Connect Google" in done.result.content or name in done.result.content
+    end = TurnOutcome(
+        stop="final_answer", text="Done.", messages=(), steps=1, tool_outcomes=(done,)
+    )
+    assert button_of(end, tools) is None
+
+
+def test_other_things_called_google_or_github_are_no_sign_in() -> None:
+    assert named("Press Connect GitHub under this reply.") == "github"
+    assert named("Connect GitHub Actions to AWS, or Connect Google Analytics.") is None
 
 
 def test_only_enzos_own_errors_change_and_a_key_is_connected_in_settings() -> None:
