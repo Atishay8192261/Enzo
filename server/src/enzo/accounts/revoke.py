@@ -18,11 +18,11 @@ from typing import Literal
 
 import httpx2
 
+from enzo.tries import Tries
+
 #: How long one revocation request may take, and all of them together: the user is waiting.
 REQUEST_TIMEOUT = httpx2.Timeout(6.0, connect=3.0)
 DEADLINE_S = 20.0
-#: Waits between tries after a network failure or a 5xx (three tries in all).
-BACKOFF_S = (0.5, 1.5)
 
 type Outcome = Literal["confirmed", "already_ended", "not_confirmed"]
 type Failure = Literal["unavailable", "refused"]
@@ -50,13 +50,12 @@ async def revoke(
     """Ask the provider to end a sign-in, retrying only what may pass on a second try. ``send``
     makes one request, or returns None when there is no way to ask. One log line says how it
     went: never the token, only the outcome, the last status and the number of tries."""
-    tries = 0
+    tries = Tries()
     status: int | None = None
     result = Revocation("not_confirmed", "unavailable")
     try:
         async with asyncio.timeout(DEADLINE_S):
-            for wait in (*BACKOFF_S, None):
-                tries += 1
+            while True:
                 try:
                     response = await send()
                 except httpx2.HTTPError:
@@ -75,8 +74,9 @@ async def revoke(
                     if status < httpx2.codes.INTERNAL_SERVER_ERROR:
                         result = Revocation("not_confirmed", "refused")
                         break
-                if wait is not None:
-                    await asyncio.sleep(wait)
+                if (wait := tries.again()) is None:
+                    break
+                await asyncio.sleep(wait)
     except TimeoutError:
         result = Revocation("not_confirmed", "unavailable")
     log.info(
@@ -86,7 +86,7 @@ async def revoke(
             "remote_sign_out": result.outcome,
             "failure": result.failure,
             "status": status,
-            "tries": tries,
+            "tries": tries.made,
         },
     )
     return result

@@ -105,9 +105,9 @@ async def ask(custom: UserConnectors) -> str:
 @pytest.mark.parametrize(
     ("answer", "says"),
     [
-        (DOWN, "Notes is having trouble right now (HTTP 503). Try again in a few minutes"),
-        (BROKEN, "Notes is having trouble right now (HTTP 500). Try again in a few minutes"),
-        (BUSY, "(HTTP 429): slow down. It is busy: try again in a few minutes"),
+        (DOWN, "Notes is having trouble right now (HTTP 503)"),
+        (BROKEN, "Notes is having trouble right now (HTTP 500)"),
+        (BUSY, "is busy and refused the connection (HTTP 429): slow down"),
         (PORTAL, "Notes answered with a web page"),
         (FORBIDDEN, "Notes refused the connection (HTTP 403)"),
     ],
@@ -142,7 +142,7 @@ async def test_a_service_out_of_reach_is_said_in_plain_words(store: Store, tmp_p
     async with app_with(service(store, {}), custom) as c:
         async with there.up() as url:
             await connect(c, url)
-        away = "Enzo could not reach Notes. Check your internet connection, then try again"
+        away = "Enzo could not reach Notes. The internet connection may be down"
         assert await ask(custom) == away
         checked = (await c.post("/connectors/notes/check")).json()
         assert checked["detail"] == f"{away}. Enzo keeps trying by itself"
@@ -153,10 +153,10 @@ async def test_a_service_out_of_reach_is_said_in_plain_words(store: Store, tmp_p
     [
         # A busy service does not need "a client registered by hand".
         ("/register", DOWN, "Notes is having trouble right now (HTTP 503)"),
-        ("/register", BUSY, "It is busy: try again in a few minutes"),
+        ("/register", BUSY, "Notes is busy and refused the connection (HTTP 429)"),
         ("/register", (403, b"{}", "application/json"), "needs a client registered by hand"),
         ("/token", DOWN, "Notes is having trouble right now (HTTP 503)"),
-        ("/token", BUSY, "It is busy: try again in a few minutes"),
+        ("/token", BUSY, "Notes is busy and refused the connection (HTTP 429)"),
         ("/token", PORTAL, "Notes did not finish the sign-in. Try again"),
         ("/token", FORBIDDEN, "Notes did not finish the sign-in. Try again"),
     ],

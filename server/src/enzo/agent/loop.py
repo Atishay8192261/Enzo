@@ -23,6 +23,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
@@ -64,7 +65,9 @@ from enzo.tools.registry import (
     ToolRegistry,
     in_background,
     plain_words,
+    tried,
 )
+from enzo.tries import Tries
 
 log = logging.getLogger(__name__)
 
@@ -289,9 +292,15 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
                 _gate(offered, c, privacy, turn.messages, declined, outside=outside)
                 for c in unanswered
             )
-            gates = dict(
-                zip((c.id for c in unanswered), await asyncio.gather(*checks), strict=True)
-            )
+            try:
+                async with _stoppable(stop):
+                    found = await asyncio.gather(*checks)
+            except _StoppedError:
+                never = (registry.not_executed(c, "not_run", NEVER_STARTED) for c in unanswered)
+                turn.messages.append(Message.tool(*(o.result for o in never)))
+                yield turn.done("cancelled", "Stopped at your request.")
+                return
+            gates = dict(zip((c.id for c in unanswered), found, strict=True))
             # The one place where a saved yes becomes a step that runs, right before it does. A yes
             # that no longer counts (too old by now) is left out here, and its card asks again.
             known = {
@@ -748,8 +757,13 @@ async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
-            async with asyncio.timeout(tool.timeout_s):
-                prepared = await tool.prepare(args)
+            prepared = await tried(
+                partial(tool.prepare, args),
+                name=call.name,
+                timeout_s=tool.timeout_s,
+                reads=True,  # it only looks up what the card shows
+                tries=Tries(),
+            )
         except Exception as exc:  # a lookup failed: nothing is asked and nothing runs
             return _Gate(None, call, error=f"{type(exc).__name__}: {exc}")
         args, detail, summary = prepared.args, prepared.detail, prepared.summary

@@ -642,7 +642,7 @@ class GoogleConnectors:
                 raise ConnectorError(str(exc)) from exc
             except BrainError as exc:
                 msg = f"could not reach Google to renew the sign-in ({exc.kind}); nothing was done"
-                raise ConnectorError(msg, temporary=True) from exc
+                raise ConnectorError(msg, temporary=True, unsent=True) from exc
 
         auth = Bearer(token)
 
