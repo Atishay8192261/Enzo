@@ -71,6 +71,7 @@ uv run python -m tests.real.all --must --times 3 --stop-at-limit   # the evals o
 uv run python -m tests.real.all --pr 464                           # what proves one pull request
 uv run python -m tests.real.all                                    # your ChatGPT sign-in, gpt-luna
 ENZO_BRAINS_CONFIG=~/local.toml uv run python -m tests.real.all     # an AI on this computer
+uv run python -m tests.real.all first tools:receipt-in-the-folder --stop-at-limit   # tools no real AI had used: TOOLS.md
 uv run python -m tests.real.all jobs memory                        # only some, by how the name starts
 uv run python -m tests.real.all --list                             # what there is
 ```

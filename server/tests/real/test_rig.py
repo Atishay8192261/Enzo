@@ -25,8 +25,18 @@ from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
 from tests.real import all as whole_set
-from tests.real import fake_gemini
-from tests.real.all import BY_ID, TESTS, Set, run_all, score, verdict, write_evals
+from tests.real import fake_gemini, features
+from tests.real.all import (
+    BY_ID,
+    TESTS,
+    Set,
+    first_time,
+    run_all,
+    score,
+    verdict,
+    write_evals,
+    write_tools,
+)
 from tests.real.areas import EVERY_ASK
 from tests.real.areas.connectors import ADD
 from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait, tomorrow
@@ -582,3 +592,27 @@ def test_a_call_with_no_count_is_taken_as_the_dearest_it_could_be(tmp_path: Path
     server.server_close()
     assert meter.spent > 1000 * 2.5 / 1e6
     assert meter.lines()[0]["sure"] is False
+
+
+def test_a_tool_counts_as_proved_only_when_it_ran_in_a_test_that_passed(tmp_path: Path) -> None:
+    def ran(ai: str, test: str, status: str, **calls: str) -> None:
+        folder = tmp_path / ai / "abc1234" / test.replace(":", ".")
+        folder.mkdir(parents=True)
+        steps = [{"tool": t, "status": s} for t, s in calls.items()]
+        (folder / "result.json").write_text(
+            json.dumps({"test": test, "status": status, "calls": steps})
+        )
+
+    ran("chatgpt", "first:watch-a-page", "PASSED", enable_watch="ok", list_watches="failed")
+    ran("chatgpt", "first:goal-with-check-in", "FAILED", list_goals="ok")
+    ran("scripted", "first:forget-and-lift", "PASSED", forget="ok")
+    found = first_time(tmp_path)
+    assert found["enable_watch"].startswith("worked: chatgpt")
+    assert found["list_watches"].startswith("tried, ended as failed")
+    assert found["list_goals"].startswith("ran, but the test is FAILED")
+    assert found["forget"] == found["cancel_watch"] == ""
+    assert f"1 of {len(found)} work" in write_tools(tmp_path)
+
+
+def test_every_tool_no_real_ai_had_used_has_a_test() -> None:
+    assert [t for t in features.never() if not features.tests_of(f"tool:{t}")] == []

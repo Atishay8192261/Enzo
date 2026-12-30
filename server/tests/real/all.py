@@ -49,7 +49,7 @@ from enzo.redact import redact
 from tests.real import run
 from tests.real.areas import EVERY_ASK, MISSING
 from tests.real.asks import Later, Say, Wait
-from tests.real.features import KINDS, NEEDS, everything
+from tests.real.features import KINDS, NEEDS, everything, never
 from tests.real.gemini import METERED, Meter, key_from_keychain, told
 from tests.real.pulls import BIG, MUST, NEEDS_CHATGPT, PULLS
 from tests.real.run import Result, report, run_ask
@@ -641,6 +641,44 @@ def write_evals(runs: Set) -> Path:
     return out / "EVALS.md"
 
 
+# ---------- the tools no real AI had used ----------
+
+
+def first_time(out: Path) -> dict[str, str]:
+    """What became of each one, from the steps Enzo recorded on real AIs: a tool counts once it
+    ran and the test it ran in passed. A test that passed without it proves nothing about it."""
+    found = dict.fromkeys(never(), "")
+    saved = [f for f in out.glob("*/*/**/result.json") if f.relative_to(out).parts[0] != "scripted"]
+    for file in sorted(saved, key=lambda f: f.stat().st_mtime):
+        r = json.loads(file.read_text())
+        for call in r.get("calls", []):
+            tool, where = call["tool"], f"{file.relative_to(out).parts[0]}, {r.get('test')}"
+            if tool not in found or found[tool].startswith("worked"):
+                continue
+            if call["status"] != "ok":
+                found[tool] = found[tool] or f"tried, ended as {call['status']}: {where}"
+            elif r["status"] == "PASSED":
+                found[tool] = f"worked: {where}"
+            else:
+                found[tool] = f"ran, but the test is {r['status']}: {where}"
+    return found
+
+
+def write_tools(out: Path) -> str:
+    """``TOOLS.md``, and it in one line."""
+    found = first_time(out)
+    left = [t for t, how in found.items() if not how.startswith("worked")]
+    line = (
+        f"Tools that never ran on a real AI before: {len(found) - len(left)} of {len(found)} work"
+    )
+    rows = [f"| {t} | {how or 'not used yet'} |" for t, how in found.items()]
+    (out / "TOOLS.md").write_text(
+        "\n".join([f"# {line}", "", "| Tool | On a real AI |", "|---|---|", *rows, ""]),
+        encoding="utf-8",
+    )
+    return line
+
+
 # ---------- the scorecard ----------
 
 
@@ -944,6 +982,8 @@ def _go(args: argparse.Namespace, chosen: list[Test], meter: Meter | None = None
         print(f"\nSpent in all: ${meter.spent:.2f} of ${meter.total:.2f}")
     print(f"\nThe scorecard: {shown(args.out)}/SCORECARD.md")
     print(f"The evals: {shown(write_evals(runs))}")
+    if not args.scripted:
+        print(f"{write_tools(args.out)}: {shown(args.out)}/TOOLS.md")
     return 0 if done else 3
 
 

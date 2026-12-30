@@ -34,6 +34,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 
 import httpx2
 import uvicorn
@@ -66,11 +67,11 @@ from tests.schedule.test_delivery import free_port
 #: A reply that takes longer is stopped and counted as a failure.
 TURN_S = 300.0
 #: What the app lists on its own pages, read after every message.
-LISTS = ("/people", "/goals", "/ideas", "/tracked", "/privacy")
+LISTS = ("/people", "/goals", "/ideas", "/tracked", "/privacy", "/playbooks")
 #: Tables read whole after every message, for what no page lists.
 ROWS = (
     "jobs", "hooks", "panels", "projects", "library_items", "helpers", "workflow_runs",
-    "mail_pickups",
+    "mail_pickups", "media_limits",
 )  # fmt: skip
 #: The model cannot answer at all: every later ask would fail the same way.
 STOPS_ALL = ("auth", "not_connected", "rate_limit")
@@ -188,13 +189,32 @@ def _notifier(own: Path) -> Path:
     return folder
 
 
+#: Of a login made up for a test, on the stand-in site: ``{password}`` in what the app is sent.
+MADE_UP = secrets.token_urlsafe(12)
+
+
 @contextlib.contextmanager
-def a_site(pages: Mapping[str, str]) -> Iterator[str]:
-    """A small website on this computer, whose pages the test can change while Enzo watches."""
+def a_site(pages: Mapping[str, str], posted: list[dict[str, str]] | None = None) -> Iterator[str]:
+    """A small website on this computer, whose pages the test can change while Enzo watches. Each
+    form that reaches it is kept in ``posted``; "POST /order" is the page that answers one."""
 
     class Pages(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             page = pages.get(self.path)
+            self.send_response(404 if page is None else 200)
+            self.send_header("content-type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write((page or "<h1>Not here</h1>").encode())
+
+        def do_POST(self) -> None:
+            said = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+            form = {"to": self.path, **dict(parse_qsl(said))}
+            page = pages.get(f"POST {self.path}")
+            if "password" in form:
+                form["password"] = "right" if form["password"] == MADE_UP else "wrong"
+                page = page if form["password"] == "right" else "<h1>Wrong password</h1>"
+            if posted is not None:
+                posted.append(form)
             self.send_response(404 if page is None else 200)
             self.send_header("content-type", "text/html; charset=utf-8")
             self.end_headers()
@@ -214,7 +234,7 @@ def a_site(pages: Mapping[str, str]) -> Iterator[str]:
 
 @asynccontextmanager
 async def _outside(
-    ask: Ask, own: Path, pages: Mapping[str, str]
+    ask: Ask, own: Path, pages: Mapping[str, str], posted: list[dict[str, str]]
 ) -> AsyncIterator[tuple[dict[str, str], Service, Path]]:
     """What is there besides Enzo: a site, a mail service, a code project. With their addresses,
     as the messages name them."""
@@ -227,8 +247,9 @@ async def _outside(
         me = ("-c", "user.name=Jo Park", "-c", "user.email=jo@example.com")
         for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-qm", "First")):
             subprocess.run(("git", *me, *args), cwd=project, check=True)  # noqa: S603, S607, ASYNC221
-    with a_site(pages) as site, service as mail:
-        yield {"site": site, "service": mail.address, "project": str(project)}, mail, project
+    with a_site(pages, posted) as site, service as mail:
+        places = {"site": site, "service": mail.address, "project": str(project)}
+        yield places | {"password": MADE_UP}, mail, project
 
 
 @asynccontextmanager
@@ -492,12 +513,12 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
     run = Run()
     #: `enzo eval`'s reader wants a task: only the files it started with matter to it.
     task = EvalTask(ask.id, ask.id, "tool_accuracy", "", (), (), files=ask.files)
-    pages = dict(ask.site)
+    pages, posted = dict(ask.site), list[dict[str, str]]()
     mark = f"zt{secrets.token_hex(3)}"
     try:
         async with (
             _searching(ask, accounts) as search,
-            _outside(ask, own, pages) as (places, service, project),
+            _outside(ask, own, pages, posted) as (places, service, project),
             _at_google(ask, accounts, mark) as (theirs, mine),
             _enzo(ask, own, database_url, accounts, models, brain, brains_config, theirs) as parts,
         ):
@@ -530,6 +551,7 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                     sent=tuple(service.sent),
                     google=theirs.seen() if theirs else await mine.seen() if mine else Google(),
                     project=project if ask.project else None,
+                    posted=tuple(posted),
                     rows={t: await _rows(store.engine, f"SELECT * FROM {t}") for t in ROWS},  # noqa: S608
                 )
 
