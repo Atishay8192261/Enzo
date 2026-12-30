@@ -198,7 +198,7 @@ def shell_tools(
             return Prepared(params.model_copy(update={"files": {}, "opens": []}))
         refuse_bare_clone(params.command, folder)
         pins = await asyncio.to_thread(file_pins, params.command, folder)
-        last_way_out(params)
+        await last_way_out(params, folder)
         params = params.model_copy(update=await needed(params, folder))
         refuse_hidden(params, folder, root, private)
         opens = opened(params, folder)
@@ -421,6 +421,10 @@ async def needed(asked: Asked, folder: Path) -> dict[str, Any]:
     before the user is asked, one that no sandbox can run."""
     if asked.outside_sandbox or not can_box():
         return {"github": False}
+    return await _in_the_sandbox(asked, folder)
+
+
+async def _in_the_sandbox(asked: Asked, folder: Path) -> dict[str, Any]:
     try:
         whole = await asyncio.to_thread(github.complete, asked.command, folder)
     except github.NoRepositoryError as exc:
@@ -563,13 +567,16 @@ def _may_leave(command: str) -> None:
         _failed.popitem(last=False)
 
 
-def last_way_out(asked: Asked) -> None:
-    """Refuses a command that asks to run outside the sandbox before it failed inside it."""
-    if (
-        asked.outside_sandbox
-        and can_box()
-        and (conversation_var.get(), asked.command) not in _failed
-    ):
+async def last_way_out(asked: Asked, folder: Path) -> None:
+    """Refuses a command that asks to run outside the sandbox before it failed inside it, unless
+    no sandbox could run it (a push)."""
+    if not asked.outside_sandbox or not can_box():
+        return
+    key = (conversation_var.get(), asked.command)
+    if key not in _failed:
+        with contextlib.suppress(FileToolError):
+            await _in_the_sandbox(asked, folder)
+    if key not in _failed:
         msg = (
             "Run this in the sandbox first (outside_sandbox: false), with the path it needs "
             "in the command, internet: true or this_computer: true. Ask to run it outside only "

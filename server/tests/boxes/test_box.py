@@ -469,6 +469,15 @@ async def test_running_outside_the_sandbox_is_the_last_way_out(run: Run, home: P
     assert asked.request.session is None  # asked every time
 
 
+async def test_what_no_sandbox_can_run_asks_to_leave_it_at_once(home: Path) -> None:
+    """A push was told "in the sandbox first", then "not in the sandbox", then that the same call
+    had failed already: it could not be done at all in that message."""
+    conversation_var.set("a push, outside first")
+    _, events = await _asks(home, command="git push -u origin tents", outside_sandbox=True)
+    (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
+    assert "outside the sandbox" in (asked.request.summary or "")
+
+
 async def test_the_step_says_that_the_sandbox_stopped_it(home: Path) -> None:
     conversation_var.set("step")
     asks = ToolCall(

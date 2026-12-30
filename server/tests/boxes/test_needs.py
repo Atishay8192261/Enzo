@@ -95,13 +95,14 @@ async def test_the_first_card_says_it(home: Path) -> None:
     assert ready.summary == (
         "Run this in your Enzo folder, with internet (it could send files out): pip install cowsay"
     )
-    # Sure to fail inside: said at once, and only then may it ask to run outside.
-    outside = ShellParams(command="docker ps", outside_sandbox=True)
-    with pytest.raises(FileToolError, match="in the sandbox first"):
-        await tool.prepare(outside)
+    # Sure to fail inside: said at once. Asked outside first, it gets its card at once.
     with pytest.raises(FileToolError, match="does not work in the sandbox"):
         await tool.prepare(ShellParams(command="docker ps"))
+    conversation_var.set("outside-first")
+    outside = ShellParams(command="docker ps", outside_sandbox=True)
     assert "outside the sandbox" in ((await tool.prepare(outside)).summary or "")
+    with pytest.raises(FileToolError, match="in the sandbox first"):
+        await tool.prepare(ShellParams(command="make", outside_sandbox=True))
 
 
 @pytest.mark.parametrize(
