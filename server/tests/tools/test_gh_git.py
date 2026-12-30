@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 
 from enzo.brain.models import ToolCall
 from enzo.tools import gh_git
+from enzo.tools.gh_git import refuse_bare_clone
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.shell import shell_tools
 from tests.fakes import fake_key
@@ -179,3 +181,11 @@ async def test_a_clone_by_name_alone_is_refused_with_the_command_that_works(
     await tool.prepare(tool.params(command=command))
     for whole in ("git clone o/r.git x", "git clone git@github.com:o/r.git", "gh repo clone r"):
         await tool.prepare(tool.params(command=whole))
+
+
+def test_a_command_with_many_flags_is_read_at_once() -> None:
+    """The pattern took twice as long for every two flags, on Enzo's own loop and before any card:
+    40 of them would have stopped Enzo for good."""
+    began = time.monotonic()
+    refuse_bare_clone("git clone " + "--a " * 24 + "o/r", Path("/nowhere"))
+    assert time.monotonic() - began < 1

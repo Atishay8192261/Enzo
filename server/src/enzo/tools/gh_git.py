@@ -24,7 +24,7 @@ _REACHES = re.compile(
 )
 _SETUP = re.compile(r"\bauth\s+setup-git\b")
 _BARE_CLONE = re.compile(
-    r"\bgit\s+clone\s+(?:--?[\w-]+(?:[= ]\d+)?\s+)*([\w.-]+)(?=\s*(?:$|[;&|\n]))"
+    r"\bgit\s+clone\s+(?:-[\w-]+(?:[= ]\d+)?\s+)*([\w.-]+)(?=\s*(?:$|[;&|\n]))"
 )
 _HTTPS = "https://github.com"
 _SSH = ("git@github.com:", "ssh://git@github.com/")
