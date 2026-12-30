@@ -7,6 +7,7 @@ import signal
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from enzo import __version__, cli, launcher, updates
@@ -175,3 +176,48 @@ def test_enzo_web_gives_the_terminal_back(
     said = capsys.readouterr().out
     assert "Ctrl+C" not in said
     assert stay_on.TOLD in said
+
+
+@pytest.mark.timeout(120)
+def test_an_update_starts_it_again_on_the_new_version_but_never_under_running_work(
+    enzo: service.Systemd,
+    machine: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert turn_on()
+    monkeypatch.setattr(updates, "newest_release", lambda _: "9.9.9")
+    monkeypatch.setattr(
+        updates, "upgrade", lambda *_a, **_k: updates.Upgraded(ok=True, version="9.9.9", output="")
+    )
+    monkeypatch.setattr(cli.rosetta, "under_rosetta", lambda: False)
+    first = enzo.status().pid
+
+    monkeypatch.setattr(launcher, "working", lambda *_: True)
+    assert cli.update() == 0
+    assert "when you next open it" in capsys.readouterr().out
+    assert enzo.status().pid == first
+
+    monkeypatch.setattr(launcher, "working", lambda *_: False)
+    assert cli.update() == 0
+    assert launcher.health(port()) is not None
+    assert enzo.status().pid not in (None, first)
+
+
+@pytest.mark.timeout(120)
+def test_the_apps_have_its_switch(enzo: service.Systemd) -> None:
+    assert turn_on()
+    token = launcher.auth_headers(state_dir(), port())
+    with httpx2.Client(base_url=launcher.url_for(port()), headers=token) as c:
+        assert c.get("/stay-on", headers={"Authorization": "none"}).status_code == 401
+        assert c.get("/stay-on").json() == {"on": True}
+        assert c.put("/stay-on", json={"on": False}).json() == {"on": False}
+        assert not enzo.unit_path.exists()
+        assert c.get("/healthz").status_code == 200  # this page keeps its Enzo
+        assert c.put("/stay-on", json={"on": True}).json() == {"on": True}
+    assert turn_on()  # the next app that opens
+
+
+def test_a_terminal_with_folders_of_its_own_keeps_the_old_way(enzo: service.Systemd) -> None:
+    """A login doesn't know them: the service would start on an empty database."""
+    assert not stay_on.ensure(environ={**TERMINAL, "XDG_DATA_HOME": "/data"}, say=lambda _: None)

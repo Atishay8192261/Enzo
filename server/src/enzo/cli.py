@@ -37,6 +37,7 @@ import webbrowser
 from collections.abc import Callable, Iterator
 from importlib import resources
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, NoReturn
 from urllib.parse import urlsplit
 
@@ -931,6 +932,8 @@ def doctor() -> int:
 
 
 def update() -> int:
+    from enzo.deploy import service  # noqa: PLC0415 - before the files under it change
+
     if updates.upgrade_argv() is None:
         print(f"Update by running the install command again:\n  {INSTALL}")
         return 0
@@ -962,17 +965,15 @@ def update() -> int:
             f"Updated Enzo {__version__} → {now}. The next `enzo` fetches the matching terminal "
             "app and updates your data."
         )
-        _move_service_on()
+        _move_service_on(service)
     return 0
 
 
-def _move_service_on() -> None:
+def _move_service_on(service: ModuleType) -> None:
     """After an update: the Enzo that stays on starts again on the new version, unless it works on
     something: then the next app that opens does it (``_bring_up``)."""
-    from enzo.deploy import service  # noqa: PLC0415
-
     port = service.recorded_port()
-    if port is None or not service.here():
+    if port is None or not service.here() or launcher.health(port) is None:
         return
     if launcher.working(port, launcher.auth_headers(state_dir(), port)):
         print("Enzo is working on something: it moves to the new version when you next open it.")
@@ -1193,7 +1194,8 @@ def _bring_up(port: int) -> None:
         up = service.start()
     else:
         print(f"Restarting Enzo for version {__version__}…")
-        up = service.install(service.this_enzo(), port, terminal=os.environ).ok
+        done = service.install(service.this_enzo(), port, terminal=os.environ, boot=False)
+        up = done.ok
     if not up:
         msg = "Enzo doesn't start here. See why: enzo service status"
         raise launcher.LauncherError(msg)

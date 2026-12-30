@@ -74,6 +74,16 @@ def turn_off(*, mgr: service.Manager | None = None) -> None:
     service.forget(mgr=mgr)
 
 
+def is_on() -> bool | None:
+    """Whether the user's Enzo stays on. None: not a choice here (a clone, or another machine's)."""
+    if service.here():
+        return True
+    saved = _choice().get("on")
+    if service.recorded_port() is not None or (saved is None and updates.upgrade_argv() is None):
+        return None
+    return saved is not False  # the next app that opens turns it on
+
+
 def chosen(*, on: bool, failed: str | None = None) -> None:
     """Remember whether the user's Enzo stays on, or that it could not (tried again by the next
     version)."""
@@ -96,6 +106,8 @@ def _wanted(environ: Mapping[str, str]) -> bool:
         return False
     return (
         updates.upgrade_argv() is not None  # installed for a user, not a clone or a test
+        # Folders moved by the terminal alone: a login doesn't know them, so it would find no data.
+        and not any(environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"))
         and not any(k.startswith(_OWN_WAY) and k not in _FINE for k in environ)
         and record.load(Settings().config_dir) is None  # theirs is on another machine
     )
