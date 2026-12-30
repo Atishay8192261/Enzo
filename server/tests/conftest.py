@@ -55,3 +55,9 @@ def _vault_secrets_forgotten() -> Iterator[None]:
     """A value one test stored in a vault is not redacted from a later test's log."""
     yield
     vault.forget_known()
+
+
+@pytest.fixture(autouse=True)
+def _no_gh_of_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gateway in a test never finds the developer's own ``gh`` and GitHub sign-in (ADR 0132)."""
+    monkeypatch.setattr("enzo.gateway.app.gh_tools", list)

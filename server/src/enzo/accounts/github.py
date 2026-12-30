@@ -23,8 +23,9 @@ expiring access tokens and rotating refresh tokens. Enzo uses the device flow wi
 4. Refresh before expiry via ``POST https://github.com/login/oauth/access_token`` with
    ``grant_type=refresh_token``, serialized across callers and processes. A sign-in made in one
    click needs the client secret here; one made with a code must not send it.
-5. Local sign-out removes tokens here and invalidates in-flight sign-ins; ending the access at
-   GitHub is the user's step, in GitHub's application settings (ADR 0113, ADR 0127).
+5. Sign-out invalidates in-flight sign-ins, ends Enzo's access at GitHub and removes the tokens
+   here. Ending it at GitHub needs the client secret: without one it is the user's step, in
+   GitHub's application settings (ADR 0127).
 """
 
 import asyncio
@@ -43,7 +44,7 @@ from pydantic import SecretStr
 
 from enzo.accounts.answers import renewal_trouble, trouble
 from enzo.accounts.google import challenge
-from enzo.accounts.revoke import Revocation
+from enzo.accounts.revoke import Revocation, revoke
 from enzo.accounts.store import CredentialStore, GitHubCredential, held
 from enzo.brain.errors import (
     AuthError,
@@ -53,7 +54,7 @@ from enzo.brain.errors import (
     ProviderTimeoutError,
     RateLimitError,
 )
-from enzo.connectors.github import app_installed, github_login
+from enzo.connectors.github import app_installed, end_app_access, github_login, token_refused
 
 log = logging.getLogger("enzo.accounts.github")
 
@@ -912,20 +913,58 @@ class GitHubSignIn:
         self._on_change()
 
     async def sign_out(self) -> Revocation:
-        """Cancel pending attempts, hold renewal locks, and remove local tokens.
-
-        Ending the access at GitHub is the user's step (ADR 0127, Consequences). Returns
-        ``not_confirmed`` with ``failure=None``.
-        """
+        """End Enzo's access at GitHub, then forget the tokens here whatever it said. Holds the
+        renewal lock, so no renewal swaps the token meanwhile. A sign-in begun before this is done
+        is cancelled: GitHub ends the app's newest token too."""
         self.cancel_pending()
         async with (
             self._renewing,
             held(self._store.lock_path("github-renewal"), provider=PROVIDER, label="GitHub"),
         ):
+            result = await self._end_access()
             self.cancel_pending()
             self._store.disconnect(PROVIDER)
-        log.info("github sign-out", extra={"remote_sign_out": "not_confirmed", "failure": None})
-        return Revocation("not_confirmed")
+        return result
+
+    async def _end_access(self) -> Revocation:
+        """It takes the client secret and a token that works, so one that ran out is renewed first.
+        GitHub's page doesn't say how it answers for a token that was ended already, so after a
+        refusal GitHub is asked about the token itself."""
+        credential = self.credential()
+        secret = self._secret_for(credential) if credential else None
+        if credential and secret and credential.refresh_token and self._expired(credential):
+            try:
+                credential = await self._renew(credential, credential.refresh_token)
+            except AuthError:
+                gone = self.credential() is None  # GitHub said so, and the renewal forgot it
+                return _not_asked(
+                    Revocation("already_ended") if gone else Revocation("not_confirmed", "refused")
+                )
+            except BrainError:
+                return _not_asked(Revocation("not_confirmed", "unavailable"))
+        dead = False
+
+        async def ask() -> httpx2.Response | None:
+            nonlocal dead
+            if credential is None or secret is None:
+                return None
+            token = credential.access_token.get_secret_value()
+            app = credential.client_id, secret.get_secret_value()
+            response = await end_app_access(self._http, app, token)
+            if response.is_client_error:
+                dead = await token_refused(self._http, token)
+            return response
+
+        return await revoke(ask, log=log, what="github", already_ended=lambda _response: dead)
+
+
+def _not_asked(result: Revocation) -> Revocation:
+    """Renewing already said how the sign-out goes."""
+    log.info(
+        "github sign-out",
+        extra={"remote_sign_out": result.outcome, "failure": result.failure},
+    )
+    return result
 
 
 def _signed_in(login: str) -> str:

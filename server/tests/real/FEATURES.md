@@ -47,7 +47,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | An update from the last version keeps everything | none | fixes:backup |
 | Falling back to a second provider | none | left out: needs a second provider's key |
 
-## Tools: 111, 97 with a test
+## Tools: 112, 97 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
@@ -156,6 +156,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | stop_workflow | none | first:stop-both, tools:stop-a-workflow |
 | browser_ask_control | Dec 23, 0.4.0: worked | **none yet** |
 | browser_ask_sign_in | Dec 23, 0.4.0: worked | tools:browser-login |
+| look_on_github | none | **none yet** |
 | view_image | none | tools:receipt-in-the-folder |
 | spend_more_today | Dec 29, #479 (gpt-6-luna): worked | repeats:limit |
 | show_card | Dec 23, 5aaa8f4b: worked | tools:compare-in-a-card |

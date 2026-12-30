@@ -15,6 +15,8 @@ import asyncio
 import contextlib
 import functools
 import ipaddress
+import json
+import operator
 import re
 import socket
 import urllib.request
@@ -22,13 +24,16 @@ import warnings
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Literal
+from itertools import islice
+from textwrap import shorten
+from typing import Any, ClassVar, Literal
 from urllib.parse import unquote_plus, urljoin, urlsplit
 
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 from urllib3.exceptions import DependencyWarning
 
+from enzo.tools.addresses import exact, without_hash
 from enzo.tools.boundaries import FACE_REFUSAL, is_face_search_site
 from enzo.tools.pinned import REFUSED, allow_private
 from enzo.tools.registry import Outgoing, Tool, plain_words, tool
@@ -125,10 +130,15 @@ class ReadParams(_Params):
 
 
 class Page(BaseModel):
+    #: In full before a long page's shortened text: the addresses are what it can go on with.
+    WHOLE_FIELDS: ClassVar[tuple[str, ...]] = ("url", "links")
     url: str  # after redirects
     title: str | None
     text: str
     truncated: bool
+    #: Where it links to, those in its text first: "words address". A model that saw none guessed
+    #: the next address, and a guess asks the user (ADR 0104).
+    links: list[str] = Field(default_factory=list, exclude_if=operator.not_)
     #: How to cite it in a reply, after the sentence's punctuation (spec §10.3).
     cite: str = ""
 
@@ -167,7 +177,8 @@ def web_tools(
         name="read_page",
         description=(
             "Read a web page as plain text (no login, no clicks). Use it to read a search "
-            "result or an address the user gave. A failure means only that this fetch failed."
+            "result, an address the user gave, or one of the `links` of a page you read: copy "
+            "it, never guess one. A failure means only that this fetch failed."
         ),
         timeout_s=30,
         untrusted_output=True,
@@ -423,9 +434,70 @@ def main_text(url: str, kind: str, body: bytes) -> tuple[str | None, str]:
     return doc.title, doc.text
 
 
+#: The parts around a page's own text: their links come last.
+_AROUND = frozenset({"nav", "header", "footer", "aside"})
+#: Of a page's links, so many at most, in so many characters: enough to go on, few tokens.
+MAX_LINKS = 40
+MAX_LINKS_CHARS = 4_000
+_LINK_WORDS = 60
+#: Links looked at in a page made of them.
+_LINKS_READ = 3_000
+
+
+def page_links(url: str, body: bytes) -> list[str]:
+    """Where a page links to, those in its own text first, in its order: "words address"."""
+    tree = trafilatura.load_html(body)
+    if tree is None:
+        return []
+    base = url
+    with contextlib.suppress(ValueError):  # a broken one is no reason to lose the page
+        base = next((urljoin(url, b.get("href", "")) for b in tree.iter("base")), url)
+    here, own, around = without_hash(exact(url)), dict[str, str](), dict[str, str]()
+    for a in islice(tree.iter("a"), _LINKS_READ):
+        words = shorten(a.text_content(), _LINK_WORDS, placeholder="…")
+        try:
+            to = without_hash(urljoin(base, (a.get("href") or "").strip()))
+            parts = urlsplit(to)
+        except ValueError:
+            continue
+        if not words or parts.scheme not in ("http", "https") or not parts.hostname:
+            continue
+        if parts.username or re.search(r"\s", to) or exact(to) == here:
+            continue
+        beside = any(up.tag in _AROUND for up in a.iterancestors())
+        (around if beside else own).setdefault(to, words)
+    found, left = list[str](), MAX_LINKS_CHARS
+    for to, words in (own | {k: v for k, v in around.items() if k not in own}).items():
+        line = f"{words} {to}"
+        if len(line) <= left and len(found) < MAX_LINKS:
+            found.append(line)
+            left -= len(line)
+    return found
+
+
 def _to_page(url: str, kind: str, body: bytes, max_chars: int) -> Page:
     title, text = main_text(url, kind, body)
-    truncated = len(text) > max_chars
     return Page(
-        url=url, title=title, text=text[:max_chars], truncated=truncated, cite=citation(url)
+        url=url,
+        title=title,
+        text=text[:max_chars],
+        truncated=len(text) > max_chars,
+        links=[] if kind == "text/plain" else page_links(url, body),
+        cite=citation(url),
     )
+
+
+def page_in(result: str) -> dict[str, object]:
+    """The page a read gave back, from the result's own JSON: whole, or for a long one its address
+    and its links, then its text. The page's text is a value in there, so it adds no address."""
+    found: dict[str, object] = {}
+    at = result.find("{")
+    while at >= 0:
+        try:
+            part, end = json.JSONDecoder().raw_decode(result, at)
+        except ValueError:  # its text was cut: nothing after it is read
+            break
+        if isinstance(part, dict):
+            found = part | found
+        at = result.find("{", end)
+    return found

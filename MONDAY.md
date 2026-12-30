@@ -6,8 +6,18 @@
 This branch is a **test build**. It never merges. It holds every waiting fix together. Each pull request merges by
 itself, only after its own lines below passed with real AI.
 
-**State: NOT TESTED with real AI, all of it.** Every script below ran to its end on a cloud computer with a scripted AI.
-That shows that the scripts work. It proves nothing about Enzo.
+**Built new on main `6dcf3707`, Dec 29.** Lines 1 to 4, 6, 10, 11 and 25 to 41 are done: passed and in main. Lines 5, 7, 8 and 9
+are in main too, after a local AI: each still owes its ChatGPT run before the release.
+
+- **In here, with security's OK:** 453, 479, 481, 478, 485, 504, 452, 440, 444, 446, 474, 480, 482 (as joined on
+  `test/482-on-queue`), 484, 493, 494, 497, 498 (line 43, was 475), 499 (line 47a, was 461), 500, 501.
+- **Missing, still changing:** 437, 502, 505, 506. With 437 goes 469: skip part B, its lines need both.
+- **Missing, waits for its own test on the Mac:** Enzo's own web search (486, 488, 489, 490) and 495, on `test/own-web`.
+- **Left out, can wait:** 439 (line 45), 456, 457 (line 46).
+- 497, 500, 501 and 504 have no line here: their real AI asks are in their own descriptions.
+
+**State: NOT TESTED with real AI as one build.** Some fixes passed alone on ChatGPT: see issue 129 and each pull request.
+The checks on this branch ran with a scripted AI. They prove nothing about how a real AI uses Enzo.
 
 ## Rules
 
@@ -152,17 +162,13 @@ The browser asks on practice sites, deep research (about 1M alone) and tools no 
 
 ## Merging, after the lines passed
 
-Order: 464, 462 (or 463), 459, 458, 467, 478, 465, 414, 415, 435, 444, 452, 449, then 437, 469, 470, 471, 477, 479, 472, 481, 473,
-474, 475, 480, 482, 461, 440, 446, 457, 445, 439. Every clash is already settled on this branch: copy the settled file from here.
+The order that clashes least, and how each clash was settled here:
 
-- **Database changes:** 0044 (464), then 0047 (462) on top of it, then the saved line's. That one must be renamed from 0045 to
-  **0048** on top of 0047 when 470 merges. Left at 0045, an Enzo that already has 0047 would never get it.
+- **481, 453, 479, 478, 485, 504, 452, 440, 444, 474, 480, 498, 499, 500, 501** go on in this order with no clash.
+- **482 (`test/482-on-queue`) after 481:** in `tests/subagents/test_helpers.py` keep 481's new test.
+- **446 after 484:** only import lines in `accounts/github.py`: keep both, as security approved.
+- **493 after 453:** in `clients/web/src/App.tsx`, 493's `Accounts` line and 453's `SignedIn` that forgets unsent words.
+- **494, then 497:** no clash.
 - **482 and 470:** `finished()` waits for the chat's tasks, not only its running turn, and the helpers' chats go to `deleted()`.
-- **464 and 459:** both change the timeout words in `tools/registry.py`. Keep 464's.
-- **464 and 437:** commands an Enzo that died left running must end before chats are settled (`gateway/app.py`).
-- **435 and 471:** `working()` counts running chats, not messages that wait behind an open card (`agent/service.py`).
-- **462 and 414:** an allergy rides in the instructions, so 414's tests use a memory taken off that list.
-- **Colour test:** 458's version of `tests/app/test_screens.py` stays.
-- 415 has an AI co-author line in commit 35404926: take it out when merging.
 
 Clean up: `rm -rf "$HOME/enzo-monday"`

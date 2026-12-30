@@ -200,8 +200,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   `usePaste` into a ref and draws dots. Tests paste with `mockInput.pasteBracketedText`.
 - GitGuardian flags realistic fake keys: tests use `tests/fakes.py` `fake_key()` (low entropy). Force-push
   is blocked here: to drop a flagged commit, push a new branch, open a new PR, close the old one.
-- Routing never switches brains mid-turn: native reasoning parts are keyed by provider, not model,
-  and replay across models is unverified (ADR 0010). The `done` event's `model` is the served model.
+- Auto may change the model inside a turn, within one provider: when the job shows or its steps keep failing (ADR 0133,
+  `enzo.agent.auto`). A model the user picked never changes. Native reasoning parts are keyed by provider, not model:
+  Claude drops another model's, OpenAI's answer is unverified, so a refusal goes back to the model before. The `done` event's `model` is the served model.
 - `pnpm -s typecheck` hides failing packages' errors: run plain `pnpm typecheck` and read the output.
 - Live streaming replies without real keys: a mock OpenAI-compatible server that streams
   `response.output_text.delta` then `response.completed` drives `OpenAIBrain` end to end.
@@ -322,7 +323,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   never repeated by Enzo unless its tool is marked `reads=True`. A new tool that only looks something up gets that mark, one
   that changes anything does not. `enzo.agent.unfinished.settle` closes a cut turn; `service.recover()` runs first at a start.
   A test that leaves a rig working ends with `idle()`; closing waits for turns to be written down (`service.close`).
-- The saved line (ADR 0117, migration 0045, `enzo.store.turns`): every message and job is a row in `turns` before anything is
+- The saved line (ADR 0117, migration 0048, `enzo.store.turns`): every message and job is a row in `turns` before anything is
   done with it; `turns.id` is the turn id everywhere. `service.send` never refuses a second message, it waits. The answer to
   the last open card starts its turn on the server. At a start `recover()` settles, then `go_on()` runs what waited, last.
   The user's message joins a running turn after its step (`enzo.steer`): a turn starts at `turn_starts`, not at each user message.
@@ -365,15 +366,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   a test checks only its own (record what `harness.throwaway_database` yields).
 - Files a turn makes go with its reply (ADR 0038): `Tool.delivers`; `enzo.agent.delivery` reads them from the transcript;
   `done.files` is empty while waiting for approval; `GET /files/{path}` serves only the Enzo folder, as an attachment.
-- Boxes (`enzo.boxes`, ADR 0118): every command runs boxed (Landlock + seccomp by ctypes, Seatbelt), one folder per box under
-  `<state>/boxes`. `reach.py` says what a command may touch (hidden files are closed by themselves: a new tool folder goes in
-  `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
-  Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
-  Tests that must reach something real pass `Space(..., outside_sandbox=True)`.
-- The line for commands (`boxes/line.py`, ADR 0118): `Tool.line` waits for a place before the tool's time limit starts; the step's
-  own words change with a `tool_label` event (`StepSays`). `boxes/limits.py` stops a command that takes too much memory or disk.
-  On macOS never call psutil's `memory_full_info` on another program: the call can hang for good. Use `proc_pid_rusage`.
-  A tool that runs the user's commands needs `line=boxes.line.place`. One command of a turn runs at a time: a test that needs two sets `turn_var`.
 - `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or
   keys); under a keeper (`enzo.boxes.keeper`, stdlib only) that stops all it started at the end, on timeout or stop, and when
   Enzo dies (its lifeline pipe closes). Its result starts with `made` (files new or changed
@@ -911,7 +903,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   Connect pill that signs in to the service's own server (ADR 0098) and shows the usual preview before Add. Slack,
   Asana and Home Assistant wait for hand-registered clients or client id documents.
 - [x] Gateway token by default (ADR 0097): an installed gateway makes its own token (`gateway-token` in the state dir,
-  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_session_<port>` cookie (the port in the name, #434) (a 30-day session, never
+  0600; `ENZO_API_TOKEN` wins) and requires it, as a bearer or the `enzo_session` cookie (a 30-day session, never
   the token: decision 7). Enzo's own programs read it
   (`gateway_token.py`); `enzo token` prints it; `enzo web` signs the browser in with a one-time code
   (`/auth/web-code`, `/auth/web`); the always-on machine's token comes over SSH. `enzo-server` requires it too (`scripts/dev.sh` passes it on); tests: no token.
@@ -1010,4 +1002,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   gateway token, drops cookies and `Origin`, streams the answer; `ENZO_DEMO=1` leaves out the browser, computer,
   code and media toolboxes and `run_command` and refuses account and machine routes (`enzo.gateway.demo`). Tests:
   `tests/demo`, `tests/gateway/test_demo.py`. Real Oracle VM and Funnel pending Atishay's sign-ups.
+- [x] One way to GitHub (Atishay 2026-12-26, ADR 0132): a connected account's tools, else `look_on_github` (reads through the
+  user's own `gh`, no shell, a fixed list, github.com only), which says "not connected" when there is no `gh`. Changes go through `run_command`, where git signs in to github.com as `gh`
+  does (`enzo.tools.gh_git`: settings for that one command, never the user's own; no `SSH_AUTH_SOCK`).
+  Tests never see the developer's `gh` (`_no_gh_of_this_computer` in `tests/conftest.py`).
 - Then continue in the order of the spec §17 checklist.

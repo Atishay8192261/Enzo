@@ -73,27 +73,6 @@ describe("chat reducer", () => {
     expect(s.draft).toBe("Found it.");
   });
 
-  it("a step that waits in line says so, until its turn comes", () => {
-    let s = reduce(ready, { type: "event", event: started("c1", "Running a command: make") });
-    const waits = "Running a command: make (waits for a free place: number 2 in line)";
-    s = reduce(s, { type: "event", event: { type: "tool_label", id: "c1", label: waits } });
-    expect(plain(s.items)).toEqual([
-      { role: "step", text: waits, callId: "c1", status: "running" },
-    ]);
-    const runs = "Running a command: make";
-    s = reduce(s, { type: "event", event: { type: "tool_label", id: "c1", label: runs } });
-    expect(plain(s.items)).toEqual([{ role: "step", text: runs, callId: "c1", status: "running" }]);
-  });
-
-  it("a finished step says how it ended", () => {
-    let s = reduce(ready, { type: "event", event: started("c1", "Running a command: make") });
-    const label = "Running a command: make (the sandbox stopped part of it)";
-    s = reduce(s, { type: "event", event: finished("c1", label, "ok") });
-    expect(plain(s.items)).toEqual([
-      { role: "step", text: label, callId: "c1", status: "ok", ms: 5 },
-    ]);
-  });
-
   it("streams text into a draft, then commits the final answer", () => {
     let s = reduce(ready, { type: "user_sent", text: "hi" });
     // Providers stream raw chunks that carry their own spacing, even mid-word.
@@ -573,7 +552,7 @@ describe("chat reducer", () => {
           type: "approval_needed",
           id: "appr_9",
           tool: "run_command",
-          summary: "Run this in your Enzo folder: pytest",
+          summary: "Run this command in your Enzo folder: pytest",
           detail: null,
           arguments: { command: "pytest" },
           privacy: [],

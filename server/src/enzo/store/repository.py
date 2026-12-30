@@ -635,12 +635,11 @@ class Store:
         so does the work only it started (``owned_work``: helpers, their own chats, workflow
         runs). Memories, people, goals, scheduled tasks, Library files and the spending ledger
         stay, with no chat. One taken back out of the trash meanwhile, and one moved there since,
-        are never touched. Returns the chats the user had (not the helpers'), and the images only
+        are never touched. Returns every chat that went, the helpers' too, and the images only
         they held. Stop what is still working first (``owned_work``)."""
         if not chats:
             return [], set()
-        gone, loose = await self._erase(trashed=chats)
-        return [c for c in gone if c in set(chats)], loose
+        return await self._erase(trashed=chats)
 
     async def trashed_ids(self, conversation_id: uuid.UUID | None = None) -> list[uuid.UUID]:
         """The chats in the trash (or this one, if it is there)."""

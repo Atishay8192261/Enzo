@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import httpx2
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, params, status
+from fastapi import Cookie, Depends, FastAPI, Header, HTTPException, Request, params, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -33,7 +33,6 @@ from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
 from enzo.awake import Awake
-from enzo.boxes.manager import Boxes
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
@@ -47,6 +46,7 @@ from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
 from enzo.connectors.again import KEEPS_TRYING, TryAgain, busy, why_not
 from enzo.connectors.custom import RESERVED, CustomServers
+from enzo.connectors.gh import gh_tools
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
 from enzo.connectors.maps import maps_tools
@@ -104,7 +104,7 @@ from enzo.gateway.tavily import tavily_routes
 from enzo.gateway.updates import update_routes, working_route
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
-from enzo.gateway.web_sign_in import WebSessions, session_opens, web_sign_in_routes
+from enzo.gateway.web_sign_in import WebSessions, set_session_cookie, web_sign_in_routes
 from enzo.gateway.workflows import workflow_routes
 from enzo.goals import Goals
 from enzo.home import connect
@@ -254,14 +254,13 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
     )
 
     def authorized(
-        request: Request,
         response: Response,
         authorization: Annotated[str | None, Header()] = None,
+        enzo_session: Annotated[str | None, Cookie()] = None,
     ) -> None:
         """The bearer token (programs) or the session cookie ``/auth/web`` sets (the web app).
 
-        The cookie holds a session secret, never the token (ADR 0097 decision 7). Its name
-        carries the port (#434); one under the bare name, set before, is moved to it.
+        The cookie holds a session secret, never the token (ADR 0097 decision 7).
         """
         if cfg.api_token is None or sessions is None:
             return
@@ -270,7 +269,10 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
             authorization.encode(), expected.encode()
         ):
             return
-        if session_opens(request, response, sessions, cfg.port):
+        seen = sessions.check(enzo_session)
+        if enzo_session is not None and seen != "no":
+            if seen == "renewed":  # the browser keeps the cookie as long as the session lasts
+                set_session_cookie(response, enzo_session)
             return
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing or wrong token")
 
@@ -300,7 +302,7 @@ def create_app(  # noqa: PLR0913 - the parts a test or the installed gateway inj
 
     _include_routes(app, auth, cfg)
     if sessions is not None:
-        app.include_router(web_sign_in_routes(auth, sessions, cfg.port))
+        app.include_router(web_sign_in_routes(auth, sessions))
     _finish(app, cfg)
     return app
 
@@ -510,10 +512,6 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
-    # A command an Enzo that died left running ends before any chat goes on.
-    gone = await Boxes(private=(cfg.config_dir,)).recover()
-    if not gone.sure:
-        log.warning("boxes.unsure", extra={"left": list(gone.unsure)})
     # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
     unsure = await service.recover(await helpers.chats())
     runner.unsure = unsure
@@ -799,7 +797,9 @@ def _browsers(cfg: Settings, notify: Notify) -> Browsers:
 def _projects(app: FastAPI, store: Store, cfg: Settings) -> Projects:
     """Granted project folders; Enzo's own folders are never one."""
     app.state.projects = projects = Projects(
-        store.engine, own=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir())
+        store.engine,
+        own=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir()),
+        workspace=cfg.workspace_dir,
     )
     return projects
 
@@ -999,8 +999,12 @@ class Connectors:
         else:
             return
         if self._latest[name] == run:  # else a later change (a disconnect) decides
-            self._registry.replace_group(name, loaded)
             problem = None if loaded or name == "google" else self._accounts.problem(name)
+            own_gh = name == "github" and not loaded and failed is None and problem is None
+            if own_gh:
+                # No account connected: the user's own gh, never both (ADR 0132).
+                loaded = gh_tools()
+            self._registry.replace_group(name, loaded, always=own_gh)
             if failed is not None:
                 why, passes = why_not(_LABELS[name], failed)
                 if passes:

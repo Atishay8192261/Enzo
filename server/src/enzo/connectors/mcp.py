@@ -630,15 +630,12 @@ class McpConnector:
                 self._explained(msg, name, arguments),
                 stop=stop,
                 outside_words=True,
-                temporary=passes(last.status) and not lost,
+                temporary=passes(last.status),
             )
         lost = sent and not never_sent(exc)
         why = unreachable(label, exc, lost=lost)
-        return ConnectorError(
-            why or f"could not reach {label} ({type(leaf(exc)).__name__})",
-            stop=stop,
-            temporary=why is not None and not lost,
-        )
+        msg = why or f"could not reach {label} ({type(leaf(exc)).__name__})"
+        return ConnectorError(msg, stop=stop, temporary=why is not None)
 
     async def _send(
         self, client: Client, name: str, arguments: dict[str, Any], answer: Confirmation | None

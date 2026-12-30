@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.context import current_conversation, job_var, said_var
 from enzo.privacy.detect import RuleKind
 from enzo.privacy.rules import RuleRefusedError, Rules, said_by_user
+from enzo.tools.addresses import named_in_all
 from enzo.tools.registry import AlwaysAsks, Prepared, Tool, plain_words, tool
 
 NOT_THEIR_WORDS = (
@@ -115,6 +116,10 @@ def privacy_tools(rules: Rules) -> list[Tool]:  # type: ignore[type-arg]
             "checks everything sent out (emails, invites, forms, posts, searches) against it."
         ),
         activity=_saving,
+        summary=lambda p: f"Save this privacy rule: “{'; '.join((p.rule, *p.words))}”",
+        # A record comes with every later message, so an address Enzo made up asks before it is
+        # kept (ADR 0104).
+        address=lambda p: named_in_all(p.model_dump(mode="json")),
         prepare=check_add,
     )
     async def add_discretion_rule(p: AddRuleParams) -> RuleOut:

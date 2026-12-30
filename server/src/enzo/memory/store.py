@@ -25,12 +25,11 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from enzo.boxes.kept import reading_waits, wrote
 from enzo.brain.models import Message, TextPart, ToolResult
 from enzo.context import current_conversation, turn_var
 from enzo.memory.always import OFF, Always, always_of, kept, why_sent
@@ -110,8 +109,6 @@ class _Seen:
     inode: int
 
 
-#: The message speaks of the user's own life: "get me a flight", "when my sister visits".
-_OWN_LIFE = re.compile(r"\b(?:i|me|my|mine|myself|we|us|our|ours)\b", re.IGNORECASE)
 #: The ``about`` of the one memory that says what the user is called (the first run sets it).
 NAME = "name"
 #: The longest name the user can be called (the setup screen's and Memory's limit).
@@ -347,21 +344,10 @@ class Memory:
         self, query: str, limit: int = RECALL, *, mode: Literal["recall", "search"] = "search"
     ) -> list[Fact]:
         """Current memories ``query`` is about, best match first: by meaning and words once the
-        model is ready (``recall``: only close matches), else matching any word of it.
-
-        An everyday ask rarely names the memory it needs ("what should I cook when my sister
-        visits?" never says peanuts), so a recall for a message about the user's own life takes
-        a looser match too, still close to the best one (ADR 0030 #8)."""
+        model is ready (``recall``: only close matches), else matching any word of it."""
         await self.read_edits()
         if self._index is not None and self._index.by_meaning:
-            loose = mode == "recall" and _OWN_LIFE.search(query)
-            hits = await self._index.find(
-                query,
-                sources={"memory"},
-                limit=limit,
-                mode=mode,
-                floor=self._index.embedder.tuning.search_floor if loose else None,
-            )
+            hits = await self._index.find(query, sources={"memory"}, limit=limit, mode=mode)
             ranked = [h.memory_id for h in hits if h.memory_id is not None]
             found = {f.id: f for f in await self._facts(MemoryRow.id.in_(ranked))}
             return [found[i] for i in ranked if i in found]
@@ -458,7 +444,7 @@ class Memory:
 
     async def _read_back(self) -> FileEdits | None:
         path = self.file
-        if path is None or reading_waits(path):  # a command could be writing it (ADR 0118)
+        if path is None:
             return None
         try:
             return await self._reconcile(path)
@@ -557,7 +543,6 @@ class Memory:
             await self._facts(), written_at=datetime.now(UTC), kept=self._kept, notes=self._notes
         )
         self._seen = await asyncio.to_thread(_write_whole, path, body)
-        wrote(path, body)
 
 
 async def _apply(
@@ -719,6 +704,13 @@ def gone_memories(
     """Where deleted memories' words can be in a saved chat: their recall lines, the memory
     tools' results and ``remember``'s own arguments (ADR 0007)."""
     starts = tuple(memory_line_start(i) for i in ids)
+    known = {same_key(t) for t in texts}
+
+    def lost(args: dict[str, Any]) -> list[str]:
+        if same_key(str(args.get("text", ""))) not in known:
+            return []
+        return [str(args[k]) for k in ("text", "about") if args.get(k)]
+
     return Gone(
         heading=MEMORY_HEADING,
         marks=[s.removeprefix("- ") for s in starts],
@@ -729,6 +721,7 @@ def gone_memories(
         card=lambda args: args.get("id") in set(ids),
         texts=texts,
         chats=chats,
+        lost=lost if texts else None,
     )
 
 
