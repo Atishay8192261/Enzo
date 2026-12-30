@@ -28,6 +28,10 @@ SNIPPET_CHARS = 400
 #: How long a source that says "too many requests" without saying how long is left alone.
 PAUSE_S = 60.0
 MAX_PAUSE_S = 3600.0
+#: How long before a busy site is asked its one more time when it names no wait, and the longest
+#: wait a search has time for.
+BUSY_S = 1.0
+SOON_S = 3.0
 DAYS: dict[Period, int] = {"day": 1, "week": 7, "month": 31, "year": 366}
 
 
@@ -53,6 +57,14 @@ class Found:
 
 class SourceError(Exception):
     """This source gave no usable answer. The search goes on with the others."""
+
+
+class BusyError(SourceError):
+    """It has no time right now, and may have in ``wait_s``."""
+
+    def __init__(self, why: str, wait_s: float) -> None:
+        super().__init__(why)
+        self.wait_s = wait_s
 
 
 class Source(Protocol):
@@ -103,7 +115,11 @@ class Site:
             if answer.status_code in (429, 503) or (
                 answer.status_code == 403 and answer.headers.get("x-ratelimit-remaining") == "0"
             ):
-                self.pause(_seconds(answer.headers.get("retry-after")))
+                wait = _seconds(answer.headers.get("retry-after"))
+                self.pause(wait)
+                if wait and wait <= SOON_S:
+                    msg = f"HTTP {answer.status_code}"
+                    raise BusyError(msg, wait)
             if answer.status_code != 200:
                 msg = f"HTTP {answer.status_code}"
                 raise SourceError(msg)
@@ -121,6 +137,15 @@ class Site:
     async def json(
         self, http: httpx2.AsyncClient, url: str, params: dict[str, str | int]
     ) -> dict[str, Any]:
+        try:
+            return await self._json(http, url, params)
+        except BusyError as busy:  # one more time, no more: a search has seconds
+            await asyncio.sleep(busy.wait_s)
+            return await self._json(http, url, params)
+
+    async def _json(
+        self, http: httpx2.AsyncClient, url: str, params: dict[str, str | int]
+    ) -> dict[str, Any]:
         body, _ = await self.get(http, url, params)
         try:
             data = httpx2.Response(200, content=body).json()
@@ -130,6 +155,8 @@ class Site:
         if not isinstance(data, dict):
             msg = "unreadable answer"
             raise SourceError(msg)
+        if error := data.get("error"):  # Wikipedia says "too busy" with HTTP 200
+            raise BusyError(plain(error, 200), BUSY_S)
         return data
 
 
@@ -150,6 +177,14 @@ def rows(data: dict[str, Any], *path: str) -> list[dict[str, Any]]:
     for key in path:
         at = at.get(key) if isinstance(at, dict) else None
     return [r for r in at if isinstance(r, dict)] if isinstance(at, list) else []
+
+
+def results(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """The results of a site that always sends the list, also an empty one."""
+    if not isinstance(data.get(key), list):
+        msg = "an answer without results"
+        raise SourceError(msg)
+    return rows(data, key)
 
 
 def web_address(value: object) -> str | None:
@@ -320,7 +355,7 @@ class HackerNews:
                 plain(h.get("story_text")) or f"{h.get('points') or 0} points on Hacker News",
                 when(h.get("created_at")),
             )
-            for h in rows(data, "hits")
+            for h in results(data, "hits")
             if h.get("title")
         ]
 
@@ -361,7 +396,7 @@ class StackOverflow:
                 if isinstance(made := q.get("creation_date"), int)
                 else None,
             )
-            for q in rows(data, "items")
+            for q in results(data, "items")
             if isinstance(q.get("question_id"), int)
         ]
 
@@ -385,6 +420,10 @@ class GitHub:
             "https://api.github.com/search/repositories",
             {"q": " ".join(ask.keywords[:4]) or ask.query, "per_page": 6},
         )
+        projects = results(data, "items")
+        if not projects and data.get("incomplete_results"):
+            msg = "it ran out of time"
+            raise SourceError(msg)
         return [
             Found(
                 plain(r.get("full_name"), 200),
@@ -392,7 +431,7 @@ class GitHub:
                 f"{plain(r.get('description'))} ({r.get('stargazers_count') or 0} stars)",
                 when(r.get("pushed_at")),
             )
-            for r in rows(data, "items")
+            for r in projects
             if (url := web_address(r.get("html_url")))
         ]
 
@@ -440,6 +479,8 @@ class Arxiv:
         url = web_address((text("id") or "").replace("http://", "https://"))
         if url is None:
             return None
+        if "/api/errors" in url:  # it sends a mistake as if it were a paper
+            raise SourceError(plain(text("summary"), 200))
         return Found(
             plain(text("title"), 200), url, plain(text("summary")), when(text("published"))
         )

@@ -17,6 +17,7 @@ from enzo.config import Settings
 from enzo.gateway.app import create_app
 from enzo.search import OwnSearch, OwnSearchParams, own_search_tool
 from enzo.search import engine as e
+from enzo.search import sources as s
 from enzo.search.rank import clean, coverage, keywords, language_of, rank, same_page
 from enzo.search.sources import (
     Arxiv,
@@ -272,6 +273,65 @@ async def test_one_source_down_is_named_and_the_others_still_answer(
     out = await search(Web(api_gdeltproject_org=answer), topic="news")
     assert out.no_answer == ["GDELT"]
     assert out.results
+
+
+#: What Wikipedia really said on Dec 30, 2026, with HTTP 200.
+BUSY = {
+    "error": {
+        "code": "cirrussearch-too-busy-error",
+        "info": "Search is currently too busy. Please try again later.",
+    }
+}
+_NO_PAPER = (
+    b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Error</title>'
+    b"<id>http://arxiv.org/api/errors#incorrect_id</id><summary>oops</summary></entry></feed>"
+)
+
+
+@pytest.mark.parametrize(
+    ("host", "name", "topic", "answer"),
+    [
+        ("en_wikipedia_org", "Wikipedia", "general", BUSY),
+        ("api_gdeltproject_org", "GDELT", "news", BUSY),
+        ("hn_algolia_com", "Hacker News", "general", {"message": "Too many", "status": 429}),
+        ("api_stackexchange_com", "Stack Overflow", "code", {"error_id": 502}),
+        ("api_github_com", "GitHub", "code", {"incomplete_results": True, "items": []}),
+        ("api_github_com", "GitHub", "code", {"message": "Try later"}),
+        ("export_arxiv_org", "arXiv", "science", _NO_PAPER),
+    ],
+)
+async def test_a_failure_inside_a_normal_answer_is_not_nothing_found(
+    host: str, name: str, topic: str, answer: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(s, "BUSY_S", 0.0)
+    out = await search(Web(**{host: answer}), topic=topic)
+    assert out.no_answer == [name]
+    assert out.results
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        httpx2.Response(200, json=BUSY),
+        httpx2.Response(503, headers={"retry-after": "1"}),
+    ],
+)
+async def test_a_busy_site_is_asked_once_more(
+    first: httpx2.Response, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(s, "BUSY_S", 0.0)
+    web = Web(en_wikipedia_org=first)
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        said = web(request)
+        if request.url.host == "en.wikipedia.org":
+            web.answers["en.wikipedia.org"] = WIKIPEDIA
+        return said
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as http:
+        found = await Wikipedia().find(Ask("PostgreSQL", ("PostgreSQL",)), http)
+    assert found
+    assert [r.url.host for r in web.asked].count("en.wikipedia.org") == 2
 
 
 async def test_a_source_that_breaks_never_breaks_the_search() -> None:
