@@ -2,6 +2,7 @@
 happens when a source fails."""
 
 import asyncio
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -405,8 +406,12 @@ async def test_a_dated_search_that_found_what_it_should_stays_dated() -> None:
 @pytest.mark.parametrize("topic", ["shopping", "places"])
 async def test_what_no_free_source_knows_fails_and_a_whole_web_search_answers(topic: str) -> None:
     web = Web()
-    with pytest.raises(WebToolError, match="products or places"):
-        await search(web, "ramen San Jose", topic=topic, time_range="year")
+    async with web.client() as http:
+        tools = ToolRegistry([own_search_tool(OwnSearch(http))])
+        args = {"query": "ramen San Jose", "topic": topic, "time_range": "year"}
+        call = ToolCall(id="c1", name="web_search", arguments_json=json.dumps(args))
+        refused = await tools.execute(call)
+    assert refused.status == "needs_another_ai"
     assert not web.asked  # nobody hears a question nobody can answer
 
     class Account(Wikipedia):
