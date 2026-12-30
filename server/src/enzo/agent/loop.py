@@ -33,7 +33,7 @@ from enzo.agent.history import declined_before, failed_before, open_calls, unkno
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
-from enzo.brain.models import BrainResponse, Message, TextDelta, TextPart, ToolCall, ToolSpec
+from enzo.brain.models import BrainResponse, Message, TextDelta, TextPart, ToolCall, ToolSpec, looks
 from enzo.brain.router import (
     AllBrainsFailedError,
     CallRecord,
@@ -262,9 +262,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
-    sees = router.can_see(
-        task, override=override, affinity=affinity, vision=any(m.images for m in history)
-    )
+    sees = router.can_see(task, override=override, affinity=affinity, vision=looks(history))
     ask = _Ask(
         router,
         registry,
@@ -401,7 +399,7 @@ class _Ask:
     def _moved(self, task: TaskKind, messages: Sequence[Message]) -> "_Ask":
         """This reply routed as ``task`` by the provider that has the chat; as it was when that
         provider has no other model for it."""
-        router, vision = self.router, any(m.images for m in messages)
+        router, vision = self.router, looks(messages)
         try:
             base: TaskKind = "streaming" if self.task == "reading" else self.task
             now = router.plan(base, affinity=self.affinity, quiet=True, vision=vision).primary
@@ -476,6 +474,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
                 affinity=ask.affinity,
                 budget_tokens=ask.budget_tokens,
                 provider=ask.provider,
+                fallback=fit.stands_in,
             ):
                 if isinstance(event, RoutedDone):
                     routed = event.routed

@@ -21,6 +21,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from enzo.brain.config import TIERS, BrainConfig, BrainsConfig, TaskKind, Tier
@@ -29,12 +30,15 @@ from enzo.brain.factory import build_brain, has_key
 from enzo.brain.models import (
     BrainResponse,
     Message,
+    Sight,
     StreamDone,
     TextDelta,
     TextPart,
     ToolChoice,
     ToolSpec,
+    looks,
     offered_to,
+    unseen,
 )
 from enzo.brain.pricing import cost_usd
 from enzo.brain.provider import BrainProvider
@@ -255,14 +259,28 @@ class Router:
         override: str | None = None,
         affinity: str | None = None,
         quiet: bool = False,
-        vision: bool = False,
+        vision: Sight = False,
         provider: str | None = None,
     ) -> RoutePlan:
         """Choose a primary and one fallback. ``override`` is a brain or a tier the user picked;
         ``affinity`` (the conversation id) keeps a conversation with one provider. ``quiet``: a
         look ahead (e.g. at the budget) that sends nothing, so it is not logged as a route.
-        ``vision``: the prompt has an image, so only brains that can see are chosen.
+        ``vision``: the prompt has an image, so only brains that can see are chosen. One from
+        before in the chat asks for them, and goes on without when there is none (ADR 0136).
         ``provider``: only this one's brains, with no fallback to another's."""
+        if vision == "before":
+            look = partial(
+                self.plan,
+                task,
+                override=override,
+                affinity=affinity,
+                quiet=quiet,
+                provider=provider,
+            )
+            try:
+                return look(vision=True)
+            except CantSeeImagesError:
+                return look(vision=False)
         brains = self._config.brains
         if override is not None and override not in brains and override not in TIERS:
             msg = f"unknown brain or tier {override!r}"
@@ -400,7 +418,7 @@ class Router:
         *,
         override: str | None = None,
         affinity: str | None = None,
-        vision: bool = False,
+        vision: Sight = False,
     ) -> bool:
         """Whether this route's brain sees images (tools that show the brain an image are only
         offered then). False when no brain is available: the call will say why."""
@@ -484,7 +502,7 @@ class Router:
         """``fallback=False``: this brain only, e.g. a summary that must stay with the
         conversation's provider. ``label``: the task as the ledger records it ("compact").
         ``provider``: as in ``plan``."""
-        vision = any(m.images for m in messages)
+        vision = looks(messages)
         plan = self.plan(
             task, override=override, affinity=affinity, vision=vision, provider=provider
         )
@@ -543,8 +561,10 @@ class Router:
     async def attach(self, name: str, messages: Sequence[Message]) -> list[Message]:
         """The prompt with every image filled in as brain ``name`` takes it (its own size)."""
         vision = self._config.vision_of(name)
-        if vision is None:  # never sent without its image (ADR 0033)
-            raise CantSeeImagesError(self._cant_see(name))
+        if vision is None:
+            if looks(messages) is True:  # never sent without its image (ADR 0033)
+                raise CantSeeImagesError(self._cant_see(name))
+            return unseen(messages)
         if self.images is None:
             msg = "this router has no image store, so it cannot send images"
             raise RuntimeError(msg)

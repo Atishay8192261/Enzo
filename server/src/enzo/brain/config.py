@@ -117,6 +117,11 @@ class BrainConfig(_Strict):
     def provider_name(self) -> str:
         return self.provider or ("anthropic" if self.api == "anthropic" else "openai")
 
+    @property
+    def replays(self) -> str:
+        """Whose hidden thinking and calls it is sent back as they were."""
+        return "anthropic" if self.api == "anthropic" else self.provider_name
+
 
 class ClassifyConfig(_Strict):
     """Rules that pick a turn's task before any brain is called: explicit, logged, free."""

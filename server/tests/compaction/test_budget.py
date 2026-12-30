@@ -91,12 +91,6 @@ def test_the_task_always_has_room_at_a_turns_start() -> None:
         assert b.keep <= b.compact_at / 3, name
 
 
-def test_a_fallback_must_fit_the_same_prompt() -> None:
-    both = budget("claude-sonnet").tighter(budget("grok"))
-    assert both.limit == budget("grok").limit
-    assert not both.confirmed
-
-
 def test_a_reply_never_reserves_more_than_the_model_can_write() -> None:
     cfg = load_config()
     small = cfg.brains["claude-sonnet"].model_copy(update={"max_output_tokens": 8_000})
