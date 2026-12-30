@@ -12,7 +12,7 @@ from pydantic import Field, ValidationInfo, field_validator
 
 from enzo.search.rank import Ranked, clean, coverage, keywords, language_of, rank
 from enzo.search.sources import WHOLE_WEB, Ask, Found, Source, SourceError, Topic, public_sources
-from enzo.tools.registry import Outgoing, Tool, plain_words, tool
+from enzo.tools.registry import NeedsAnotherAIError, Outgoing, Tool, plain_words, tool
 from enzo.tools.web import SearchHit, SearchParams, SearchResults, WebToolError, citation
 
 log = logging.getLogger("enzo.search")
@@ -119,12 +119,13 @@ class OwnSearch:
         silent = {s.name for s, pages in found if pages is None}
         spoke = {s.name for s, pages in found if pages is not None}
         if not found:
-            msg = (
-                "no search source here knows products or places: only the own search of a "
-                "connected ChatGPT or Claude account does. Name none as if you had found it."
-                if params.topic in WHOLE_WEB
-                else "no search source covers that; try another topic, or no time_range"
-            )
+            if params.topic in WHOLE_WEB:
+                msg = (
+                    "no search source here knows products or places: only the own search of a "
+                    "connected ChatGPT or Claude account does. Name none as if you had found it."
+                )
+                raise NeedsAnotherAIError(msg)
+            msg = "no search source covers that; try another topic, or no time_range"
             raise WebToolError(msg)
         if not spoke:
             msg = f"web search got no answer from {', '.join(sorted(silent))}; try other words"
