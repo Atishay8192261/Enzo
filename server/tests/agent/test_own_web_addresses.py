@@ -154,7 +154,7 @@ async def test_what_the_web_named_opens_and_what_enzo_wrote_does_not(
         assert (out.stop, told) == ("final_answer", [])
     elif watched:
         assert out.stop == "approval_pending"
-        assert url in out.pending[0].summary
+        assert url in (out.pending[0].summary or "")
     else:  # told to search instead, and the work goes on
         assert out.stop == "final_answer"
         assert [A_GUESS in t for t in told] == [True]
