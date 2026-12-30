@@ -48,7 +48,7 @@ it("signs in with one press only where Enzo itself says that the account is miss
   expect(withoutLogin(said, "google").connect).toBe("google");
   for (const asks of [undefined, "github"] as const)
     expect(withoutLogin(said, asks)).toEqual({
-      text: "Your session ended. connect Google in Settings, Accounts.",
+      text: "Your session ended. Connect Google in Settings, Accounts.",
       connect: "accounts",
     });
 });
