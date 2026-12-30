@@ -257,7 +257,8 @@ class Subagents:
         asks = await store.conversation(parent)
         if asks is None:
             return await store.create_conversation("side", title)
-        return await store.create_conversation("side", title, asks.brain, affinity=asks.routes_as)
+        same = str(asks.id) if asks.company else asks.affinity or str(asks.id)
+        return await store.create_conversation("side", title, asks.brain, affinity=same)
 
     async def read(self, parent: uuid.UUID, *, title: str, task: str, tools: Sequence[str]) -> Read:
         """A lighter model reads for the turn that calls this, which waits for the report (ADR

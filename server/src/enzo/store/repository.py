@@ -35,7 +35,7 @@ from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.history import NEVER_ANSWERED, close_open_calls, open_calls
 from enzo.agent.unfinished import Card, Starting, Unfinished
 from enzo.brain.models import Message, TextPart
-from enzo.brain.router import CallRecord
+from enzo.brain.router import CallRecord, routes_as
 from enzo.compaction import Compaction, Summary
 from enzo.images.store import named_in
 from enzo.store.schema import (
@@ -92,11 +92,13 @@ class ConversationInfo:
     affinity: str | None = None
     #: Enzo learns nothing from it and deletes it later (ADR 0065).
     temporary: bool = False
+    #: The company whose model gave the chat's last reply: Auto goes on with it (ADR 0135).
+    company: str | None = None
 
     @property
     def routes_as(self) -> str:
         """What the router keeps this chat with one provider by (ADR 0010)."""
-        return self.affinity or str(self.id)
+        return routes_as(self.affinity or str(self.id), self.company)
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +349,9 @@ class Store:
     async def conversation(self, conversation_id: uuid.UUID) -> ConversationInfo | None:
         async with self._sessions() as session:
             row = await session.get(Conversation, conversation_id)
+            company = await _company(session, conversation_id)
+            if row is not None and row.affinity and company is None:  # a fork, or a helper's chat
+                company = await _company(session, uuid.UUID(row.affinity))
         if row is None:
             return None
         kind: ConversationKind = row.kind  # type: ignore[assignment]  # enforced by a CHECK
@@ -359,6 +364,7 @@ class Store:
             row.pinned,
             row.affinity,
             row.temporary,
+            company,
         )
 
     async def last_user_chat(self) -> uuid.UUID | None:
@@ -1438,6 +1444,23 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
         billing=c.billing,
         api_cost_usd=None if c.api_cost_usd is None else Decimal(repr(c.api_cost_usd)),
     )
+
+
+async def _company(session: AsyncSession, chat: uuid.UUID | None) -> str | None:
+    """Whose model answered last in ``chat``. A stand-in for one that was down does not count."""
+    if chat is None:
+        return None
+    found: str | None = await session.scalar(
+        select(BrainCallRow.provider)
+        .where(
+            BrainCallRow.conversation_id == chat,
+            BrainCallRow.outcome == "ok",
+            BrainCallRow.fallback_from.is_(None),
+        )
+        .order_by(BrainCallRow.started_at.desc())
+        .limit(1)
+    )
+    return found
 
 
 def _rule(request: ApprovalRequest) -> dict[str, str] | None:

@@ -324,7 +324,31 @@ async def test_a_fork_goes_on_with_the_original_chats_provider(store: Store) -> 
         again = (await c.post(f"/conversations/{fork}/fork", json={})).json()["id"]
     info = await store.conversation(uuid.UUID(again))
     assert info is not None
-    assert info.routes_as == cid  # a fork of a fork: still the original
+    company = router.config.brains[first].provider_name
+    assert info.routes_as == f"{cid}@{company}"  # a fork of a fork: still the original
+
+
+async def test_a_chat_stays_with_its_company_when_another_signs_in(store: Store) -> None:
+    """It could move: its place among the companies changed with their number. When its own signs
+    out it goes on with who is left, with all that was said."""
+    served: list[str] = []
+    svc, router = spread_service(store, served)
+    signed_in = {"openai"}
+    router._available = lambda c: c.provider_name in signed_in
+    async with client(svc) as c:
+        chats = [await new_conversation(c) for _ in range(4)]
+        for companies, answers in (
+            ({"openai"}, "o-mid"),
+            ({"openai", "anthropic"}, "o-mid"),
+            ({"anthropic"}, "a-mid"),
+        ):
+            signed_in.clear()
+            signed_in.update(companies)
+            for cid in chats:
+                turn = await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})
+                assert events(turn.text)[-1][1]["brain"] == answers
+        said = await store.history(uuid.UUID(chats[0]))
+    assert [m.text for m in said if m.role == "assistant"] == ["o-mid", "o-mid", "a-mid"]
 
 
 async def test_a_fork_is_refused_while_enzo_works_and_for_a_bad_point(store: Store) -> None:
