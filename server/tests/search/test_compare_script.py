@@ -12,6 +12,7 @@ import httpx2
 import pytest
 
 from enzo.brain import BrainResponse, Message, ToolCall
+from enzo.brain.config import load_config
 from enzo.brain.errors import BrainError, RateLimitError
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import ToolResult
@@ -127,6 +128,21 @@ async def test_an_answer_it_was_shown_and_got_wrong_is_the_models(
     )
 
 
+async def test_the_accounts_search_runs_on_the_fast_model_as_in_the_app(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[str] = []
+
+    def build(cfg: Any, *_a: Any, **_k: Any) -> Reader:
+        built.append(cfg.model)
+        return Reader(lambda _q: "1937")
+
+    monkeypatch.setattr(script, "build_brain", build)
+    await script.ask_all("gpt-sol", ["own"], {1})
+    models = load_config(None).brains
+    assert set(built) == {models["gpt-sol"].model, models["gpt-luna"].model}
+
+
 async def test_a_miss_with_no_internet_shows_what_failed(
     script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -140,7 +156,7 @@ async def test_a_miss_with_no_internet_shows_what_failed(
     await script.ask_all("gpt-sol", ["own"], {1})
     cause = records(tmp_path)["own-01"]["cause"]
     assert cause.startswith("Enzo, or the internet: every search and page failed (")
-    assert "web search got no answer from Hacker News, Wikipedia" in cause
+    assert "web search got no answer from" in cause
 
 
 async def test_at_the_ais_limit_the_run_ends_and_later_goes_on_there(

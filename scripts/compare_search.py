@@ -200,8 +200,14 @@ async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
         if not (accounts.usable(chosen) or has_key(chosen, env)):
             raise SystemExit(f"{brain} is not connected")
         router = pinned(config, brain, lambda c: build_brain(c, env, keys=accounts.auth))
+        # The account's own search runs on its provider's fast model, as in the app.
+        account = Router(
+            config,
+            build=lambda c: build_brain(c, env, keys=accounts.auth),
+            available=lambda c: c.provider_name == chosen.provider_name,
+        )
         # One for the whole run: each site's pace holds between questions.
-        own = OwnSearch(web, [AccountSearch(router), *public_sources()])
+        own = OwnSearch(web, [AccountSearch(account), *public_sources()])
         async with throwaway_database(url) as scratch:
             store = Store.from_url(scratch)
             try:
