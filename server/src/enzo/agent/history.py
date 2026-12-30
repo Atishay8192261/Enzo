@@ -63,7 +63,7 @@ def failed_before(
             why = None
         for result in results:
             if result.is_error and result.call_id in same and why is None:
-                if offered and _kind(result.content) == "unknown_tool":
+                if offered and error_kind(result.content) == "unknown_tool":
                     continue
                 why = _repeatable(result.content)
     return why
@@ -77,7 +77,9 @@ def declined_before(call: ToolCall, messages: Sequence[Message], same: Same | No
     match = same or (lambda earlier: _same(earlier, call))
     ids = {c.id for m in turn for c in m.tool_calls if match(c)}
     return any(
-        isinstance(part, ToolResult) and part.call_id in ids and _kind(part.content) == "declined"
+        isinstance(part, ToolResult)
+        and part.call_id in ids
+        and error_kind(part.content) == "declined"
         for message in turn
         if message.role == "tool"
         for part in message.parts
@@ -89,7 +91,7 @@ def unknown_before(call: ToolCall, messages: Sequence[Message]) -> bool:
     may be done already, so only the user can have it done again (ADR 0116). Compared by tool,
     not by arguments: the brain words the same email differently the next time."""
     kinds = [
-        _kind(part.content) if part.is_error else None
+        error_kind(part.content) if part.is_error else None
         for message in messages
         for part in message.parts
         if isinstance(part, ToolResult) and part.name == call.name
@@ -120,7 +122,8 @@ def _repeatable(content: str) -> str | None:
     return error.message if error is not None and error.error in _REPEATS else None
 
 
-def _kind(content: str) -> str | None:
+def error_kind(content: str) -> str | None:
+    """What kind of failure an error result tells of (``ToolError.error``), if it is one."""
     error = _error(content)
     return error.error if error is not None else None
 

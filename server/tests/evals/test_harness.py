@@ -32,6 +32,8 @@ from tests.pg import ADMIN_URL
 
 PRICED = {"source": "test", "rates": {"input": 1.0, "output": 2.0}}
 
+pytestmark = pytest.mark.second_look
+
 
 def config() -> BrainsConfig:
     brain = {"api": "openai-responses", "provider": "fake", "api_key_env": "KEY"}

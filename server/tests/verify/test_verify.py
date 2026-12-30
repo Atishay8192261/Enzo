@@ -30,6 +30,8 @@ from tests.evals.agent import BAD
 
 SCRIPTED = command.SCRIPTED
 
+pytestmark = pytest.mark.second_look
+
 
 def builder(
     overrides: Mapping[str, Behavior] | None = None, *, only: str | None = None

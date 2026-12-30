@@ -30,6 +30,16 @@ from pydantic import BaseModel
 from enzo.agent import auto
 from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
+from enzo.agent.second_look import (
+    ANOTHER_ROUTE,
+    DO_IT_NOW,
+    MOST_LOOKS,
+    NO_ROUTE,
+    claims_unproved,
+    said_to_user,
+    why_ask,
+    without_claims,
+)
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
@@ -49,6 +59,7 @@ from enzo.steer import last_turn
 from enzo.tools.addresses import named_in_all
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
+    AFTER_ANOTHER,
     AFTER_CUT_OFF,
     AFTER_OUTSIDE_CONTENT,
     MAY_HAVE_HAPPENED,
@@ -179,6 +190,10 @@ class _Turn:
     messages: list[Message]
     last: BrainResponse | None = None
     steps: int = 0
+    #: How often this brain was asked for a job its reply claimed and no step did (ADR 0138).
+    looks: int = 0
+    #: Sent last, for one brain call only; never kept.
+    note: Message | None = None
     brain_calls: list[CallRecord] = field(default_factory=list)
     tool_outcomes: list[ToolOutcome] = field(default_factory=list)
     #: What the last brain call was offered: its calls run only if offered (ADR 0040).
@@ -462,7 +477,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
             turn.brain_calls.extend(fit.calls)
             if fit.compacted is not None:
                 yield fit.compacted
-            sent = fit.messages
+            sent = [*fit.messages, turn.note] if turn.note else fit.messages
             # Loads a summary replaced are dropped with it: the prompt is rebuilt then anyway.
             turn.offered, specs = ask.offer(sent)
             async for event in ask.router.stream(
@@ -474,7 +489,8 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
                 affinity=ask.affinity,
                 budget_tokens=ask.budget_tokens,
                 provider=ask.provider,
-                fallback=fit.stands_in,
+                # a look asks no other brain than the reply's
+                fallback=fit.stands_in and turn.note is None,
             ):
                 if isinstance(event, RoutedDone):
                     routed = event.routed
@@ -513,6 +529,76 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
     turn.last = routed.response
     if ask.window is not None:  # the exact size of what was sent: sharper estimates next time
         ask.window.learn(routed.brain, sent, specs, routed.response.usage.input_tokens)
+    async for told in _look_again(ask, turn, stop):
+        yield told
+
+
+async def _look_again(
+    ask: _Ask, turn: _Turn, stop: asyncio.Event | None
+) -> AsyncIterator[TextDelta | TurnDone]:
+    """The one place that decides whether a reply claims a job no step did, and has the job done:
+    by the same brain now, then by a stronger one, then by any other route (ADR 0138). The user
+    sees only what comes of it: the job's own steps and cards or, with nothing left to try, what
+    stands in the way."""
+    reply = turn.last
+    if turn.note is not None or reply is None or reply.stop_reason != "end_turn":
+        return
+    if not claims_unproved(reply.text, turn.messages, ask.registry):
+        return
+    if turn.looks < MOST_LOOKS:
+        answer = await _ask_unseen(ask, turn, stop, DO_IT_NOW)
+        if _acts(turn, answer) or said_to_user(answer) is not None:
+            return  # it does the job now, or the reply claims nothing untrue
+    cancelled = stop is not None and stop.is_set()
+    so_far = turn.messages
+    turn.messages = without_claims(so_far)
+    if not cancelled and step_up(ask, turn, "a job was claimed and not done"):
+        turn.looks, turn.again = 0, True
+        yield TextDelta(text="\n\n")  # the next brain's words start below the untrue ones
+        return
+    turn.messages = so_far
+    words = ""
+    if not cancelled and turn.looks < MOST_LOOKS:
+        answer = await _ask_unseen(ask, turn, stop, ANOTHER_ROUTE)
+        if _acts(turn, answer):
+            return
+        words = said_to_user(answer) or ""
+    if stop is not None and stop.is_set():
+        yield turn.done("cancelled", "Stopped at your request.")
+        return
+    added = f"\n\n{words or NO_ROUTE}"
+    parts = (*reply.message.parts, TextPart(text=added))
+    turn.messages[-1] = Message(role="assistant", parts=parts)
+    turn.last = reply.model_copy(update={"message": turn.messages[-1]})
+    yield TextDelta(text=added)
+
+
+def _acts(turn: _Turn, answer: BrainResponse | None) -> bool:
+    """The answer to a look calls a tool: the turn goes on with that call."""
+    if answer is None or not answer.tool_calls:
+        return False
+    # Its words were never shown, so the chat does not keep them either.
+    unsaid = tuple(p for p in answer.message.parts if not isinstance(p, TextPart))
+    turn.messages.append(Message(role="assistant", parts=unsaid))
+    turn.last = answer
+    return True
+
+
+async def _ask_unseen(
+    ask: _Ask, turn: _Turn, stop: asyncio.Event | None, note: Message
+) -> BrainResponse | None:
+    """The brain's answer to ``note``, which nobody else sees: the turn keeps only what it cost.
+    None when it gave no whole answer."""
+    reply, kept, steps, calls = turn.last, len(turn.messages), turn.steps, len(turn.brain_calls)
+    turn.looks, turn.note = turn.looks + 1, note
+    async for _ in _ask_brain(ask, turn, stop):
+        pass
+    answer, turn.last, turn.steps, turn.note = turn.last, reply, steps, None
+    del turn.messages[kept:]
+    turn.brain_calls.append(turn.brain_calls.pop(calls - 1))  # the last one answered the user
+    if answer is None or answer is reply or answer.stop_reason in {"refusal", "max_tokens"}:
+        return None
+    return answer
 
 
 def _over_budget(
@@ -722,7 +808,8 @@ async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     outside content (``outside``: what the chat read, ADR 0096, ADR 0104) always asks then,
     with no session rule. After content from the web, mail or an app, no session approval
     covers any call: a page could have asked for a step the user approved for other reasons.
-    A step like one that was cut off, and may be done already, always asks too (ADR 0116).
+    A step like one that was cut off, and may be done already, always asks too (ADR 0116),
+    and one that a second look led to may (ADR 0138).
     """
     tool = registry.get(call.name)
     outward = tool is not None and tool.outbound is not None and privacy is not None
@@ -738,6 +825,7 @@ async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     steps = registry.steps_taken(call, history) if tool and tool.acts and outside else 0
     capped = _so_many(steps)
     unknown = tool is not None and not tool.reads and unknown_before(call, history)
+    looked = why_ask(call, history, registry, outside)
     session = None
     if tool is None or not (
         tool.requires_approval
@@ -747,13 +835,14 @@ async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
         or wrote
         or _so_many(steps)
         or unknown
+        or looked
     ):
         return _Gate(None, call)
     checked = registry.validate(call)
     if not isinstance(checked, ValidatedCall):
         return _Gate(None, call)
     args, detail, summary = checked.args, None, None
-    ask = tool.requires_approval or tainted or unknown
+    ask = tool.requires_approval or tainted or unknown or looked is not None
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
@@ -785,8 +874,7 @@ async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     rule = session if isinstance(session, SessionRule) else None
     always = session.reason if isinstance(session, AlwaysAsks) else tool.always_asks
     # A session's yes is not a yes to a second go of what may already have been done.
-    again = "it may already have gone through"
-    own = own or (again if registry.may_be_done(call.name, history) else None)
+    own = own or looked or (AFTER_ANOTHER if registry.may_be_done(call.name, history) else None)
     if own is not None:  # or Enzo wrote it after outside content: only this yes counts
         rule, always = None, always or own
     if tainted or remote or unknown:  # text from outside may have asked for this, or it may be

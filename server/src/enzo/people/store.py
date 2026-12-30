@@ -26,11 +26,11 @@ import os
 import re
 import tempfile
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -1027,18 +1027,63 @@ async def _forget_fact(session: AsyncSession, fact_id: int) -> int:
     """Delete a fact and every version before it; how many rows went."""
     chain = [fact_id]
     row = await session.get(PersonFactRow, fact_id)
+    owner = row.person_id if row is not None else None
     while row is not None and row.replaces is not None:
         chain.append(row.replaces)
         row = await session.get(PersonFactRow, row.replaces)
+    lost = await _lost(session, owner, chain) if owner is not None else None
     await session.execute(delete(PersonFactRow).where(PersonFactRow.id.in_(chain)))
-    await _take_out_facts(session, chain)
+    # Their words go from every chat they reached (security review, 2026-12-23).
+    await take_out(session, dataclasses.replace(gone_people((), chain), lost=lost))
     return len(chain)
 
 
-async def _take_out_facts(session: AsyncSession, fact_ids: Sequence[int]) -> None:
-    """Deleted facts' words go from every chat they reached (security review, 2026-12-23)."""
-    texts = await _words_of(session, fact_ids)
-    await take_out(session, gone_people((), fact_ids, texts))
+async def _lost(
+    session: AsyncSession, person_id: int, fact_ids: Sequence[int], *, whole: bool = False
+) -> Callable[[dict[str, Any]], list[str]]:
+    """Which words of a ``note_person`` call that lost its answer go with these facts, or
+    (``whole``) with everything Enzo knows about the person. Read before the delete. It has to be
+    about this person and hold one of the facts: a name alone can be someone else's (security)."""
+    person = await session.get(PersonRow, person_id)
+    aliases = await session.scalars(
+        select(PersonAliasRow.alias).where(PersonAliasRow.person_id == person_id)
+    )
+    names = {same_key(n) for n in (person.name if person else "", *aliases) if n}
+    known = set(names) if whole else set()
+    for fact in await session.scalars(select(PersonFactRow).where(PersonFactRow.id.in_(fact_ids))):
+        known.add(same_key(fact.text))
+        if fact.month and fact.day:  # said as "2 June", and passed as 06-02
+            known.add(f"{fact.month:02}-{fact.day:02}")
+
+    def lost(args: dict[str, Any]) -> list[str]:
+        who = [str(args[k]) for k in ("person", "name") if args.get(k)]
+        if args.get("person") != person_id and not any(same_key(w) in names for w in who):
+            return []
+        details = dict(_details(args))
+        theirs = [
+            d
+            for d, key in details.items()
+            if (d[-5:] if key == "birthday" else same_key(d)) in known
+        ]
+        if not whole:
+            return theirs
+        return [*who, *details] if theirs or not details else []
+
+    return lost
+
+
+def _details(value: object, key: str = "") -> Iterator[tuple[str, str]]:
+    """What a ``note_person`` call says about someone, whatever its shape (it may have failed for
+    that): each string and its key, but for who it is and Enzo's own fixed words."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k not in ("person", "name", "other", "kind", "said_by"):
+                yield from _details(v, k)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _details(v, key)
+    elif isinstance(value, str) and value:
+        yield value, key
 
 
 async def _words_of(
@@ -1186,9 +1231,11 @@ async def _forget_person(session: AsyncSession, person_id: int) -> tuple[int, ..
         )
     )
     texts = await _words_of(session, facts, (person_id,))
+    lost = await _lost(session, person_id, facts, whole=True)
     await session.execute(delete(PersonRow).where(PersonRow.id == person_id))
     # Their record, their ties shown on other people's records, and the tools' results.
-    await take_out(session, gone_people((person_id,), facts, texts))
+    gone = gone_people((person_id,), facts, texts)
+    await take_out(session, dataclasses.replace(gone, lost=lost))
     for job in birthday_jobs:
         log.info("reminder.cancelled", extra={"reminder": job.id, "person": person_id})
     return tuple(j.id for j in birthday_jobs)
