@@ -25,6 +25,11 @@ if ask == "access":  # puts Enzo in the list
     cf.CFDictionaryCreate.restype = ctypes.c_void_p
     d = cf.CFDictionaryCreate(None, ctypes.byref(key), ctypes.byref(no), ctypes.c_long(1), None, None)
     ax.AXIsProcessTrustedWithOptions(ctypes.c_void_p(d))
+if ask == "access":  # one process, asked again and again: Enzo itself must see the switch without a restart
+    import time
+    for _ in range(240):
+        if ax.AXIsProcessTrusted(): break
+        time.sleep(0.5)
 open("$W/out", "w").write(f"access={ax.AXIsProcessTrusted()} screen={cg.CGPreflightScreenCaptureAccess()} args={' '.join(sys.argv[1:])}\n")
 P
 printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$REAL" "$W/look.py" >"$W/env/bin/python"; chmod +x "$W/env/bin/python"
@@ -49,9 +54,13 @@ fi
 [ "${1:-}" = check ] && { [ -n "$now" ]; exit; }
 turn() { # $1 access|screen, $2 page
   [[ "$(look)" == *"$1=True"* ]] && { echo "$1: on"; return; }
-  look "$1" >/dev/null
+  echo "$1" >"$W/ask"; rm -f "$W/out"; launchctl kickstart "$DOMAIN/$LABEL"; sleep 1
   open "x-apple.systempreferences:com.apple.preference.security?$2"
   echo "Turn on Enzo in the page that opened ($1)…"
+  if [ "$1" = access ]; then
+    for _ in $(seq 250); do [ -s "$W/out" ] && break; sleep 0.5; done
+    grep -q "access=True" "$W/out" && { echo "access: on, seen by the same process with no restart"; return; }
+  fi
   for _ in $(seq 60); do [[ "$(look)" == *"$1=True"* ]] && { echo "$1: on"; return; }; sleep 2; done
   echo "$1: still off after two minutes"
 }

@@ -24,7 +24,7 @@ for s in kTCCServiceAccessibility kTCCServiceScreenCapture; do
   sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags) VALUES('$s','dev.atie.enzo',0,2,4,1,X'$hex',0,'UNUSED',0);"
 done; sudo pkill tccd; sleep 2
 on() { [ "$(enzo doctor | grep -c 'allowed (Enzo)')" = 2 ]; }
-say "turned on, Enzo sees both at once, with no restart" "$(is on)"
+say "Screen Recording turned on: seen at once, with no restart" "$(enzo doctor | grep -q 'Screen Recording: allowed (Enzo)' && echo yes || echo NO)"
 enzo doctor | grep -E 'Desktop'; say "still the same Enzo" "$([ "$(gw)" = "$before" ] && echo yes || echo NO)"
 kill -9 "$(gw)"; sleep 2; say "after a crash it is back by itself" "$(is up 40)"; say "one Enzo, not two" "$([ "$(gw | wc -w | xargs)" = 1 ] && echo yes || echo NO)"
 "$(dirname "$0")/picture.sh"
@@ -34,7 +34,7 @@ say "after a new install the app is the same" "$([ "$first" = "$(codesign -dvvv 
 say "and both switches still count" "$(is on)"
 enzo stop; sleep 13; say "enzo stop: it stays closed" "$(curl -fs localhost:8787/healthz >/dev/null && echo NO || echo yes)"
 open_app; say "and comes back when Enzo is opened" "$(is up 5)"
-rm -rf "$APP"; enzo stop; open_app; say "with the app deleted, opening Enzo mends it" "$(is test -x "$APP/Contents/MacOS/Enzo")"
+rm -rf "$APP"; enzo stop; SECONDS=0; open_app; echo "mended in $SECONDS s"; say "with the app deleted, opening Enzo mends it" "$(is test -x "$APP/Contents/MacOS/Enzo")"
 enzo service remove; say "removed: nothing is left running or set to start" "$([ -z "$(gw)" ] && [ ! -e "$APP" ] && [ ! -e "$HOME/Library/LaunchAgents/enzo.gateway.plist" ] && echo yes || echo NO)"
 "$PY" -c 'from enzo.deploy import stay_on; print("on again?", stay_on.ensure())'
 exit $bad
