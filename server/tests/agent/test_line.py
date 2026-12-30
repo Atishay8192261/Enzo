@@ -494,7 +494,9 @@ async def test_a_turn_that_waited_runs_in_the_context_it_was_asked_for_in(store:
 async def test_a_turn_that_hears_nothing_ends_and_frees_its_chat(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("enzo.agent.service.QUIET_S", 0.05)
+    # Long enough for a slow computer to save the turn, and still shorter than the step.
+    monkeypatch.setattr("enzo.agent.service.QUIET_S", 0.5)
+    monkeypatch.setattr(t, "STEP_S", 0.8)
     t.ran.clear()
     brain = RoutedBrain({HI: [calls(call("step", "slow")), *says("never heard", "Yes?")]})
     brain.hold(HI, 2)
@@ -502,7 +504,7 @@ async def test_a_turn_that_hears_nothing_ends_and_frees_its_chat(
     chat = await store.create_conversation()
     async with asyncio.timeout(5):
         heard = [e async for e in await svc.send(chat, HI)]
-    # The step took longer than that (0.1 s) and was left alone; the brain after it was not.
+    # The step took longer than that and was left alone; the brain after it was not.
     assert names(heard) == ["ToolStarted", "ToolFinished", "TurnFailed"]
     assert "Nothing came for" in getattr(heard[-1], "message", "")
     assert "cut off" in (await chat_of(store, chat))[-1][1]

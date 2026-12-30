@@ -4,8 +4,9 @@ import { createPortal } from "react-dom";
 import { Icon } from "./Shell.tsx";
 import { useDismiss } from "./Thread.tsx";
 
-/** The preview is asked for this often while a browser step runs (ADR 0099). */
-export const LENS_MS = 2000;
+/** After no picture (no browser task, or a page that cannot be shown now), look again this much
+ * later. After a picture the next is asked for at once: the gateway sets the pace (ADR 0099). */
+export const RETRY_MS = 250;
 const ALT = "What the browser shows now";
 
 export type LensClient = Partial<Pick<GatewayClient, "browserPreview">>;
@@ -25,9 +26,9 @@ export interface Lens {
 }
 
 /**
- * The page Enzo's browser step is on, looked at every 2 seconds while `on`, `shown` (the chat is
- * on screen) and the tab is shown. Leaving the chat stops the looking but keeps the picture and
- * the minimized or large state; coming back looks at once. A busy step or a 429 keeps the last
+ * The page Enzo's browser step is on, moving as it works, while `on`, `shown` (the chat is on
+ * screen) and the tab is shown. Leaving the chat stops the looking but keeps the picture and
+ * the minimized or large state; coming back looks at once. A page that cannot be shown keeps the last
  * picture; no browser task (null) hides it. Each picture is an object URL, and the one it
  * replaces is revoked.
  */
@@ -55,17 +56,19 @@ export function useLens(client: LensClient, chat: string, on: boolean, shown = t
       // A hidden tab asks for nothing; coming back looks at once (below).
       if (document.hidden) return;
       busy = true;
+      let next = RETRY_MS;
       try {
         const blob = await preview(chat);
         if (live) {
           show(blob ? URL.createObjectURL(blob) : null);
           setAnswered(true);
+          if (blob) next = 0;
         }
       } catch {
-        // busy or too soon: the last picture stays
+        // the page cannot be shown now: the last picture stays
       }
       busy = false;
-      if (live) timer = setTimeout(() => void look(), LENS_MS);
+      if (live) timer = setTimeout(() => void look(), next);
     };
     const back = () => {
       if (document.hidden || busy || !live) return;

@@ -2650,8 +2650,9 @@ export class GatewayClient {
   }
 
   /**
-   * The page of the chat's browser task as it is now, a PNG (ADR 0099), or null when the chat has
-   * no browser task. A busy step, a page outside the approved sites or asking too fast throws.
+   * The page of the chat's browser task as it is now, a JPEG (ADR 0099), or null when the chat has
+   * no browser task. Ask again as soon as it comes for a live view: the gateway sets the pace. A
+   * page that cannot be shown (still opening, outside the approved sites) throws.
    */
   async browserPreview(conversationId: string): Promise<Blob | null> {
     const id = encodeURIComponent(conversationId);
@@ -2684,7 +2685,7 @@ export class GatewayClient {
   }
 
   /**
-   * The page while the user has control, a PNG in CSS pixels with password, card and code boxes
+   * The page while the user has control, a JPEG in CSS pixels with password, card and code boxes
    * blacked out. 409: the page is off the approved sites, or control has ended. 429: too soon.
    */
   async browserControlFrame(conversationId: string, control: string): Promise<Blob> {

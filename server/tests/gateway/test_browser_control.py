@@ -66,6 +66,7 @@ class Page:
         self.shots: list[dict[str, Any]] = []
         self.mouse = Mouse(self.done)
         self.keyboard = Keyboard(self.done)
+        self.frames = [self]
 
     async def evaluate(self, _js: str) -> list[int]:
         return [800, 600]

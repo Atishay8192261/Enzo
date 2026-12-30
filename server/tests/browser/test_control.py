@@ -74,7 +74,7 @@ async def test_the_users_clicks_and_keys_reach_the_page(
     frame = await web.get(url(chat, "/frame"), params={"control": control})
     assert frame.status_code == 200
     with Image.open(io.BytesIO(frame.content)) as shot:
-        assert shot.format == "PNG"
+        assert shot.format == "JPEG"
     assert shop.record.sign_ins == []  # Enter was never pressed
 
     assert (await web.delete(url(chat), headers=WEB)).status_code == 204

@@ -918,8 +918,9 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   waits for its run; the task checks the saved report cites only pages `read_page` fetched (suite v7, 21 tasks).
 - [x] Calendar clashes in the brief (round 4, ADR 0053 #7): an "Overlapping" section pairs today's timed events
   that overlap (not free, declined, all-day or back-to-back ones), and the headline counts them ("1 clash").
-- [x] Browser preview (ADR 0099, reference workspace #129): `GET /conversations/{id}/browser/preview` is one PNG of the
-  task's page, blacked out like `browser_screenshot`, never kept; 404 no task, 409 busy/off-site, 429 within 1 s.
+- [x] Browser preview (ADR 0099, reference workspace #129): `GET /conversations/{id}/browser/preview` is one JPEG of the
+  task's page, blacked out like `browser_screenshot`, never kept; 404 no task, 409 off-site. Asked again as soon as it
+  comes, also while a step runs (up to 10 a second), so the web app shows a live view.
 - [x] New look design (ADR 0100, docs/design/new-look.md): Home | Chat | Projects over a sky, Light/Dark/Auto,
   Newsreader + Inter + JetBrains Mono; built in six PRs
 - [x] New look step 1 (ADR 0100): look.css tokens, CSS sky by hour, Newsreader + Inter + JetBrains Mono;

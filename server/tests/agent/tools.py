@@ -17,6 +17,8 @@ class Out(BaseModel):
 
 
 ran: list[tuple[str, str]] = []
+#: How long ``step`` takes.
+STEP_S = 0.1
 
 
 def doing(args: Args) -> str:
@@ -26,7 +28,7 @@ def doing(args: Args) -> str:
 @tool(name="step", description="Record a step.", activity=doing)
 async def step(args: Args) -> Out:
     ran.append(("step", args.value))
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(STEP_S)
     return Out(value=f"did {args.value}")
 
 

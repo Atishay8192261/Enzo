@@ -16,12 +16,15 @@
 import asyncio
 import contextlib
 import hashlib
+import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
 import sys
+import time
 import urllib.parse
 import urllib.request
 import uuid
@@ -32,13 +35,16 @@ from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
 import psutil
+from PIL import Image, ImageDraw
 from playwright.async_api import (
     APIResponse,
     BrowserContext,
     Dialog,
     Download,
     FileChooser,
+    FloatRect,
     Frame,
+    Locator,
     Page,
     Playwright,
     ProxySettings,
@@ -104,6 +110,19 @@ SETTLE_MS = 2_000
 #: A ref that does not exist fails this fast, instead of after the action timeout.
 FIND_TIMEOUT_MS = 2_000
 DEFAULT_CHARS = 10_000
+#: The user's live view (ADR 0099): the shortest time between two pictures, the same after a
+#: picture that is the same as the one before (a page that stands still costs little), and how
+#: long one picture may take.
+LOOK_GAP_S = 0.1
+STILL_GAP_S = 0.3
+LOOK_TIMEOUT_S = 3.0
+#: A picture takes about 50 ms, but one that meets a page change may never come.
+SHOT_TIMEOUT_MS = 1_000
+JPEG_QUALITY = 60
+#: Pictures taken before giving up on a page whose secret boxes never stand still, and how long a
+#: box that was just there is looked for.
+MASK_TRIES = 5
+BOX_TIMEOUT_MS = 250
 #: Fields read per page to hide secrets; values of fields beyond this are hidden unread.
 MAX_FIELDS = 120
 
@@ -237,6 +256,10 @@ class Session:
     #: password, a card, a code): another chat's task closes it unless the user took control.
     kept_for_user: bool = False
     clock: Clock = field(default_factory=Clock)
+    #: The live view's picture being taken now: windows that ask meanwhile share it.
+    _looking: "asyncio.Task[bytes] | None" = None
+    _next_look: float = 0.0
+    _last_look: str = ""
 
     @property
     def site(self) -> str:
@@ -306,9 +329,7 @@ class Session:
             msg = "too fast: ask for the next picture in a moment"
             raise TooSoonError(msg)
         held.last_frame = now
-        # CSS pixels, so a point on the picture is the same point for ``page.mouse`` on a
-        # high-density screen too.
-        return await self.screenshot(announce=False, scale="css")
+        return await self._live_picture()
 
     async def user_input(self, event: Input) -> None:
         """One click, key, piece of text or scroll from the user, on an approved page only."""
@@ -470,51 +491,89 @@ class Session:
             notes.append("The page is long and was cut: read more with a larger max_chars.")
         return PageView(site=self.site, url=url, title=title, page=text, truncated=cut, notes=notes)
 
-    async def screenshot(
-        self, *, announce: bool = True, scale: Literal["css", "device"] = "device"
-    ) -> bytes:
+    async def screenshot(self) -> bytes:
         """The visible part of the page as PNG, with password, card and one-time-code fields
-        blacked out (§12.5). Only on an approved site, like ``view``. ``announce=False`` is the
-        user's own preview (ADR 0099): no "Enzo is using the browser" notice."""
+        blacked out (§12.5). Only on an approved site, like ``view``."""
+        self._require_approved_page()
+        notify(BrowserInUse(self.site))
+        return await self._picture(lambda p: p.screenshot(type="png", timeout=ACTION_TIMEOUT_MS))
+
+    async def look(self) -> bytes:
+        """The user's live view (ADR 0099): the page as it is now, also while a step runs. Asking
+        again at once is fine: the next picture is taken when it is due, and windows that ask
+        together get the same one. Nothing runs when nobody asks, and no picture is kept."""
+        if self._looking is None:
+            self._looking = asyncio.create_task(self._take_look())
+        return await asyncio.shield(self._looking)
+
+    async def _take_look(self) -> bytes:
+        try:
+            await asyncio.sleep(self._next_look - time.monotonic())
+            self._next_look = time.monotonic() + LOOK_GAP_S
+            async with asyncio.timeout(LOOK_TIMEOUT_S):
+                picture = await self._live_picture()
+            seen = hashlib.sha256(picture).hexdigest()
+            if seen == self._last_look:
+                self._next_look += STILL_GAP_S - LOOK_GAP_S
+            self._last_look = seen
+            return picture
+        except TimeoutError as exc:
+            msg = "the page did not answer in time"
+            raise BrowserToolError(msg) from exc
+        finally:
+            self._looking = None
+
+    async def _live_picture(self) -> bytes:
+        """What the user sees of the page. JPEG: a PNG takes four times as long and slows Enzo's
+        steps. CSS pixels, so a point on the picture is the same point for ``page.mouse`` on a
+        high-density screen too."""
+        if self.page.url == "about:blank":
+            msg = "the page is still opening"  # not a white picture of nothing
+            raise BrowserToolError(msg)
+        return await self._picture(
+            lambda p: p.screenshot(
+                type="jpeg", quality=JPEG_QUALITY, scale="css", timeout=SHOT_TIMEOUT_MS
+            )
+        )
+
+    async def _picture(self, take: Callable[[Page], Awaitable[bytes]]) -> bytes:
+        """The visible part of the page, its secret boxes blacked out here and not in the page, so
+        they never flash in the user's own window. The page may change while the picture is taken:
+        one counts only when the boxes were in the same places before and after it."""
+        self._require_approved_page()
+        page = self.page
+        try:
+            before = await _secret_boxes(page)
+            for _ in range(MASK_TRIES):
+                shot = await take(page)
+                after = await _secret_boxes(page)
+                self._require_approved_page()
+                if after is not None and before == after:
+                    if not after:
+                        return shot
+                    width = await page.evaluate("innerWidth")
+                    return await asyncio.to_thread(_black_out, shot, after, width)
+                before = after
+        except PlaywrightError as exc:
+            raise self.failed(exc, "could not take a screenshot of the page") from exc
+        msg = "the page is changing too fast to take a picture of it; try again in a moment"
+        raise BrowserToolError(msg)
+
+    def _require_approved_page(self) -> None:
         self.require_open()
         if not self.on_allowed_page():
             msg = f"the page is on {self.site}, which is not an approved site; open one first"
             raise BrowserToolError(msg)
-        if announce:
-            notify(BrowserInUse(self.site))
-        fields = self.page.locator("input, textarea")
-        try:
-            found = await fields.evaluate_all(
-                f"(els) => els.slice(0, {MAX_FIELDS}).map({FIELD_JS})"
-            )
-            secret = [
-                fields.nth(i)
-                for i, data in enumerate(found)
-                if secret_kind(Field.model_validate(data)) is not None
-            ]
-            return await self.page.screenshot(
-                type="png",
-                mask=secret,
-                mask_color="#000000",
-                scale=scale,
-                timeout=ACTION_TIMEOUT_MS,
-            )
-        except PlaywrightError as exc:
-            raise self.failed(exc, "could not take a screenshot of the page") from exc
 
     async def asks_for_a_secret(self) -> bool:
         """The page has a password, card or one-time-code field: a step only the user does.
         False when the page is not an approved one or cannot be read."""
         if self.closed or not self.on_allowed_page():
             return False
-        fields = self.page.locator("input, textarea")
         try:
-            found = await fields.evaluate_all(
-                f"(els) => els.slice(0, {MAX_FIELDS}).map({FIELD_JS})"
-            )
+            return bool(await _secret_fields(self.page.main_frame))
         except PlaywrightError:
             return False
-        return any(secret_kind(Field.model_validate(data)) is not None for data in found)
 
     async def _hide_secrets(self, snapshot: str) -> str:
         """Each field's value is shown only if it is not a password, card or one-time code; a
@@ -768,6 +827,47 @@ class Session:
             return BrowserToolError(f"{what}: the page did not respond in time")
         first = str(exc).strip().split("\n", 1)[0]
         return BrowserToolError(f"{what}: {plain_words(first, 200)}")
+
+
+async def _secret_fields(frame: Frame) -> list[Locator]:
+    """The password, card and one-time-code fields of one frame."""
+    fields = frame.locator("input, textarea")
+    found = await fields.evaluate_all(f"(els) => els.map({FIELD_JS})")
+    return [
+        fields.nth(i)
+        for i, data in enumerate(found)
+        if secret_kind(Field.model_validate(data)) is not None
+    ]
+
+
+async def _secret_boxes(page: Page) -> list[FloatRect] | None:
+    """Where the secret fields of the page and its frames are, in the page's CSS pixels. None: the
+    page changed while it was read, so nobody can say."""
+    try:
+        # A frame with no address yet (a lazy one below the fold) has nothing in it, and asking it
+        # would wait until it loads.
+        per_frame = await asyncio.gather(*(_secret_fields(f) for f in page.frames if f.url))
+        boxes = [
+            await field.bounding_box(timeout=BOX_TIMEOUT_MS)
+            for fields in per_frame
+            for field in fields
+        ]
+    except PlaywrightError:
+        return None
+    return [box for box in boxes if box is not None]
+
+
+def _black_out(picture: bytes, boxes: list[FloatRect], page_width: float) -> bytes:
+    with Image.open(io.BytesIO(picture)) as shot:
+        draw, k = ImageDraw.Draw(shot), shot.width / page_width
+        for box in boxes:
+            left, top = math.floor(box["x"] * k), math.floor(box["y"] * k)
+            right = math.ceil((box["x"] + box["width"]) * k)
+            bottom = math.ceil((box["y"] + box["height"]) * k)
+            draw.rectangle((left, top, right, bottom), fill="black")
+        out = io.BytesIO()
+        shot.save(out, shot.format, quality=JPEG_QUALITY)
+        return out.getvalue()
 
 
 def hide_card_numbers(text: str) -> str:

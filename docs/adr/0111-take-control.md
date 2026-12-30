@@ -59,7 +59,7 @@ The rules:
 
 - New: `browser/control.py`, `gateway/browser_control.py`, the `browser_ask_control` tool, five routes.
 - The UI agent builds the button, the frame view and the input capture against these routes.
-- Frames are PNG screenshots, so control feels slower than a real remote desktop. Good enough for a
+- Frames are screenshots (JPEG since the live view, ADR 0099), so control feels slower than a real remote desktop. Good enough for a
   CAPTCHA or a code; not for long work.
 - Tests: `tests/gateway/test_browser_control.py` (fake page: holder only, one at a time, web app only,
   bad input refused, off-site refused, time limits, pacing, demo off, turn end) and
