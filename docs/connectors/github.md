@@ -33,11 +33,11 @@ next to Enzo Personal Agent. Taking away its repositories is separate: uninstall
 
 If you would rather not use Enzo's app, there are two other ways:
 
-### Option A: Sign in with GitHub in your browser (when `ENZO_GITHUB_CLIENT_ID` is configured)
+### Option A: Sign in with GitHub in your browser
 
-When your Enzo installation sets `ENZO_GITHUB_CLIENT_ID` (a GitHub OAuth App with **Device Flow**
-enabled; no client secret is used), `/connections` advertises the `github` sign-in method alongside
-`api_key`:
+Enzo ships with its own GitHub OAuth App client ID and uses device flow. The installation does
+not need a client secret. To use your own OAuth App, enable **Device Flow** and set
+`ENZO_GITHUB_CLIENT_ID` on the gateway. Set it to an empty string to use the token option only.
 
 1. Start GitHub sign-in from Enzo (`/login github` or **Accounts → GitHub**).
 2. Enzo displays a one-time code and opens or links to `https://github.com/login/device`.
