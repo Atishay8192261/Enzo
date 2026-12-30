@@ -649,7 +649,7 @@ class GoogleConnectors:
             except AuthError as exc:
                 raise ConnectorError(str(exc)) from exc
             except BrainError as exc:
-                msg = f"could not reach Google to renew the sign-in ({exc.kind}); nothing was done"
+                msg = f"{str(exc).rstrip('.')}. Nothing was done."  # Enzo's own words
                 raise ConnectorError(msg, temporary=True) from exc
 
         auth = Bearer(token)
@@ -713,7 +713,7 @@ class GoogleConnectors:
         except AuthError as exc:
             raise CheckFailedError(str(exc)) from exc
         except BrainError as exc:
-            msg = f"Could not reach Google to check the sign-in ({exc.kind}). Nothing was checked."
+            msg = f"{str(exc).rstrip('.')}. Nothing was checked."
             raise CheckFailedError(msg) from exc
         if self._gmail is None or self._calendar is None or self._drive is None:
             self._gmail, self._calendar, self._drive = self._build(sign_in)
