@@ -10,8 +10,11 @@ from enzo.brain import (
     AuthError,
     BadRequestError,
     BrainError,
+    BrainResponse,
     Message,
+    ProviderConnectionError,
     ProviderServerError,
+    ProviderTimeoutError,
     RateLimitError,
     StreamDone,
     TextDelta,
@@ -21,6 +24,7 @@ from enzo.brain import (
     ToolSpec,
 )
 from enzo.brain.config import BrainConfig, BrainsConfig, load_config
+from enzo.brain.errors import UsedUpError
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import StreamEvent
 from enzo.brain.provider import BrainProvider
@@ -181,8 +185,8 @@ async def test_transient_failure_falls_back_exactly_once_and_is_recorded() -> No
     r = router({"m-main": failing(err(RateLimitError)), "m-backup": backup})
     routed = await r.chat("hard", [Message.user("x")], max_output_tokens=10)
     assert (routed.brain, routed.response.text) == ("backup", "from backup")
-    assert records(r) == [("main", "rate_limit"), ("backup", "ok")]
-    assert routed.attempts[1].fallback_from == "main"  # the swap is never silent
+    assert records(r) == [*[("main", "rate_limit")] * 3, ("backup", "ok")]
+    assert routed.attempts[-1].fallback_from == "main"  # the swap is never silent
     assert backup.calls[0].messages == (Message.user("x"),)  # same canonical prompt
 
 
@@ -204,9 +208,9 @@ async def test_both_failing_stops_and_reports_what_was_tried() -> None:
     )
     with pytest.raises(AllBrainsFailedError) as exc:
         await r.chat("hard", [Message.user("x")], max_output_tokens=10)
-    assert [a.brain for a in exc.value.attempts] == ["main", "backup"]
-    assert "main (fake/m-main): rate_limit" in str(exc.value)
-    assert len(records(r)) == 2  # no third attempt, no loop
+    assert [a.brain for a in exc.value.attempts] == ["main"] * 3 + ["backup"] * 3
+    assert "main (fake/m-main): rate_limit: boom (3 times)" in str(exc.value)
+    assert len(records(r)) == 6  # no loop
 
 
 async def test_without_a_fallback_the_original_error_surfaces() -> None:
@@ -220,7 +224,59 @@ async def test_fallback_brain_without_a_key_is_still_reported() -> None:
     r = router({"m-main": failing(err(RateLimitError)), "m-backup": no_key})
     with pytest.raises(AllBrainsFailedError, match="set KEY"):
         await r.chat("hard", [Message.user("x")], max_output_tokens=10)
-    assert records(r) == [("main", "rate_limit"), ("backup", "auth")]
+    assert records(r) == [*[("main", "rate_limit")] * 3, ("backup", "auth")]
+
+
+class Blips(ScriptedBrain):
+    """Fails the first tries, then answers."""
+
+    def __init__(self, *errors: BrainError) -> None:
+        super().__init__([Message.assistant("hi")])
+        self.errors = list(errors)
+
+    async def chat(self, *args: Any, **kw: Any) -> BrainResponse:
+        if self.errors:
+            raise self.errors.pop(0)
+        return await super().chat(*args, **kw)
+
+
+@pytest.mark.parametrize(
+    "kind", [RateLimitError, ProviderServerError, ProviderConnectionError, ProviderTimeoutError]
+)
+async def test_a_hiccup_is_tried_again_by_the_same_brain(kind: type[BrainError]) -> None:
+    backup = ok()
+    r = router({"m-main": Blips(err(kind), err(kind)), "m-backup": backup})
+    routed = await r.chat("hard", [Message.user("x")], max_output_tokens=10)
+    assert routed.brain == "main"
+    assert records(r) == [("main", kind.kind), ("main", kind.kind), ("main", "ok")]
+    assert backup.calls == []
+
+
+async def test_a_used_up_limit_is_asked_once() -> None:
+    r = router({"m-main": failing(err(UsedUpError)), "m-backup": ok()})
+    assert (await r.chat("hard", [Message.user("x")], max_output_tokens=10)).brain == "backup"
+    assert records(r) == [("main", "rate_limit"), ("backup", "ok")]
+
+
+@pytest.mark.parametrize(("asked", "waited"), [(0.0, [0.0]), (7.0, [7.0]), (3600.0, [])])
+async def test_the_next_try_waits_as_long_as_the_provider_asks_but_never_an_hour(
+    monkeypatch: pytest.MonkeyPatch, asked: float, waited: list[float]
+) -> None:
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr("enzo.brain.router.asyncio.sleep", sleep)
+    busy = err(RateLimitError)
+    busy.wait_s = asked
+    r = router({"m-main": Blips(busy)}, cfg(with_backup=False))
+    if waited:
+        await r.chat("hard", [Message.user("x")], max_output_tokens=10)
+    else:
+        with pytest.raises(RateLimitError):
+            await r.chat("hard", [Message.user("x")], max_output_tokens=10)
+    assert waits == waited
 
 
 class TalksThenFails(ScriptedBrain):
@@ -300,7 +356,7 @@ async def test_a_failed_or_stopped_plan_call_is_still_the_plans() -> None:
     assert [(rec.outcome, rec.billing, rec.cost_usd) for rec in rows] == [
         ("server_error", "plan", None),
         ("cancelled", "plan", None),
-        ("server_error", "usage", None),  # on an API key: unknown, as it should be
+        *[("server_error", "usage", None)] * 3,  # on an API key: unknown, as it should be
     ]
 
 
@@ -321,7 +377,7 @@ async def test_a_stream_without_a_final_response_is_a_recorded_failure() -> None
     r = router({"m-main": EndsSilently([]), "m-backup": ok()})
     routed = await r.chat("hard", [Message.user("x")], max_output_tokens=10)
     assert routed.brain == "backup"
-    assert records(r) == [("main", "server_error"), ("backup", "ok")]
+    assert records(r) == [*[("main", "server_error")] * 3, ("backup", "ok")]
 
 
 async def test_budget_is_checked_before_the_brain_is_called() -> None:

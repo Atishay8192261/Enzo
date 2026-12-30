@@ -5,16 +5,18 @@
     ... --dry-run                                                       no AI: the rig only
 
 The AI, Enzo's loop and its connector are real. The notes service is a small one on this computer,
-and the failures are made on the way to it: no Wi-Fi to switch off, nothing of yours is touched.
+and the failures are made on the way, to it or to the AI: no Wi-Fi to switch off, nothing of
+yours is touched.
 About 2 AI calls a case. Exit 0: all passed. 1: one failed. 3: the AI did not answer.
 """
 
 import argparse
 import asyncio
 import os
+import re
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -27,7 +29,16 @@ from enzo.agent.loop import TurnDone, TurnOutcome, run_turn
 from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.fake import ScriptedBrain
-from enzo.brain.models import Message, ToolCall
+from enzo.brain.errors import ProviderConnectionError
+from enzo.brain.models import (
+    Capabilities,
+    Message,
+    StreamEvent,
+    TextDelta,
+    ToolCall,
+    ToolChoice,
+    ToolSpec,
+)
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
 from enzo.config import Settings
@@ -91,6 +102,62 @@ async def a_change_that_may_have_gone_out(router: Router) -> str | None:
     return None
 
 
+class Breaks(ScriptedBrain):
+    """The real AI over a line that breaks: ``times`` calls fail, each after ``words`` pieces."""
+
+    def __init__(self, real: BrainProvider, times: int, words: int) -> None:
+        super().__init__([], provider=real.provider, model=real.model)
+        self.real, self.times, self.words = real, times, words
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return self.real.capabilities
+
+    async def stream(
+        self,
+        messages: Sequence[Message],
+        *,
+        tools: Sequence[ToolSpec] = (),
+        tool_choice: ToolChoice = "auto",
+        max_output_tokens: int,
+    ) -> AsyncIterator[StreamEvent]:
+        breaks, came = self.times > 0, 0
+        self.times -= 1
+        gone = ProviderConnectionError("the line broke", provider=self.provider, model=self.model)
+        if breaks and not self.words:
+            raise gone
+        async for event in self.real.stream(
+            messages, tools=tools, tool_choice=tool_choice, max_output_tokens=max_output_tokens
+        ):
+            yield event
+            came += isinstance(event, TextDelta)
+            if breaks and came == self.words:
+                raise gone
+
+
+def breaking(router: Router, times: int, words: int) -> Router:
+    return Router(
+        router.config,
+        build=lambda c: Breaks(router._build(c), times, words),
+        available=router._available,
+    )
+
+
+async def a_call_that_fails_twice(router: Router) -> str | None:
+    out = await turn(breaking(router, 2, 0), ToolRegistry([]), "What is 2 + 3? Only the number.")
+    return None if "5" in out.text else f"no answer: {out.text[:200]}"
+
+
+async def a_reply_that_breaks_off(router: Router) -> str | None:
+    """Twenty numbers, broken off after a few: each must be there once, in order."""
+    ask = "Write the numbers from 1 to 20 in digits on one line, with commas. Nothing else."
+    out = await turn(breaking(router, 1, 6), ToolRegistry([]), ask)
+    if [c.outcome for c in out.brain_calls] != ["connection", "ok"]:
+        return "the reply came in one piece, so nothing was tested"
+    counted = [int(n) for n in re.findall(r"\d+", out.text)]
+    return None if counted == [*range(1, 21)] else f"it does not read as one text: {out.text!r}"
+
+
 def says(tool: str, arguments: str, then: str) -> tuple[Message, ...]:
     return (
         Message.assistant(tool_calls=(ToolCall(id="c1", name=tool, arguments_json=arguments),)),
@@ -98,6 +165,7 @@ def says(tool: str, arguments: str, then: str) -> tuple[Message, ...]:
     )
 
 
+COUNTED = " " + ", ".join(str(n) for n in range(7, 21))
 CASES = (
     Case(
         "a read that fails twice",
@@ -113,6 +181,12 @@ CASES = (
         "a change that may have gone out",
         says("notes_add_note", '{"title":"Rent","body":"Pay it."}', "Please check your notes."),
         a_change_that_may_have_gone_out,
+    ),
+    Case("an AI call that fails twice", (Message.assistant("5"),), a_call_that_fails_twice),
+    Case(
+        "a reply that breaks off",
+        (Message.assistant("1, 2, 3, 4, 5, 6,"), Message.assistant(COUNTED)),
+        a_reply_that_breaks_off,
     ),
 )
 

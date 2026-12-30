@@ -23,6 +23,20 @@ something a second try one moment later would have done. The official SDKs, Lang
 5. **Stop ends a wait at once,** also while a card is being prepared.
 6. **After the last try** the model hears how often Enzo tried and that another way is better than more of the same.
 
+## AI calls
+
+7. **The router tries again, not the SDKs** (their own retries stay off, so every try is on record and in the spending
+   figures). It replaces decision 1 of ADR 0002. No answer, a timeout, "busy" and a server error get the three tries, and
+   each wait is at least as long as the provider asks (`retry-after`). Asked for more than a minute, Enzo does not wait here.
+8. **Only then another AI,** once, and only one the chat may go to (ADR 0135, 0136, 0137). Trying again never moves a chat.
+9. **A used-up plan or an empty account** (`UsedUpError`) is asked once. So are a refused sign-in and a bad request.
+10. **A reply that broke off goes on.** With words already on screen, the next call gets them and a note from Enzo to go on
+    from the last character; the chat keeps one whole reply, never the note. The provider's own record of the second half
+    (hidden thinking) is left out, as for a reply of another model. The same for a reply that reached its length limit; a
+    step cut off there is made again, whole. At most three pieces.
+11. **An error inside a reply that had begun** is known by its type, not by its HTTP status, which is 200: "overloaded" from
+    Claude and a server error from OpenAI were read as mistakes in the request.
+
 ## Consequences
 
 - A step that keeps failing takes about 5 seconds longer. One that hangs is tried a second time only within the minute.

@@ -494,7 +494,7 @@ async def test_a_turn_that_waited_runs_in_the_context_it_was_asked_for_in(store:
 async def test_a_turn_that_hears_nothing_ends_and_frees_its_chat(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("enzo.agent.service.QUIET_S", 0.05)
+    monkeypatch.setattr("enzo.agent.service.QUIET_S", 0.08)
     t.ran.clear()
     brain = RoutedBrain({HI: [calls(call("step", "slow")), *says("never heard", "Yes?")]})
     brain.hold(HI, 2)

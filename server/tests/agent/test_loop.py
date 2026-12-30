@@ -8,6 +8,7 @@ import pytest
 from enzo.agent.approvals import approval_request
 from enzo.agent.history import open_calls
 from enzo.agent.loop import (
+    CUT_CALL,
     AgentEvent,
     ApprovalNeeded,
     ToolFinished,
@@ -269,7 +270,8 @@ async def test_refusal_ends_the_turn() -> None:
 
 async def test_cut_off_tool_calls_are_never_run_and_history_stays_consistent() -> None:
     registry = t.registry()
-    brain = ScriptedBrain([reply(calls(call("step", "partial")), "max_tokens")])
+    cut = reply(calls(call("step", "partial")), "max_tokens")
+    brain = ScriptedBrain([cut, cut, cut])
     _, out = await run(brain, registry)
     assert out.stop == "truncated"
     assert t.ran == []
@@ -282,13 +284,23 @@ async def test_cut_off_tool_calls_are_never_run_and_history_stays_consistent() -
     assert resumed.stop == "final_answer"
 
 
+async def test_a_cut_off_tool_call_is_made_again_whole() -> None:
+    registry = t.registry()
+    cut = reply(calls(call("step", "partial")), "max_tokens")
+    brain = ScriptedBrain([cut, calls(call("step", "whole")), Message.assistant("done")])
+    _, out = await run(brain, registry)
+    assert (out.stop, out.text) == ("final_answer", "done")
+    assert t.ran == [("step", "whole")]
+    assert CUT_CALL in results(out.messages)[0].content
+
+
 async def test_brain_failure_is_reported_honestly() -> None:
     brain = ScriptedBrain([RateLimitError("slow down", provider="fake", model="m")])
     _, out = await run(brain, t.registry())
     assert out.stop == "brain_failure"
     assert "slow down" in out.text
     # Spec §1.3.4 step 1: the failed attempt is recorded, not lost with the error.
-    assert [(c.brain, c.outcome) for c in out.brain_calls] == [("main", "rate_limit")]
+    assert [(c.brain, c.outcome) for c in out.brain_calls] == [("main", "rate_limit")] * 3
 
 
 async def test_over_budget_stops_before_calling_the_brain() -> None:

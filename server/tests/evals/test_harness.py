@@ -410,4 +410,4 @@ def test_a_failing_brain_is_never_rescued_by_another(database_url: str) -> None:
     (task,) = result.brains[0].tasks
     assert task.status == "failed"
     assert other.seen == []
-    assert [b.outcome for b in task.brain_calls] == ["rate_limit"]
+    assert [b.outcome for b in task.brain_calls] == ["rate_limit"] * 3

@@ -9,6 +9,11 @@ class BrainError(Exception):
     kind: ClassVar[str] = "error"
     #: Only these failures may trigger the single fallback attempt (spec §1.3.4).
     fallback_eligible: ClassVar[bool] = False
+    #: The same call may well work a moment later (ADR 0139).
+    passing: ClassVar[bool] = False
+
+    #: How long the provider asked Enzo to wait before the next try.
+    wait_s: float = 0.0
 
     def __init__(self, message: str, *, provider: str, model: str) -> None:
         super().__init__(message)
@@ -22,11 +27,19 @@ class BrainError(Exception):
 class RateLimitError(BrainError):
     kind = "rate_limit"
     fallback_eligible = True
+    passing = True
+
+
+class UsedUpError(RateLimitError):
+    """The plan's limit is reached or the credit is gone: asking again only hammers it."""
+
+    passing = False
 
 
 class ProviderServerError(BrainError):
     kind = "server_error"
     fallback_eligible = True
+    passing = True
 
 
 class ProviderConnectionError(BrainError):
@@ -34,11 +47,13 @@ class ProviderConnectionError(BrainError):
 
     kind = "connection"
     fallback_eligible = True
+    passing = True
 
 
 class ProviderTimeoutError(BrainError):
     kind = "timeout"
     fallback_eligible = True
+    passing = True
 
 
 class AuthError(BrainError):
@@ -58,3 +73,10 @@ class UnsupportedCapabilityError(BrainError):
     """The brain does not offer this capability. Never emulate it silently (spec §1.3.2)."""
 
     kind = "unsupported"
+
+
+#: The kinds of a call that no model answered: it says nothing about what was asked.
+NO_ANSWER = frozenset(
+    e.kind
+    for e in (RateLimitError, ProviderServerError, ProviderConnectionError, ProviderTimeoutError)
+)

@@ -5,30 +5,30 @@ another try. The caller says which failure may pass, and never lets a change tha
 go out again (ADR 0116). Whoever waits is a normal task, so Stop ends a wait at once."""
 
 import time
-from collections.abc import Sequence
 
 #: The wait before the second try, and before the third and last.
 WAITS_S: tuple[float, ...] = (1.0, 4.0)
 #: No new try starts this long after the first one did: someone is waiting.
 GIVE_UP_S = 60.0
+#: Nobody is kept waiting longer than this for one more try, whatever the other side asks for.
+LONGEST_WAIT_S = 60.0
 
 
 class Tries:
     """The tries of one piece of work."""
 
-    def __init__(self, waits: Sequence[float] | None = None) -> None:
-        self._waits = WAITS_S if waits is None else waits
-        self._until = time.monotonic() + GIVE_UP_S
+    def __init__(self, give_up_s: float = GIVE_UP_S) -> None:
+        self._until = time.monotonic() + give_up_s
         #: How many ran, the one that runs now included.
         self.made = 1
 
     def again(self, at_least: float = 0.0) -> float | None:
         """After a failed try: how long to wait for the next one, or None when it was the last.
         ``at_least``: how long the other side asked for."""
-        if self.made > len(self._waits):
+        if self.made > len(WAITS_S):
             return None
-        wait = max(self._waits[self.made - 1], at_least)
-        if time.monotonic() + wait > self._until:
+        wait = max(WAITS_S[self.made - 1], at_least)
+        if wait > LONGEST_WAIT_S or time.monotonic() + wait > self._until:
             return None
         self.made += 1
         return wait

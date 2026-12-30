@@ -352,6 +352,32 @@ async def test_network_failures_map_to_canonical_errors(
         await brain(handler).chat([Message.user("x")], max_output_tokens=10)
 
 
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("overloaded_error", ProviderServerError),
+        ("api_error", ProviderServerError),
+        ("rate_limit_error", RateLimitError),
+        ("invalid_request_error", BadRequestError),
+    ],
+)
+async def test_an_error_inside_a_reply_that_began_is_known_by_its_type(
+    kind: str, expected: type[BrainError]
+) -> None:
+    """Claude sends "overloaded" with status 200 once the reply has begun."""
+    event = json.dumps({"type": "error", "error": {"type": kind, "message": "boom"}})
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            text=f"event: error\ndata: {event}\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    with pytest.raises(expected):
+        await brain(handler).chat([Message.user("x")], max_output_tokens=10)
+
+
 async def test_count_tokens_uses_the_counting_endpoint() -> None:
     seen: list[httpx2.Request] = []
 

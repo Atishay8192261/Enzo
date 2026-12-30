@@ -282,11 +282,11 @@ async def test_moving_up_stays_with_the_company_that_has_the_chat() -> None:
 @pytest.mark.parametrize(
     ("down", "script", "asked"),
     [
-        (TERRA, [LOAD, *steps(HIT, HIT), SAID], [SOL, TERRA, SOL, SOL, SOL]),
+        (TERRA, [LOAD, *steps(HIT, HIT), SAID], [SOL, *[TERRA] * 3, SOL, SOL, SOL]),
         (
             ASTRA,
             [LOAD, *steps(MISS, MISS, MISS, HIT), SAID],
-            [SOL, TERRA, TERRA, TERRA, ASTRA, TERRA, TERRA],
+            [SOL, TERRA, TERRA, TERRA, *[ASTRA] * 3, TERRA, TERRA],
         ),
     ],
 )
@@ -305,8 +305,8 @@ async def test_a_model_auto_did_not_choose_still_has_its_stand_in() -> None:
     models = Models([SAID], has=(SOL, LUNA, *CLAUDE), refuses=(SOL,), error=RateLimitError)
     outcome, _ = await models.turn(ASK, affinity=CHAT)
     assert outcome.stop == "final_answer"
-    assert models.asked[0] == SOL
-    assert models.asked[1] in CLAUDE
+    assert models.asked[:3] == [SOL] * 3
+    assert models.asked[3] in CLAUDE
 
 
 async def test_a_refused_message_is_still_the_users_to_hear_about() -> None:

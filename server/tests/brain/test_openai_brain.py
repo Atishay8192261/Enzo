@@ -27,6 +27,7 @@ from enzo.brain import (
     UnsupportedCapabilityError,
 )
 from enzo.brain.adapters.openai_brain import OpenAIBrain, to_wire_tool
+from enzo.brain.errors import UsedUpError
 from enzo.brain.models import ImagePart, TextPart
 from enzo.brain.tokens import estimate_tokens
 from tests.brain.schemas import SearchWeb
@@ -594,7 +595,7 @@ async def test_each_plan_request_asks_for_a_fresh_token_and_is_paid_by_the_plan(
         ),
         (403, "subscription_sharing_user_not_eligible", AuthError, "/login openai"),
         (401, "subscription_sharing_invalid_user", AuthError, "/login chatgpt"),
-        (503, "subscription_sharing_usage_unavailable", ProviderServerError, "Try again shortly"),
+        (503, "subscription_sharing_usage_unavailable", ProviderServerError, "right now"),
     ],
 )
 async def test_plan_errors_say_what_to_do(
@@ -644,6 +645,60 @@ async def test_a_plan_limit_sent_as_an_error_event_is_a_rate_limit() -> None:
     with pytest.raises(BrainError) as exc:  # an API key's error keeps OpenAI's own words
         await brain(handler).chat([Message.user("x")], max_output_tokens=5)
     assert "Subscription Sharing" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("server_error", ProviderServerError),
+        ("rate_limit_exceeded", RateLimitError),
+        ("insufficient_quota", UsedUpError),
+        ("context_length_exceeded", BadRequestError),
+    ],
+)
+async def test_an_error_inside_a_reply_that_began_is_known_by_its_code(
+    code: str, expected: type[BrainError]
+) -> None:
+    failed = response([], "failed", error={"code": code, "message": "x"})
+    with pytest.raises(expected) as exc:
+        await brain(streaming(failed)).chat([Message.user("x")], max_output_tokens=5)
+    assert type(exc.value) is expected
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        event = json.dumps({"type": "error", "error": {"code": code, "message": "x"}})
+        return httpx2.Response(
+            200, text=f"data: {event}\n\n", headers={"content-type": "text/event-stream"}
+        )
+
+    with pytest.raises(expected) as exc:
+        await brain(handler).chat([Message.user("x")], max_output_tokens=5)
+    assert type(exc.value) is expected
+
+
+async def test_a_used_up_plan_or_key_is_told_from_a_busy_one() -> None:
+    for made, code in ((plan_brain, "subscription_sharing_usage_limit_exceeded"),
+                       (brain, "insufficient_quota")):  # fmt: skip
+        with pytest.raises(UsedUpError):
+            await made(error(429, code)).chat([Message.user("x")], max_output_tokens=5)
+
+
+@pytest.mark.parametrize(
+    ("header", "value", "wait"),
+    [
+        ("retry-after", "7", 7.0),
+        ("retry-after-ms", "1500", 1.5),
+        ("retry-after", "soon", 0.0),
+        ("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT", 0.0),
+        ("x-other", "7", 0.0),
+    ],
+)
+async def test_the_wait_a_provider_asks_for_is_read(header: str, value: str, wait: float) -> None:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(429, json={"error": {"message": "x"}}, headers={header: value})
+
+    with pytest.raises(RateLimitError) as exc:
+        await brain(handler).chat([Message.user("x")], max_output_tokens=5)
+    assert exc.value.wait_s == wait
 
 
 async def test_a_plan_counts_with_a_labelled_local_estimate_and_no_request() -> None:
