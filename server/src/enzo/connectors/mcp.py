@@ -593,13 +593,15 @@ class McpConnector:
             lost = sent and last.status >= httpx2.codes.INTERNAL_SERVER_ERROR
             msg = refusal(label, "request", last, lost=lost)
             return ConnectorError(
-                self._explained(msg, name, arguments), stop=stop, outside_words=True
+                self._explained(msg, name, arguments),
+                stop=stop,
+                outside_words=True,
+                temporary=passes(last.status),
             )
         lost = sent and not never_sent(exc)
         why = unreachable(label, exc, lost=lost)
-        return ConnectorError(
-            why or f"could not reach {label} ({type(leaf(exc)).__name__})", stop=stop
-        )
+        msg = why or f"could not reach {label} ({type(leaf(exc)).__name__})"
+        return ConnectorError(msg, stop=stop, temporary=why is not None)
 
     async def _send(
         self, client: Client, name: str, arguments: dict[str, Any], answer: Confirmation | None
@@ -786,6 +788,7 @@ class McpConnector:
             returns=McpResult,
             handler=handler,
             requires_approval=not read_only,
+            reads=read_only,
             always_asks="it sends or changes something in your account",
             timeout_s=120,
             untrusted_output=True,

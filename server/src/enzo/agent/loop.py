@@ -28,7 +28,8 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel
 
 from enzo.agent.approvals import ApprovalRequest, approval_request
-from enzo.agent.history import declined_before, failed_before, open_calls
+from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
+from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
 from enzo.brain.models import BrainResponse, Message, TextDelta, TextPart, ToolCall, ToolSpec
@@ -43,10 +44,13 @@ from enzo.brain.toolcall import ValidatedCall
 from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
+from enzo.steer import last_turn
 from enzo.tools.addresses import named_in_all
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
+    AFTER_CUT_OFF,
     AFTER_OUTSIDE_CONTENT,
+    MAY_HAVE_HAPPENED,
     NEW_ADDRESS,
     NEW_TEXT,
     STEP_CAP,
@@ -57,6 +61,7 @@ from enzo.tools.registry import (
     Tool,
     ToolOutcome,
     ToolRegistry,
+    in_background,
     plain_words,
 )
 
@@ -151,6 +156,14 @@ class Progress:
 type Checkpoint = Callable[[Progress], Awaitable[None]]
 
 
+#: Awaited before a reply's calls run. If it raises, none of them runs.
+type BeforeCalls = Callable[[Progress, Sequence[Starting]], Awaitable[None]]
+
+
+#: Asked before each brain call after a step: what the user sent since the last one, as saved.
+type Steer = Callable[[Progress], Awaitable[Sequence[Message]]]
+
+
 #: ``Compacted``: older turns were summarized before a brain call (spec §5.2).
 type AgentEvent = (
     TextDelta | ToolStarted | ToolFinished | ApprovalNeeded | SessionApproved | Compacted | TurnDone
@@ -209,7 +222,9 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     privacy: OutboundCheck | None = None,
     declined: Collection[str] = (),
     checkpoint: Checkpoint | None = None,
+    before_calls: BeforeCalls | None = None,
     granted: Container[str] | None = (),
+    steer: Steer | None = None,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -223,10 +238,13 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     ``declined``: calls the user said no to; they never run, whatever their check says now.
     ``checkpoint``: awaited after each finished step, while the history is consistent (every call
     answered), so a turn saved there can be resumed from that step.
+    ``before_calls``: awaited with the calls about to run, before the first of them starts.
     ``granted``: the kinds of action the user approved for this session in this chat (session
     rule keys, read live: a revoked one stops counting at once). A call of such a kind runs
     without a card; one that asks every time (risky, or carrying a private detail) never does.
     None disables both applying and offering session approvals for a script's turn.
+    ``steer``: what the user sent while this turn ran joins it after the step that ran then,
+    before the brain is asked what is next (ADR 0117).
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
@@ -262,6 +280,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             gates = dict(
                 zip((c.id for c in unanswered), await asyncio.gather(*checks), strict=True)
             )
+            # The one place where a saved yes becomes a step that runs, right before it does. A yes
+            # that no longer counts (too old by now) is left out here, and its card asks again.
             known = {
                 g.request.id: decided[g.request.id]
                 for call_id, g in gates.items()
@@ -279,16 +299,17 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             for request in covered:
                 yield SessionApproved(request)
             yes = {**known, **{r.id: True for r in covered}}
-            async for event in _execute(offered, unanswered, gates, yes, turn, stop):
+            keep = _Keep(before_calls, checkpoint)
+            async for event in _execute(offered, unanswered, gates, yes, turn, stop, keep):
                 yield event
                 if isinstance(event, TurnDone):
                     return
-            if checkpoint is not None:
-                await checkpoint(turn.progress())
             continue
         if (halt := _halt(turn, stop, max_steps, registry)) is not None:
             yield halt
             return
+        if steer is not None and turn.steps:
+            turn.messages.extend(await steer(turn.progress()))
         async for event in _ask_brain(ask, turn, stop):
             yield event
             if isinstance(event, TurnDone):
@@ -437,7 +458,9 @@ class _StoppedError(Exception):
 
 
 #: What the brain hears for a step the user stopped while it ran.
+NEVER_STARTED = "Not run: the user stopped Enzo before this step started."
 STEP_STOPPED = "Stopped: the user stopped Enzo while this step ran; it did not finish."
+ACTION_STOPPED = f"Stopped: the user stopped Enzo while this step ran. {MAY_HAVE_HAPPENED}"
 
 
 @asynccontextmanager
@@ -550,7 +573,7 @@ async def _gate(
     return _Gate(None, gate.run, declined=gate.declined if gate.request else DECLINED, refused=True)
 
 
-async def _ask_for(
+async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     registry: ToolRegistry,
     call: ToolCall,
     privacy: OutboundCheck | None = None,
@@ -569,6 +592,7 @@ async def _ask_for(
     outside content (``outside``: what the chat read, ADR 0096, ADR 0104) always asks then,
     with no session rule. After content from the web, mail or an app, no session approval
     covers any call: a page could have asked for a step the user approved for other reasons.
+    A step like one that was cut off, and may be done already, always asks too (ADR 0116).
     """
     tool = registry.get(call.name)
     outward = tool is not None and tool.outbound is not None and privacy is not None
@@ -582,17 +606,24 @@ async def _ask_for(
         tool is not None and (tool.address is not None or tool.asks_after_outside_content)
     )
     steps = registry.steps_taken(call, history) if tool and tool.acts and outside else 0
-    capped = steps > 0 and steps % STEP_CAP == 0
+    capped = _so_many(steps)
+    unknown = tool is not None and not tool.reads and unknown_before(call, history)
     session = None
     if tool is None or not (
-        tool.requires_approval or tool.prepare or outward or tainted or wrote or capped
+        tool.requires_approval
+        or tool.prepare
+        or outward
+        or tainted
+        or wrote
+        or _so_many(steps)
+        or unknown
     ):
         return _Gate(None, call)
     checked = registry.validate(call)
     if not isinstance(checked, ValidatedCall):
         return _Gate(None, call)
     args, detail, summary = checked.args, None, None
-    ask = tool.requires_approval or tainted
+    ask = tool.requires_approval or tainted or unknown
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
@@ -604,8 +635,12 @@ async def _ask_for(
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
     own = _wrote_itself(registry, tool, args, history, outside) if wrote else None
-    if own is None and capped:  # a long run of tiny steps could spell data out (decision 10)
-        own = f"Enzo has taken {steps} steps in a row without asking you"
+    if wrote and tool.reads:
+        steps = registry.links_followed(call, history)  # which ones it follows can spell, too
+        if (instead := _instead(tool, history, own, steps)) is not None:
+            return _Gate(None, call, repeat=instead)
+        capped = _so_many(steps)
+    own = own or capped
     ask = ask or own is not None
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:
@@ -613,8 +648,8 @@ async def _ask_for(
     forced = verdict.ask and not ask
     if not (ask or forced):
         return _Gate(None, call)  # runs as prepared, without asking
-    if summary is None and tool.summary:
-        summary = tool.summary(args)
+    if summary is None and (says := tool.summary or tool.activity):
+        summary = says(args)
     if session is None and tool.session is not None:
         session = tool.session(args)
     rule = session if isinstance(session, SessionRule) else None
@@ -624,8 +659,9 @@ async def _ask_for(
     own = own or (again if registry.may_be_done(call.name, history) else None)
     if own is not None:  # or Enzo wrote it after outside content: only this yes counts
         rule, always = None, always or own
-    if tainted or remote:  # text from outside may have asked for this: only this yes counts
-        rule, always = None, always or AFTER_OUTSIDE_CONTENT
+    if tainted or remote or unknown:  # text from outside may have asked for this, or it may be
+        rule = None  # done already: only this yes counts
+        always = AFTER_CUT_OFF if unknown else always or AFTER_OUTSIDE_CONTENT
     # What the privacy check flags always asks: a session approval never covers it (ADR 0049).
     if verdict.lines:
         rule, always = None, "it includes a private detail"
@@ -640,6 +676,36 @@ async def _ask_for(
         pin=tool.pin,
     )
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
+
+
+#: Told to the brain when work nobody watches would open an address it made up.
+A_GUESS = (
+    "Not run: this address is a guess. Nobody gave it, and no search or page you read shows it. "
+    "Search for the page with web_search, or open an address from its results or from the links "
+    "of a page you read, exactly as it stands there."
+)
+#: And when it only follows links, page after page.
+ENOUGH_LINKS = (
+    f"Not run: you have followed {STEP_CAP} links from page to page. Search with web_search for "
+    "what is still missing, or finish with what you have."
+)
+
+
+def _so_many(steps: int) -> str | None:
+    """Why the next of a long run of tiny steps asks: they could spell data out (decision 10)."""
+    if steps == 0 or steps % STEP_CAP:
+        return None
+    return f"Enzo has taken {steps} steps in a row without asking you"
+
+
+def _instead(
+    tool: Tool[Any, Any], history: Sequence[Message], own: str | None, followed: int
+) -> str | None:
+    """What work nobody watches is told in place of a card for a page: the card would only stop
+    it, and the page can wait. None: it opens, or it asks as usual."""
+    if tool.requires_approval or not in_background(history):
+        return None
+    return A_GUESS if own else ENOUGH_LINKS if followed >= STEP_CAP else None
 
 
 def _wrote_itself(
@@ -716,13 +782,14 @@ async def _execute(
     decided: Mapping[str, bool],
     turn: _Turn,
     stop: asyncio.Event | None = None,
+    keep: "_Keep | None" = None,
 ) -> AsyncIterator[AgentEvent]:
     runnable: list[ToolCall] = []
     approved: set[str] = set()  # the user said yes to these calls' own cards
     declined: dict[str, ToolOutcome] = {}
     for call in calls:
         gate = gates[call.id]
-        if gate.refused:
+        if gate.refused or (gate.request is not None and not decided[gate.request.id]):
             declined[call.id] = registry.not_executed(call, "declined", gate.declined)
             continue
         if gate.repeat is not None:
@@ -733,15 +800,15 @@ async def _execute(
                 call, "failed", f"Could not check this action, so it was not run: {gate.error}"
             )
             continue
-        if gate.request is not None and not decided[gate.request.id]:
-            declined[call.id] = registry.not_executed(call, "declined", gate.declined)
-            continue
         runnable.append(gate.run)
         if gate.request is not None:
             approved.add(gate.run.id)
     # A call to a tool that was not offered is refused before it runs, and the brain loads its
     # toolbox: plumbing, not a step the user needs to see fail (ADR 0040). It is still recorded.
     unseen = {c.id for c in runnable if registry.not_offered(c.name)}
+    keep = keep or _Keep()
+    if keep.before is not None and (starting := _starting(registry, runnable, gates)):
+        await keep.before(turn.progress(), starting)
     for call in runnable:
         if call.id not in unseen:
             yield ToolStarted(call, registry.activity(call))
@@ -751,6 +818,10 @@ async def _execute(
         replace(o, label=registry.activity(o.call))
         for o in (ran.get(c.id) or declined[c.id] for c in calls)
     ]
+    turn.tool_outcomes.extend(outcomes)
+    turn.messages.append(Message.tool(*(o.result for o in outcomes)))
+    if keep.after is not None and not stopped:  # what ran is saved before anyone hears of it
+        await keep.after(turn.progress())
     for outcome in outcomes:
         # What ran and how it went; never its arguments or result, which may be private (#48).
         log.info(
@@ -764,10 +835,40 @@ async def _execute(
         )
         if outcome.call.id not in unseen:
             yield ToolFinished(outcome, outcome.label or registry.activity(outcome.call))
-    turn.tool_outcomes.extend(outcomes)
-    turn.messages.append(Message.tool(*(o.result for o in outcomes)))
     if stopped:
         yield turn.done("cancelled", "Stopped at your request.")
+
+
+@dataclass(frozen=True, slots=True)
+class _Keep:
+    """What saves a step: before its calls run, and once they are answered."""
+
+    before: BeforeCalls | None = None
+    after: Checkpoint | None = None
+
+
+def _starting(
+    registry: ToolRegistry, runnable: Sequence[ToolCall], gates: Mapping[str, _Gate]
+) -> list[Starting]:
+    found: dict[str, Starting] = {}
+    for call in runnable:
+        request = gates[call.id].request
+        words = (request.summary if request else None) or registry.activity(call)
+        tool = registry.get(call.name)
+        if request is not None and tool is not None and tool.schema is not None:
+            # A connector's card says "Mail: Send email" and lists the rest: name it here too.
+            shown = request.arguments if request.shown is None else request.shown
+            words += "".join(f", {k}: {plain_words(str(v), 60)}" for k, v in shown.items() if v)
+        approval = request.id if request else None
+        reads = _reads(registry, call)
+        found[call.id] = Starting(call.id, plain_words(words, 300), approval, reads)
+    return list(found.values())
+
+
+def _reads(registry: ToolRegistry, call: ToolCall) -> bool:
+    """Doing it again changes nothing: it only reads, or no such tool runs here."""
+    tool = registry.get(call.name)
+    return tool is None or tool.reads
 
 
 async def _run(
@@ -778,15 +879,24 @@ async def _run(
     stop: asyncio.Event | None,
 ) -> tuple[list[ToolOutcome], bool]:
     """The calls' outcomes, and whether the user stopped them."""
+    if stop is not None and stop.is_set():  # nothing starts after a Stop, whatever was approved
+        return [registry.not_executed(c, "not_run", NEVER_STARTED) for c in runnable], True
     # Work these calls hand on (a helper's brief) carries the chat's mark (ADR 0104).
+    finished: dict[str, ToolOutcome] = {}
     marked = outside_var.set(registry.read_outside_content(turn.messages) == "remote")
     try:
         # Stop ends a running step too (a test suite, a build): it is cancelled where it waits,
         # so a command's whole process group is killed, and it is answered as stopped.
         async with _stoppable(stop):
-            return await registry.execute_all(runnable, approved), False
+            return await registry.execute_all(runnable, approved, finished), False
     except _StoppedError:
-        return [registry.not_executed(c, "stopped", STEP_STOPPED) for c in runnable], True
+        cut = {
+            c.id: registry.not_executed(
+                c, "stopped", STEP_STOPPED if _reads(registry, c) else ACTION_STOPPED
+            )
+            for c in runnable
+        }
+        return list({**cut, **finished}.values()), True
     finally:
         outside_var.reset(marked)
 
@@ -800,6 +910,7 @@ _NOT_OK = {
     "timeout": "timed out",
     "declined": "declined",
     "not_run": "not run",
+    "unknown": "not known",
 }
 
 
@@ -810,8 +921,8 @@ def _max_steps_report(turn: _Turn, registry: ToolRegistry) -> str:
     tried = Counter((registry.activity(o.call), _NOT_OK.get(o.status)) for o in turn.tool_outcomes)
     steps = [_tried(label, problem, n) for (label, problem), n in tried.items()]
     summary = ", ".join(steps) or "no steps"
-    asked = next((m for m in reversed(turn.messages) if m.role == "user" and m.parts), None)
-    words = asked.parts[0] if asked else None
+    start = last_turn(turn.messages, -1)
+    words = turn.messages[start].parts[0] if start >= 0 else None
     request = words.text if isinstance(words, TextPart) else ""
     return (
         f"Stopped after {turn.steps} steps without a final answer. "

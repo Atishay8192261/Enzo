@@ -12,15 +12,13 @@
 """
 
 import asyncio
-import contextlib
 import contextvars
 import dataclasses
-import json
 import logging
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from enzo.agent.loop import TurnOutcome
 from enzo.agent.prompt import REPORTS_BACK, REPORTS_HEADING, opened_line
@@ -275,13 +273,11 @@ class Subagents:
         assert chat is not None  # noqa: S101 - only helpers with a chat are started
         try:
             if resume:
-                events = await self.service.resume(chat, background=True)
+                events = await self.service.resume(chat)
             else:
                 note = STEP_NOTE if helper.step_id is not None else helper_note(helper)
                 meta = TurnMeta(timezone=timezone, device="helper", note=note)
-                events = await self.service.send(
-                    chat, helper.brief, meta, origin="brief", background=True
-                )
+                events = await self.service.send(chat, helper.brief, meta, origin="brief")
         except Exception as exc:  # never left "working" with nothing running
             log.exception("child.start_failed", extra={"helper": helper.id})
             await self._finish(helper, "failed", f"It could not start ({type(exc).__name__}).")
@@ -359,7 +355,6 @@ class Subagents:
         return TurnPlan(
             notes=tuple(notes),
             max_steps=((fixed and fixed.max_steps) or self._steps) if own else None,
-            checkpoint=own,
             carrying=carrying,
             # A workflow step uses only its own tools, with its own approvals (ADR 0032).
             tools=fixed.tools if fixed else None,
@@ -485,9 +480,15 @@ class Subagents:
         """Nothing: a new message in a helper's chat is part of its work."""
 
     async def stop(self, conversation_id: uuid.UUID) -> bool:
-        """The user stopped the reply in a helper's chat: the helper is closed, its own too."""
+        """The user stopped the reply in a helper's chat: the helper is closed, its own too.
+        In their own chat, Stop ends the work it handed out with it."""
         helper = await self.store.by_chat(conversation_id)
-        if helper is None or not helper.open:
+        if helper is None:
+            working = [h for h in await self.store.open_for(conversation_id) if not h.step_id]
+            for child in working:
+                await self._stop(child, "user")
+            return bool(working)
+        if not helper.open:
             return False
         await self._stop(helper, "user")
         return True
@@ -592,26 +593,41 @@ class Subagents:
         text = f"{REPORTS_BACK}{'helper' if len(reports) == 1 else 'helpers'} {names}."
         meta = TurnMeta(device="helpers", note=HANDOFF_NOTE)
         try:
-            events = await self.service.send(chat, text, meta, origin="handoff", background=True)
+            events = await self.service.send(chat, text, meta, origin="handoff")
         except (TurnInProgressError, ConversationNotFoundError):
             return  # the user is talking there: the reports ride with their message
         await _drain(events)
 
     # After a restart.
 
-    async def recover(self) -> None:
+    async def chats(self) -> set[uuid.UUID]:
+        """The chats of helpers still at work: ``recover`` goes on with their turns."""
+        return {h.chat_id for h in await self.store.open() if h.chat_id is not None}
+
+    async def recover(self, unsure: Mapping[uuid.UUID, str] | None = None) -> None:
         """Helpers that were working when Enzo stopped pick up from their last saved step (or
-        are reported as interrupted); reports that were waiting are handed over."""
+        are reported as interrupted); reports that were waiting are handed over. ``unsure``: by
+        chat, what to say of an action that was running then: nobody knows whether it went
+        through, and the user's own chat says so at once (ADR 0116)."""
         for helper in await self.store.open():
-            if helper.status != "working":
-                continue  # it waits for the user's approval: the card is in its chat
+            chat = helper.chat_id
             try:
+                if chat is not None and unsure and (said := unsure.get(chat)):
+                    words = f"Helper #{helper.id} “{helper.title}”: {said}"
+                    await self.store.notice(helper, "interrupted", words)
+                    await self._notify(HELPER_TITLE, words)
+                if helper.status == "waiting" and await self._card_open(helper):
+                    continue  # it waits for the user's approval: the card is in its chat
                 await self._pick_up(helper)
             except Exception:  # one helper must never keep the others from going on
                 log.exception("child.recover_failed", extra={"helper": helper.id})
         parents = {h.parent_id for h in await self.store.recent(200) if not h.delivered_at}
         for chat in parents:
             await self._settle(chat)
+
+    async def _card_open(self, helper: Helper) -> bool:
+        chat = helper.chat_id
+        return chat is not None and bool(await self.service.pending_approvals(chat))
 
     async def _pick_up(self, helper: Helper) -> None:
         chat = helper.chat_id
@@ -737,9 +753,13 @@ class Subagents:
                 return history[i].text.split("\n")[0] if history[i].parts else None
         return None
 
-    def _spawn(self, work: Awaitable[None], chat: uuid.UUID) -> None:
+    def _spawn(self, work: Coroutine[Any, Any, None], chat: uuid.UUID) -> None:
         """Run a turn in ``chat`` in the background, outside the current turn: a fresh context,
-        so nothing of the turn that started it (its chat, a scheduled task's id) leaks in."""
+        so nothing of the turn that started it (its chat, a scheduled task's id) leaks in.
+        Never while Enzo closes: the next start picks it up."""
+        if self._closing:
+            work.close()
+            return
         task = asyncio.get_running_loop().create_task(_guarded(work), context=contextvars.Context())
         self._tasks[task] = chat
         task.add_done_callback(lambda done: self._tasks.pop(done, None))
@@ -815,15 +835,11 @@ def helper_note(helper: Helper) -> str:
 
 
 def pages_of(arguments: str, result: str) -> list[str]:
-    """The address a page read asked for, and where it landed. The result is JSON inside its fence:
-    the page's text is a value in it, so it cannot add an address."""
-    found: list[str] = []
-    for text in (arguments, result[result.find("{") : result.rfind("}") + 1]):
-        with contextlib.suppress(ValueError):
-            values = json.loads(text)
-            url = values.get("url") if isinstance(values, dict) else None
-            found += [url] if isinstance(url, str) else []
-    return found
+    """The address a page read asked for, and where it landed."""
+    from enzo.tools.web import page_in  # noqa: PLC0415 - trafilatura is slow to import
+
+    urls = (page_in(text).get("url") for text in (arguments, result))
+    return [url for url in urls if isinstance(url, str)]
 
 
 def reports_note(reports: Sequence[Helper], opened: Sequence[str] = ()) -> str:

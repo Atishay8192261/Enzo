@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
 from enzo.context import approved_var
+from enzo.steer import last_turn, turn_starts
 from enzo.tools.addresses import (
     carries_nothing,
     exact,
@@ -63,9 +64,18 @@ type FailureKind = Literal[
     "declined",
     "not_run",
     "stopped",
+    "unknown",
 ]
 
 type Handler[P: BaseModel, R: BaseModel] = Callable[[P], Awaitable[R]]
+
+
+#: Said when a change was sent and its answer got lost. A second go then always asks.
+MAY_BE_DONE = "It may have gone through"
+#: Said of a step cut short that changes something: it may have sent or saved it already.
+MAY_HAVE_HAPPENED = (
+    f"{MAY_BE_DONE}: check before trying again, and do not say that it worked or that it failed."
+)
 
 
 class ToolStoppedError(Exception):
@@ -118,10 +128,6 @@ class Outgoing:
     field: str | None = None
 
 
-#: Said when a change was sent and its answer got lost. A second go then always asks.
-MAY_BE_DONE = "It may have gone through"
-
-
 @dataclass(frozen=True, slots=True)
 class SessionRule:
     """What "Approve for this session" covers (ADR 0049): the same kind of action, in this chat,
@@ -145,6 +151,8 @@ class AlwaysAsks:
 ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
 #: Why a card asks in a chat that read outside content (ADR 0096, ADR 0104).
 AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this chat"
+#: Why a step asks when Enzo was cut off in one like it (ADR 0116).
+AFTER_CUT_OFF = "Enzo was cut off while doing this before, so it may be done already"
 #: A shortened result's pointer to its whole text (``enzo.tools.stored.pointer``).
 _POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
 #: The start of an address, however it is written.
@@ -321,6 +329,10 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: A step that acts on a page or app (open, click, type, press). After outside content,
     #: every ``STEP_CAP``-th such step in a turn asks once (ADR 0104, decision 10).
     acts: bool = False
+    #: It only looks something up: doing it twice changes nothing, so Enzo may do it again by
+    #: itself after it was cut off (ADR 0116). Unmarked: it changes something, so a cut one is
+    #: "not known" and waits for the user. Mark a tool only when that is true of every call.
+    reads: bool = False
 
     def spec(self) -> ToolSpec:
         # The card is the one confirmation: a model that asks in chat first makes the user
@@ -354,6 +366,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     asks_after_remote_content: bool = False,
     typed: Callable[[P], str] | None = None,
     acts: bool = False,
+    reads: bool = False,
 ) -> Callable[[Handler[P, R]], Tool[P, R]]:
     """Declare a tool from an async function; parameter and result models come from its hints."""
 
@@ -387,6 +400,7 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             asks_after_remote_content=asks_after_remote_content,
             typed=typed,
             acts=acts,
+            reads=reads,
         )
 
     return wrap
@@ -448,6 +462,8 @@ class ToolRegistry:
         #: Connectors whose account is saved but cannot be used now, and why (issue #233). Every
         #: view shares it, so loading such a toolbox says why instead of "no toolbox called".
         self.unusable: dict[str, str] = {}
+        #: Connectors out of reach when their tools were listed, being tried again (ADR 0119).
+        self.trying: set[str] = set()
         for t in tools:
             self.register(t)
 
@@ -516,7 +532,7 @@ class ToolRegistry:
         the brain after the user's next message too. ``local``: only a ``local_output`` tool
         (a command, a file of theirs) answered, after the user's last message. A helper's or a
         workflow step's own chat counts the same way."""
-        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=0)
+        start = last_turn(messages)
         local = False
         for i, message in enumerate(messages):
             for part in message.parts:
@@ -602,7 +618,7 @@ class ToolRegistry:
         """How many steps that act on a page or app (``acts``) ran in this turn before ``call``:
         those with a result that is not a no or a "not run", then those before it in its own
         reply (a reply's calls are checked together, so each counts the ones ahead of it)."""
-        start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+        start = last_turn(messages, -1)
         ran = 0
         for message in messages[start + 1 :]:
             for part in message.parts:
@@ -615,6 +631,50 @@ class ToolRegistry:
                     break
                 ahead += self._acts(earlier.name)
         return ran + ahead
+
+    def links_followed(self, call: ToolCall, messages: Sequence[Message]) -> int:
+        """How many pages Enzo opened before ``call`` that only another page or a mail named: not
+        the user, and no search. Which of its links Enzo follows tells a site something, a little.
+        Counted since the user last wrote: a helper's report starts no new count. 0 when ``call``
+        opens no such page itself."""
+        start = max(
+            (i for i in turn_starts(messages) if not _reports_back(messages[i])), default=-1
+        )
+        turn = messages[start + 1 :]
+        opened: list[str] = []
+        left: set[str] = set()  # of the reply above them: some brains use an id again in each
+        for message in reversed(turn):
+            for part in message.parts:
+                if isinstance(part, ToolResult) and not _ran(part):
+                    left.add(part.call_id)
+            for earlier in message.tool_calls:
+                if message is turn[-1] and earlier.id == call.id:
+                    break
+                if earlier.id not in left:
+                    opened += self._reads_page(earlier)
+            if message.role == "assistant":
+                left.clear()
+        if len(opened) < STEP_CAP:
+            return 0
+        hits = {f for m in messages for p in m.parts if isinstance(p, ToolResult)
+                and p.name == "web_search" for text in self._whole(p)
+                for url in _hits(text) for f in forms(url)}  # fmt: skip
+        users = [_without_mail(m) for m in messages if m.role == "user"]
+
+        def followed(address: str) -> bool:
+            sent = exact(address)
+            return sent not in hits and not any(_named(sent, m) for m in users)
+
+        return sum(map(followed, opened)) if any(map(followed, self._reads_page(call))) else 0
+
+    def _reads_page(self, call: ToolCall) -> Sequence[str]:
+        """The addresses ``call`` reads, when its tool opens an address only to read it."""
+        t = self._tools.get(call.name)
+        if t is None or not t.reads or t.address is None:
+            return ()
+        checked = self.validate(call)
+        found = t.address(checked.args) if isinstance(checked, ValidatedCall) else ()
+        return (found,) if isinstance(found, str) else found
 
     def _acts(self, name: str) -> bool:
         t = self._tools.get(name)
@@ -851,10 +911,10 @@ class ToolRegistry:
             async with asyncio.timeout(t.timeout_s):
                 value = await t.handler(checked.args)
         except TimeoutError:
-            late = f"{call.name} timed out after {t.timeout_s}s"
-            if t.requires_approval:  # it may be done: another go could send or buy twice
-                late += f". {MAY_BE_DONE}: check before trying again"
-            return self._failed(call, "timeout", late, started, began)
+            why = f"{call.name} timed out after {t.timeout_s}s"
+            if not t.reads:  # sent, saved, deleted: the answer is late, not a no
+                why += f". {MAY_HAVE_HAPPENED}"
+            return self._failed(call, "timeout", why, started, began)
         except (ToolStoppedError, ToolNotRunError) as exc:
             said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
             return self._failed(call, said, str(exc), started, began)
@@ -894,12 +954,23 @@ class ToolRegistry:
         )
 
     async def execute_all(
-        self, calls: Sequence[ToolCall], approved: Collection[str] = ()
+        self,
+        calls: Sequence[ToolCall],
+        approved: Collection[str] = (),
+        finished: dict[str, ToolOutcome] | None = None,
     ) -> list[ToolOutcome]:
         """Run independent calls concurrently (§4.2 parallelism); results keep the calls' order.
-        ``approved``: ids of the calls whose own card the user said yes to."""
+        ``approved``: ids of the calls whose own card the user said yes to. ``finished``: gets
+        each outcome as it comes, so a Stop keeps those of the calls that were done."""
+
+        async def run(call: ToolCall) -> ToolOutcome:
+            outcome = await self.execute(call, approved=call.id in approved)
+            if finished is not None:
+                finished[call.id] = outcome
+            return outcome
+
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(self.execute(c, approved=c.id in approved)) for c in calls]
+            tasks = [group.create_task(run(c)) for c in calls]
         return [t.result() for t in tasks]
 
     @staticmethod
@@ -1079,6 +1150,29 @@ def _stands(address: str, text: str) -> bool:
         address in written_in(one, people=True) or any(w in _letters(one) for w in sought)
         for one in _decoded(text)
     )
+
+
+def _reports_back(message: Message) -> bool:
+    """Enzo started this turn itself, to look at what its helpers brought."""
+    from enzo.agent.prompt import REPORTS_BACK  # noqa: PLC0415 - a cycle
+
+    first = message.parts[0] if message.parts else None
+    return isinstance(first, TextPart) and first.text.startswith(REPORTS_BACK)
+
+
+def _without_mail(message: Message) -> Message:
+    """``message`` without the mail or the readings that started its turn: not the user's words."""
+    parts = [
+        p.model_copy(update={"text": _STARTED_BY.sub("", p.text)}) if isinstance(p, TextPart) else p
+        for p in message.parts
+    ]
+    return message.model_copy(update={"parts": tuple(parts)})
+
+
+def in_background(messages: Sequence[Message]) -> bool:
+    """This turn is a helper's or a workflow step's: nobody is there to answer a card."""
+    start = last_turn(messages, -1)
+    return start >= 0 and _is_brief(messages[start])
 
 
 def _is_brief(message: Message) -> bool:

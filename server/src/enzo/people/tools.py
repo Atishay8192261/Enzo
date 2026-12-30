@@ -68,6 +68,13 @@ class FactIn(_Params):
         default=None, description="For an event: the date it happened, if known (YYYY-MM-DD)."
     )
     topic: Topic | None = Field(default=None, description=FIELD_HELP)
+    safety: bool = Field(
+        default=False,
+        description=(
+            "True for what could hurt them: an allergy, what they never eat, a medical need, "
+            "medicine, a disability or access need. Enzo then keeps it in mind in every chat."
+        ),
+    )
 
 
 class TieIn(_Params):
@@ -336,7 +343,7 @@ def _new_facts(facts: list[FactIn]) -> list[NewFact]:
         future = not_yet(f.happened_on)
         if future:
             raise ValueError(future)
-    return [NewFact(f.kind, f.text, f.replaces, f.happened_on, f.topic) for f in facts]
+    return [NewFact(f.kind, f.text, f.replaces, f.happened_on, f.topic, f.safety) for f in facts]
 
 
 def _saving(p: NoteParams) -> str:
@@ -436,6 +443,7 @@ def people_tools(
             "the query out to list everyone."
         ),
         activity=finding,
+        reads=True,
     )
     async def find_people(p: FindParams) -> PeopleFound:
         found = await people.find(p.query)
@@ -575,6 +583,7 @@ def people_tools(
             "first, with their numbers; and, if asked, the settled ones."
         ),
         activity=lambda _p: "Looking at what you're tracking",
+        reads=True,
     )
     async def list_tracked_items(p: ListTrackedParams) -> TrackedList:
         found = await tracked.open()

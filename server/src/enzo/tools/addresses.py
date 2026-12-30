@@ -28,6 +28,8 @@ _MAY_END = re.compile(r"[^\x21-\x7e]|['|,;)\]}]|https?://", re.IGNORECASE)
 #: Of one run without a space, however a page fills it.
 _MAX_ENDS = 16
 _MAX_INSIDE = 4
+#: Folders up from an address, that it also stands for.
+_MAX_UP = 6
 #: Sent as it is written, so there is nothing to work out.
 _PLAIN = re.compile(r"(?:http|https)://[a-z0-9.-]+/(?:[\w/=&?+,;~-]|(?<!/)\.)*", re.ASCII)
 _PAIRS = {")": "(", "]": "[", "}": "{"}
@@ -111,7 +113,8 @@ def forms(address: str) -> frozenset[str]:
     """What may be opened for ``address`` because someone wrote it, in exact form: itself, and
     the few changes models make to an address they copy, each all or nothing so that it carries
     one bit at most: ``https`` for ``http``, no doubled slash, the last slash, without what
-    follows the ``#``, without an advert's marks, or only the site's front page. Then the same
+    follows the ``#``, without an advert's marks, cut short at its end (``_shorter``), or only
+    the site's front page. Then the same
     without its ``https://``, its own part, and its site, with or without ``www.``."""
     whole = exact(address)
     if whole.startswith("//"):
@@ -119,6 +122,7 @@ def forms(address: str) -> frozenset[str]:
     found = {whole, without_hash(whole)}
     found |= {_unmarked(a) for a in found}
     found |= {_tidied(a) for a in found}
+    found.update(_shorter(whole))
     found |= {_other_slash(a) for a in found}
     parts: set[str] = set()
     for one in found:
@@ -142,6 +146,17 @@ def _unmarked(address: str) -> str:
     query, hash_, part = rest.partition("#")
     kept = [one for one in query.split("&") if not _ADVERT.match(one)]
     return page + (mark if any(kept) else "") + "&".join(kept) + hash_ + part
+
+
+def _shorter(address: str) -> Iterator[str]:
+    """``address`` cut short at its end: without its query, then a folder up at a time. It holds
+    nothing the whole one does not, and says no more than which of a page's links was opened. Part
+    of a query or of a name is no such cut: there are too many ways to choose one."""
+    page = _tidied(re.split(r"[?#]", address, maxsplit=1)[0])
+    scheme, mark, rest = page.partition("://")
+    site, *folders = rest.rstrip("/").split("/")
+    for end in range(len(folders), max(len(folders) - _MAX_UP, 0) - 1, -1):
+        yield f"{scheme}{mark}{'/'.join((site, *folders[:end]))}"
 
 
 def _other_slash(address: str) -> str:

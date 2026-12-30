@@ -136,7 +136,7 @@ from enzo.phone import Phone, kind_of
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.quiet import QuietHours
 from enzo.recordings import recording_tools
-from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule
+from enzo.schedule import Background, Bus, Event, FinishedTasks, Runner, Schedule
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
@@ -489,6 +489,9 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     _surfaces(app, service, store, cfg, images)
     if desktops:
         desktops.connect(service.stop)  # Esc anywhere stops the turn, not only the task
+    service.on_change = lambda chat: runner.bus.publish(  # every window shows the same line
+        Event("chat", {"conversation_id": str(chat)})
+    )
     app.state.helpers = helpers = _helpers(cfg, service, runner.bus, reports)
     # Workflows: plans in code, each step a helper with its own tools (ADR 0032).
     app.state.workflows = flows = _workflows(store, helpers, schedule, tools, runner.bus, reports)
@@ -505,26 +508,54 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
+    unsure = await service.recover(await helpers.chats())
+    runner.unsure = unsure
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
-    await helpers.recover()  # helpers that were working pick up where they stopped
+    await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
+    service.go_on()  # and the user's messages that waited, or were being answered (ADR 0117)
     try:
         yield
     finally:
-        await flows.close()
-        await helpers.close()
-        await index.close()
-        await runner.stop()
-        await tasks.stop()
-        await panels.stop()
-        await mailbox.stop()
-        await app.state.background.close()  # watches and briefs
-        await _close_apps(browsers, desktops)
-        await connectors.close()
-        await http.aclose()
-        await web.aclose()
-        await store.close()
+        service.closing()  # what it still runs goes on at the next start (ADR 0117)
+        await _close(
+            flows.close,
+            helpers.close,
+            index.close,
+            runner.stop,
+            tasks.stop,
+            panels.stop,
+            mailbox.stop,
+            service.close,
+            app.state.background.close,  # watches and briefs
+            functools.partial(_close_apps, browsers, desktops),
+            connectors.close,
+            http.aclose,
+            web.aclose,
+            store.close,
+        )
+
+
+#: How long closing may take altogether: the launcher kills a gateway after 20 s.
+CLOSE_S = 10.0
+
+
+async def _close(*parts: Callable[[], Awaitable[object]]) -> None:
+    """Close the gateway's parts in order. A database that hangs must not keep Enzo from ending:
+    once ``CLOSE_S`` is over the rest get a moment each, and the log names what was cut. The
+    next start settles what that left (ADR 0116)."""
+    now = asyncio.get_running_loop().time
+    deadline = now() + CLOSE_S
+    for part in parts:
+        try:
+            async with asyncio.timeout_at(max(deadline, now() + 0.2)):
+                await part()
+        except TimeoutError:
+            log.error("gateway.close_cut", extra={"part": getattr(part, "__qualname__", "apps")})
+        except Exception:  # one part that breaks must not leave the rest open
+            log.exception("gateway.close_failed")
 
 
 async def _connectors(
@@ -795,6 +826,7 @@ def _watcher(
         own_port=cfg.port,
         local_ok=not cfg.demo,  # the demo's computer is not the visitor's (ADR 0103)
         on_missing=functools.partial(connect.missing_read, cfg.config_dir),  # a Home card (0102)
+        trying=lambda group: group in tools.trying,
     )
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)
     for t in in_toolbox("watches", watch_tools(watcher, on_set=runner.poke)):
@@ -962,11 +994,14 @@ class Connectors:
                 if passes:
                     why = f"{why.rstrip('.')}. {KEEPS_TRYING}"
                     self._again.later(name, busy=busy(failed))
+                    self._registry.trying.add(name)
                 else:
                     self._again.stop(name)
+                    self._registry.trying.discard(name)
                 problem = problem or (why if not loaded else None)
             else:
                 self._again.stop(name)
+                self._registry.trying.discard(name)
             if problem is None:
                 self._registry.unusable.pop(name, None)
             else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)

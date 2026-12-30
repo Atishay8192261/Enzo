@@ -11,6 +11,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from enzo.memory.always import FIELD_HELP as ALWAYS_HELP
+from enzo.memory.always import Always
 from enzo.memory.facts import ASK_FIRST, OUTRANKS
 from enzo.memory.sensitive import FIELD_HELP, Topic
 from enzo.memory.store import RECALL, Fact, Kind, Memory, MemoryRefusedError, provenance
@@ -53,6 +55,7 @@ class RememberParams(_Params):
         default=None, description="For an event: the date it happened, if known (YYYY-MM-DD)."
     )
     topic: Topic | None = Field(default=None, description=FIELD_HELP)
+    always: Always | None = Field(default=None, description=ALWAYS_HELP)
     replaces: int | None = Field(
         default=None,
         ge=1,
@@ -173,6 +176,7 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
                 replaces=p.replaces,
                 topic=p.topic,
                 quiet=p.quiet,
+                always=p.always,
             )
         except MemoryRefusedError as exc:
             raise ValueError(str(exc)) from None
@@ -217,6 +221,7 @@ def memory_tools(memory: Memory) -> list[Tool]:  # type: ignore[type-arg]
             + ASK_FIRST
         ),
         activity=searching,
+        reads=True,
     )
     async def search_memory(p: SearchParams) -> Found:
         facts = await memory.search(p.query, p.limit) if p.query else (await memory.all())
