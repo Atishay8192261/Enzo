@@ -511,8 +511,12 @@ def card_words(
         return f"Run this in {where}, outside the sandbox ({_ALL}): {asked.command}{why}"
     if not can_box():
         return f"Run this in {where} (no sandbox here: {_ALL}): {asked.command}"
-    reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
     more = _network(asked)
+    if asked.github and (only := github.plain(asked.command, folder, top)):
+        # What it names is all in one folder (``enzo.boxes.allowed``); a path in a text is a text.
+        more += "" if only.top == top.resolve() else f", opening {_listed([only.top])}"
+        return f"Run this in {where}{more}: {asked.command}"
+    reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
     if reach.named:
         more += f", opening {_listed(reach.named)}"
     if reach.hidden:
@@ -685,8 +689,9 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     boxes = space.boxes
     network = {"internet": space.internet, "this_computer": space.this_computer}
     boxed = not space.outside_sandbox and can_box()
+    names = "" if space.github else command  # signed in, it opens no other folder than its own
     reach = (
-        reach_of(command, folder, top=space.top, private=boxes.private, hidden=space.hidden)
+        reach_of(names, folder, top=space.top, private=boxes.private, hidden=space.hidden)
         if boxed
         else None
     )
