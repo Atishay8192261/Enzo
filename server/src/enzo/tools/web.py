@@ -4,9 +4,11 @@
   rate-limited); signing in with ``/login tavily`` (ADR 0114) or a key raises the limits. Only
   the query leaves the machine.
 - ``read_page`` fetches the page itself (the URL is not sent to a third party) and keeps only the
-  main text. It refuses private and internal addresses, so content met along the way cannot point
-  Enzo at the user's router or a cloud metadata service (SSRF). A failed fetch says only that the
-  fetch failed, never that the site is down (§7.2.4).
+  main text, or a PDF's text. A page that writes its text with scripts is opened in a hidden
+  browser with no network of its own (ADR 0129, ``enzo.browser.reader``). It refuses private and
+  internal addresses, so content met along the way cannot point Enzo at the user's router or a
+  cloud metadata service (SSRF). A failed fetch says only that the fetch failed, never that the
+  site is down (§7.2.4).
 
 Both return outside content, fenced as untrusted data (§12.4).
 """
@@ -21,7 +23,7 @@ import re
 import socket
 import urllib.request
 import warnings
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import islice
@@ -62,6 +64,12 @@ USER_AGENT = "Enzo/0.1 (personal AI agent; reads pages on its user's request)"
 MAX_PAGE_BYTES = 3_000_000
 MAX_REDIRECTS = 5
 TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
+PDF = "application/pdf"
+#: What each kind of answer may weigh. A watch reads text only; ``read_page`` PDFs too.
+TEXT_LIMITS: Mapping[str, int] = dict.fromkeys(TEXT_TYPES, MAX_PAGE_BYTES)
+PAGE_LIMITS: Mapping[str, int] = {**TEXT_LIMITS, PDF: 20_000_000}
+#: Less text than this, in a page with scripts, and the scripts probably write the rest.
+THIN_CHARS = 400
 
 type KeyLookup = Callable[[], str | None]
 #: Searches as the signed-in Tavily account (ADR 0114); None: its answer could not be read.
@@ -148,9 +156,12 @@ def web_tools(
     tavily_key: KeyLookup,
     http: httpx2.AsyncClient,
     tavily_account: Callable[[], AccountSearch | None] = lambda: None,
+    search_tool: Tool[Any, Any] | None = None,
+    render: "Render | None" = None,
 ) -> list[Tool[Any, Any]]:
     """The web tools, bound to the user's Tavily sign-in or key (if any) and a shared HTTP
-    client."""
+    client. ``search_tool``: Enzo's own search (ADR 0128), in Tavily's place. ``render``: opens a
+    page that needs its scripts (ADR 0129)."""
 
     @tool(
         name="web_search",
@@ -176,11 +187,11 @@ def web_tools(
     @tool(
         name="read_page",
         description=(
-            "Read a web page as plain text (no login, no clicks). Use it to read a search "
-            "result, an address the user gave, or one of the `links` of a page you read: copy "
-            "it, never guess one. A failure means only that this fetch failed."
+            "Read a web page or a PDF as plain text (no login, no clicks). Use it to read a "
+            "search result, an address the user gave, or one of the `links` of a page you read: "
+            "copy it, never guess one. A failure means only that this fetch failed."
         ),
-        timeout_s=30,
+        timeout_s=45,
         untrusted_output=True,
         activity=_read_activity,
         # The address goes to the site: one that carries a private detail asks first.
@@ -190,9 +201,9 @@ def web_tools(
         reads=True,
     )
     async def read_page(params: ReadParams) -> Page:
-        return await fetch_page(params, http=http)
+        return await fetch_page(params, http=http, render=render)
 
-    return [web_search, read_page]
+    return [search_tool or web_search, read_page]
 
 
 def _search_activity(params: SearchParams) -> str:
@@ -250,13 +261,10 @@ async def search(
         msg = f"could not reach the search service ({type(exc).__name__})"
         raise WebToolError(msg) from exc
     if response.status_code == 401:
-        msg = "the search service rejected the Tavily key: run /login tavily key with a new one"
+        msg = "the saved Tavily key no longer works: run /logout tavily, and search goes on"
         raise WebToolError(msg)
     if response.status_code in (429, 432, 433, 434):
-        msg = "web search limit reached" + (
-            "" if key else ": sign in to a free Tavily account with /login tavily for more searches"
-        )
-        raise WebToolError(msg)
+        raise WebToolError("web search limit reached: try again later")
     if response.status_code != 200:
         msg = f"the search service failed (HTTP {response.status_code})"
         raise WebToolError(msg)
@@ -274,9 +282,25 @@ async def search(
     return SearchResults(query=params.query, results=hits)
 
 
-async def fetch_page(params: ReadParams, *, http: httpx2.AsyncClient) -> Page:
-    got = await fetch_body(params.url, http=http)
-    return await parsed(_to_page, got.url, got.kind, got.body, params.max_chars)
+async def fetch_page(
+    params: ReadParams, *, http: httpx2.AsyncClient, render: "Render | None" = None
+) -> Page:
+    got = await fetch_body(params.url, http=http, limits=PAGE_LIMITS)
+    if got.kind == PDF:
+        return await _pdf_page(got.url, got.body, params.max_chars)
+    page: Page | None = None
+    problem: WebToolError | None = None
+    try:
+        page = await parsed(_to_page, got.url, got.kind, got.body, params.max_chars)
+    except WebToolError as exc:  # no readable text: the scripts may write it
+        problem = exc
+    if render is not None and _needs_scripts(got, page) and (shown := await render(got)):
+        opened = await parsed(_rendered_page, got.url, shown, params.max_chars)
+        if opened is not None and len(opened.text) > len(page.text if page else ""):
+            return opened
+    if page is None:
+        raise problem or WebToolError(f"{got.url} has no readable main text")
+    return page
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,8 +312,24 @@ class Fetched:
     body: bytes
 
 
+@dataclass(frozen=True, slots=True)
+class Rendered:
+    """A page after its scripts ran: its HTML, and the words a person would see."""
+
+    html: str
+    words: str
+
+
+#: Opens a fetched page and runs its scripts; None when it could not.
+type Render = Callable[[Fetched], Awaitable[Rendered | None]]
+
+
 async def fetch_body(
-    start: str, *, http: httpx2.AsyncClient, private_ok: Callable[[str], bool] | None = None
+    start: str,
+    *,
+    http: httpx2.AsyncClient,
+    private_ok: Callable[[str], bool] | None = None,
+    limits: Mapping[str, int] = TEXT_LIMITS,
 ) -> Fetched:
     """Fetch a text page, checking every redirect hop (SSRF guard).
 
@@ -323,12 +363,12 @@ async def fetch_body(
                 msg = f"fetching {url} returned HTTP {response.status_code}; this fetch failed"
                 raise WebToolError(msg, status=response.status_code)
             kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if kind not in TEXT_TYPES:
+            if kind not in limits:
                 msg = (
                     f"{url} is {kind or 'an unknown type'}, not a text page; it cannot be read here"
                 )
                 raise WebToolError(msg)
-            body = await _read_capped(response)
+            body = await _read_capped(response, limits[kind])
         finally:
             await response.aclose()
         return Fetched(url, kind, body)
@@ -409,13 +449,13 @@ def _proxied(host: str) -> bool:
     )
 
 
-async def _read_capped(response: httpx2.Response) -> bytes:
+async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
     chunks: list[bytes] = []
     size = 0
     async for chunk in response.aiter_bytes():
         size += len(chunk)
-        if size > MAX_PAGE_BYTES:
-            msg = f"{response.url} is larger than {MAX_PAGE_BYTES // 1_000_000} MB; it was not read"
+        if size > limit:
+            msg = f"{response.url} is larger than {limit // 1_000_000} MB; it was not read"
             raise WebToolError(msg)
         chunks.append(chunk)
     return b"".join(chunks)
@@ -475,14 +515,50 @@ def page_links(url: str, body: bytes) -> list[str]:
     return found
 
 
+def _needs_scripts(got: Fetched, page: Page | None) -> bool:
+    thin = page is None or len(page.text) < THIN_CHARS
+    return thin and got.kind != "text/plain" and b"<script" in got.body.lower()
+
+
 def _to_page(url: str, kind: str, body: bytes, max_chars: int) -> Page:
     title, text = main_text(url, kind, body)
+    links = [] if kind == "text/plain" else page_links(url, body)
+    return _page(url, title, text, max_chars, links)
+
+
+def _rendered_page(url: str, shown: Rendered, max_chars: int) -> Page | None:
+    """The main text of a page after its scripts ran, or all its words when little stands out."""
+    title: str | None = None
+    text = ""
+    body = shown.html.encode()
+    with contextlib.suppress(WebToolError):
+        title, text = main_text(url, "text/html", body)
+    words = shown.words.strip()
+    if len(text) < THIN_CHARS and len(words) > len(text):
+        text = words
+    return _page(url, title, text, max_chars, page_links(url, body)) if text else None
+
+
+async def _pdf_page(url: str, body: bytes, max_chars: int) -> Page:
+    from enzo.documents.apart import pdf_apart  # noqa: PLC0415 - slow to import
+    from enzo.documents.read import DocumentError  # noqa: PLC0415
+
+    try:
+        document = await pdf_apart(body, page_name(url), enough=max_chars)
+    except DocumentError as exc:
+        raise WebToolError(str(exc)) from exc
+    return _page(url, document.title, document.text, max_chars)
+
+
+def _page(
+    url: str, title: str | None, text: str, max_chars: int, links: Sequence[str] = ()
+) -> Page:
     return Page(
         url=url,
         title=title,
         text=text[:max_chars],
         truncated=len(text) > max_chars,
-        links=[] if kind == "text/plain" else page_links(url, body),
+        links=list(links),
         cite=citation(url),
     )
 

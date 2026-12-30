@@ -37,6 +37,7 @@ from enzo.evals.scripted import offline_http, tools_for
 from enzo.gateway.connections import build_accounts
 from enzo.paths import data_dir, private_dir, shown
 from enzo.redact import redact
+from enzo.search import OwnSearch
 from enzo.store.repository import Store
 from enzo.verify import tasks
 from enzo.verify.checks import CHECKS, Check, chosen
@@ -121,7 +122,11 @@ async def _main(
             def build(c: BrainConfig) -> BrainProvider:
                 return build_brain(c, env, keys=accounts.auth)
 
-            eval_tools = standard_tools(http, lambda: accounts.api_key("tavily"))
+            eval_tools = standard_tools(
+                http,
+                lambda: accounts.api_key("tavily"),
+                OwnSearch(http) if settings.search == "own" else None,
+            )
             online = await reachable(http)
         which = ", ".join(
             f"{n} ({config.brains[n].provider_name}/{config.brains[n].model})" for n in names

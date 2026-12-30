@@ -33,6 +33,8 @@ class Pricing(_Strict):
     source: str = Field(min_length=1)
     rates: Rates
     long_context: LongContext | None = None
+    #: USD for one web search the provider runs itself (ADR 0128), on top of the tokens.
+    web_search: float | None = Field(default=None, ge=0)
 
 
 def cost_usd(usage: Usage, pricing: Pricing | None) -> float | None:
@@ -59,4 +61,8 @@ def cost_usd(usage: Usage, pricing: Pricing | None) -> float | None:
             if rate is None:
                 return None
             total += tokens * rate
+    if usage.web_searches:
+        if pricing.web_search is None:
+            return None
+        total += usage.web_searches * pricing.web_search * PER_MILLION
     return total / PER_MILLION

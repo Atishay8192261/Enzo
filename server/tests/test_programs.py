@@ -23,6 +23,7 @@ STARTS = {
     "launcher.py": 1,  # the gateway: Enzo's own Python
     "boxes/keeper.py": 1,  # what the user said yes to, in its sandbox
     "tools/shell.py": 1,  # the keeper: Enzo's own Python
+    "documents/apart.py": 1,  # Enzo's own Python, with no setting of ours: `programs` passes them
 }
 _WAYS = {
     "subprocess": {"run", "Popen", "call", "check_call", "check_output", "getoutput",

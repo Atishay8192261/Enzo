@@ -15,7 +15,8 @@ are in main too, after a local AI: each still owes its ChatGPT run before the re
   with its last two commits (`bc8e09ed`).
 - **437 and 480, 498:** 437 lets Enzo start programs from one place only (`enzo/programs.py`). The daily backup (498) and
   staying awake (480) start one each, so whichever merges second changes `asyncio.create_subprocess_exec` to `programs.start`.
-- **Missing, waits for its own test on the Mac:** Enzo's own web search (486, 488, 489, 490) and 495, on `test/own-web`.
+- **In here only on this branch, `test/own-web-042`:** Enzo's own web search (486, 488, 489, 490) and 495. Their steps are in
+  the description of 486.
 - **Left out, can wait:** 439 (line 45), 456, 457 (line 46).
 - 437 (11 asks), 497, 500, 501, 502, 505 and 506 have no line here: their real AI asks are in their own descriptions.
 

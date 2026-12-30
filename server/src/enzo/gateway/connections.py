@@ -205,6 +205,8 @@ def connection_routes(auth: params.Depends) -> APIRouter:
                 one_click=s.one_click,
             )
             for s in a.status()
+            # On its way out (ADR 0130): listed only so that whoever connected it can sign out.
+            if s.provider != "tavily" or s.connected
         ]
 
     @router.put("/{provider}")

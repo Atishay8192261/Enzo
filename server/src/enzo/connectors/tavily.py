@@ -30,7 +30,7 @@ PROVIDER = "tavily"
 MCP_URL = "https://mcp.tavily.com/mcp"
 CALLBACK_PATH = "/auth/tavily/callback"
 SEARCH = "tavily_search"
-SIGN_IN_AGAIN = "Your Tavily sign-in has ended: sign in again with /login tavily"
+SIGN_IN_AGAIN = "Your Tavily sign-in has ended: run /logout tavily, and search goes on without it"
 
 SERVER = McpServer(
     name=PROVIDER,

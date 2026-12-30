@@ -102,8 +102,8 @@ async def test_search_uses_a_connected_key_and_passes_filters() -> None:
 @pytest.mark.parametrize(
     ("status", "key", "message"),
     [
-        (401, fake_key("tavily"), "rejected the Tavily key: run /login tavily"),
-        (429, None, "limit reached: sign in to a free Tavily account with /login tavily"),
+        (401, fake_key("tavily"), "Tavily key no longer works: run /logout tavily"),
+        (429, None, "limit reached: try again later"),
         (432, fake_key("tavily"), "web search limit reached"),
         (500, None, r"the search service failed \(HTTP 500\)"),
     ],
@@ -112,8 +112,7 @@ async def test_search_failures_say_what_to_do(status: int, key: str | None, mess
     async with client(Recorder(status, {"detail": {"error": "x"}})) as http:
         with pytest.raises(WebToolError, match=message) as exc:
             await search(SearchParams(query="q"), http=http, key=key)
-    if key:
-        assert "connect a free" not in str(exc.value)  # already has a key
+    assert "/login" not in str(exc.value)  # there is nothing to connect for it (ADR 0130)
 
 
 async def test_search_unreachable() -> None:
@@ -229,7 +228,7 @@ async def test_redirect_loops_stop() -> None:
 @pytest.mark.parametrize(
     ("handler", "message"),
     [
-        (page(b"%PDF-1.7", "application/pdf"), "application/pdf, not a text page"),
+        (page(b"PK", "application/zip"), "application/zip, not a text page"),
         (page("gone", status=404), "returned HTTP 404; this fetch failed"),
         # a JavaScript app shell: nothing to read without a browser
         (
@@ -245,7 +244,7 @@ async def test_unreadable_pages_fail_honestly(handler: Handler, message: str) ->
 
 
 async def test_huge_pages_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(w, "MAX_PAGE_BYTES", 1000)
+    monkeypatch.setattr(w, "PAGE_LIMITS", {"text/plain": 1000})
     with pytest.raises(WebToolError, match="larger than"):
         await read(page("x" * 5000, "text/plain"))
 
