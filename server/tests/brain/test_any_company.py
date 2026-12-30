@@ -161,3 +161,18 @@ def test_a_new_chat_starts_where_there_is_a_model_of_just_the_right_strength() -
     assert router.plan("streaming", affinity=routes_as("c1", "xai")).primary == "grok"
     hard = {router.plan("hard", affinity=f"c{n}", quiet=True).primary for n in range(40)}
     assert hard == {"gpt-astra", "grok"}
+
+
+def test_a_chat_stays_with_a_small_model_when_a_company_with_stronger_ones_signs_in() -> None:
+    """All that was said to the local model went to the company: it had a model of the asked
+    strength. A stronger one the user picks still comes first."""
+    both = catalogue(
+        small=brain("small", "fast", "local"),
+        middle=brain("middle", "balanced", "openai"),
+        strong=brain("strong", "powerful", "openai"),
+    )
+    router = Router(both, build=_none, available=only("local", "openai"))
+    chat = routes_as("c1", "local")
+    assert {router.plan(k, affinity=chat).primary for k in KINDS} == {"small"}
+    assert router.plan("streaming", affinity=chat, override="powerful").primary == "strong"
+    assert router.plan("streaming", affinity="c1").primary == "middle"  # a new chat

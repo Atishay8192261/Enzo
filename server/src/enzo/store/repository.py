@@ -94,11 +94,14 @@ class ConversationInfo:
     temporary: bool = False
     #: The company whose model gave the chat's last reply: Auto goes on with it (ADR 0135).
     company: str | None = None
+    #: The chat that company is from: this one, or until it has a reply the one it was made from.
+    #: A fork or a helper of this chat starts there.
+    home: str | None = None
 
     @property
     def routes_as(self) -> str:
         """What the router keeps this chat with one provider by (ADR 0010)."""
-        return routes_as(self.affinity or str(self.id), self.company)
+        return routes_as(self.home or str(self.id), self.company)
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,11 +352,9 @@ class Store:
     async def conversation(self, conversation_id: uuid.UUID) -> ConversationInfo | None:
         async with self._sessions() as session:
             row = await session.get(Conversation, conversation_id)
-            company = await _company(session, conversation_id)
-            if row is not None and row.affinity and company is None:  # a fork, or a helper's chat
-                company = await _company(session, uuid.UUID(row.affinity))
-        if row is None:
-            return None
+            if row is None:
+                return None
+            home, company = await _home(session, row)
         kind: ConversationKind = row.kind  # type: ignore[assignment]  # enforced by a CHECK
         return ConversationInfo(
             row.id,
@@ -365,6 +366,7 @@ class Store:
             row.affinity,
             row.temporary,
             company,
+            home,
         )
 
     async def last_user_chat(self) -> uuid.UUID | None:
@@ -518,7 +520,7 @@ class Store:
                 kind=old.kind,
                 title=base if base.endswith(FORK_MARK) else f"{base}{FORK_MARK}",
                 brain=old.brain,
-                affinity=old.affinity or str(old.id),
+                affinity=routes_as(*await _home(session, old)),
                 temporary=old.temporary,  # a fork of a temporary chat is temporary too
             )
             session.add(new)
@@ -1461,6 +1463,17 @@ async def _company(session: AsyncSession, chat: uuid.UUID | None) -> str | None:
         .limit(1)
     )
     return found
+
+
+async def _home(session: AsyncSession, chat: Conversation) -> tuple[str, str | None]:
+    """The chat whose company ``chat`` goes on with, and that company: its own once it has a
+    reply, before that the one a fork or a helper's chat was made from. A fork also has the
+    company's name, for when that chat is deleted."""
+    company = await _company(session, chat.id)
+    if company is not None or chat.affinity is None:
+        return str(chat.id), company
+    home, _, then = chat.affinity.partition("@")
+    return home, await _company(session, uuid.UUID(home)) or then or None
 
 
 def _rule(request: ApprovalRequest) -> dict[str, str] | None:
