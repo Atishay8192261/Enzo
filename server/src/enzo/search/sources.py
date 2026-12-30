@@ -680,8 +680,7 @@ class OpenMeteo(PublicSource):
 
     def suits(self, ask: Ask) -> bool:
         return ask.topic == "weather" or (
-            ask.topic in ("general", "news")
-            and any(w.casefold() in ("weather", "forecast") for w in ask.keywords)
+            ask.topic in ("general", "news") and "weather" in {w.casefold() for w in ask.keywords}
         )
 
     async def find(self, ask: Ask, http: httpx2.AsyncClient) -> list[Found]:
