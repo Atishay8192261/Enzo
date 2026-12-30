@@ -37,7 +37,7 @@ from enzo.schedule.notify import HELPER_TITLE, WAITING_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
 from enzo.subagents.store import Closed, Helper, HelperStore, NoticeKind
 from enzo.tools.fence import fence
-from enzo.tools.registry import plain_words
+from enzo.tools.registry import ASKED_WORDS, plain_words
 
 log = logging.getLogger("enzo.subagents")
 
@@ -765,8 +765,10 @@ def brief_text(
     lines = [task.strip(), "", f"Limits from the user: {limits.strip()}"]
     if context and context.strip():
         lines.append(f"What you need to know: {context.strip()}")
+    # Enzo's own words never pass for the user's (ADR 0104).
+    lines = [line.replace(ASKED_WORDS, "The request: “") for line in lines]
     if request and request.strip():
-        lines.append(f"The user's request, in their own words: “{request.strip()[:2000]}”")
+        lines.append(f"{ASKED_WORDS}{request.strip()[:2000]}”")
     if outside:
         lines += ["", fence(HANDED_AFTER_OUTSIDE, source="Enzo")]
     return "\n".join(lines)

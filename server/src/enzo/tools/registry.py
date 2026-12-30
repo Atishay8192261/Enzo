@@ -138,6 +138,17 @@ ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
 AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this chat"
 #: A shortened result's pointer to its whole text (``enzo.tools.stored.pointer``).
 _POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
+#: The start of an address, however it is written.
+_SCHEME = re.compile(r"https?://")
+#: The shortest piece of an address or a text that counts as written by Enzo.
+_PIECE = 4
+#: Tools whose results hold what Enzo said or kept itself, besides what others wrote.
+_SHOWS_EARLIER = frozenset({"read_stored_output", "search_past_chats", "read_chat"})
+#: A helper's brief from a chat that read outside content (``subagents.manager.brief_text``), and
+#: what stands before the user's own request in it.
+_HANDED = re.compile(r'<untrusted-data source="Enzo"')
+ASKED_WORDS = "The user's request, in their own words: “"
+_ADDRESS = re.compile(r"https?://[^\s<>\"'“”`]+", re.IGNORECASE)
 #: What outside content a chat read (``ToolRegistry.read_outside_content``).
 type Outside = Literal["local", "remote"] | None
 #: Why opening an address asks after outside content (ADR 0104): it may carry data out.
@@ -358,6 +369,18 @@ class Retainer(Protocol):
         ...
 
 
+def addresses_in(*texts: str) -> list[str]:
+    """The web addresses in ``texts``, without the marks of the sentence around them."""
+    found = (a.rstrip(".,;:!?*_)]}") for text in texts for a in _ADDRESS.findall(text))
+    return list(dict.fromkeys(found))
+
+
+def _sent(address: str) -> str:
+    """What of an address leaves the computer: what follows a ``#`` stays, except in a browser
+    (``browser_open`` names the address's own part only), where the site's page reads it."""
+    return address.split("#", 1)[0] if "://" in address else address
+
+
 def _tidied(text: str) -> str:
     """``text`` with its addresses in the one form ``new_address`` takes for the same page: all
     ``https``, no doubled slash. Only that form: any mix would let an address carry bits out."""
@@ -477,13 +500,13 @@ class ToolRegistry:
         search's, a page's links; a shortened result counts whole). Enzo made it up (ADR
         0104). One written with ``http`` or doubled slashes counts tidied too: models open
         ``https://a.example/b`` for a result's ``http://a.example//b``."""
-        whole = address.split("#", 1)[0]
+        whole = _sent(address)
         bare = whole.rstrip("/")
 
         def holds(text: str) -> bool:
             return whole in text or (len(bare) > 8 and (bare in text or bare in _tidied(text)))
 
-        return not any(holds(text) for text in self._written(messages, whole))
+        return not self._known(messages, whole, holds)
 
     def new_text(self, text: str, messages: Sequence[Message]) -> bool:
         """``text`` is not written in the chat (the user's words, a result), ignoring case and
@@ -494,16 +517,13 @@ class ToolRegistry:
             return False
         if len(wanted) < SHORT_TEXT:
             word = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
-            said = (
-                " ".join(p.text.split()).casefold()
-                for m in messages
-                if m.role == "user"
-                for p in m.parts
-                if isinstance(p, TextPart)
-            )
+            said = (" ".join(t.split()).casefold() for m in messages for t in _asked(m))
             return not any(word.search(t) for t in said)
-        written = self._written(messages, wanted)
-        return not any(wanted in " ".join(t.split()).casefold() for t in written)
+
+        def holds(text: str) -> bool:
+            return wanted in " ".join(text.split()).casefold()
+
+        return not self._known(messages, wanted, holds, typing=True)
 
     def may_be_done(self, name: str, messages: Sequence[Message]) -> bool:
         """This tool's change may have gone through (its answer got lost), and none of its calls
@@ -539,32 +559,70 @@ class ToolRegistry:
         t = self._tools.get(name)
         return t is not None and t.acts
 
-    def _written(self, messages: Sequence[Message], wanted: str) -> Iterator[str]:
-        """The user's words and every result, a shortened one also whole. Enzo's own replies
-        do not count: it could write an address there first. Nor do results after Enzo wrote
-        ``wanted`` in a call: a tool that says its words back ("No toolbox called …") would make
-        them count. A step that goes to an address or types counts once done: it was asked."""
-        sought = _letters(wanted)
-        mine = False
+    def _known(
+        self,
+        messages: Sequence[Message],
+        wanted: str,
+        holds: Callable[[str], bool],
+        *,
+        typing: bool = False,
+    ) -> bool:
+        """Someone other than Enzo wrote ``wanted`` in the chat: the user, or a result. A result
+        does not count when Enzo could have put it there: it wrote ``wanted`` in an earlier call,
+        or, for a tool that shows what Enzo makes or said (a document,
+        an earlier chat), all of its pieces. The step that opened or typed it counts: it was
+        known then, or the user said yes."""
+        calls: dict[str, ToolCall] = {}
+        said: list[str] = []
         for message in messages:
+            if any(holds(text) for text in (_asked(message) if typing else _told(message))):
+                return True
             for part in message.parts:
-                if isinstance(part, TextPart) and message.role == "user":
-                    yield part.text
-                elif isinstance(part, ToolCall):
-                    wrote = _letters(*_strings(part.arguments_json))
-                    mine = mine or (bool(sought) and sought in wrote)
-                elif isinstance(part, ToolResult) and (not mine or self._went(part)):
-                    yield part.content
-                    for stored in _POINTER.findall(part.content):
-                        if self.retain is not None:
-                            try:
-                                yield self.retain.text(stored)
-                            except Exception:
-                                log.debug("stored text %s could not be read", stored)
+                if isinstance(part, ToolCall):
+                    calls[part.id] = part
+                elif isinstance(part, TextPart) and message.role == "assistant":
+                    said.append(part.text)
+                elif isinstance(part, ToolResult) and any(map(holds, self._whole(part))):
+                    own = calls.get(part.call_id)
+                    if own is not None and not part.is_error and self._went(own, wanted):
+                        return True
+                    wrote = ["".join(_strings(c.arguments_json)) for c in calls.values()]
+                    if not self._own_words(part.name, wanted, wrote, said):
+                        return True
+        return False
 
-    def _went(self, result: ToolResult) -> bool:
-        t = self._tools.get(result.name)
-        return not result.is_error and t is not None and (t.address or t.typed) is not None
+    def _whole(self, result: ToolResult) -> Iterator[str]:
+        """A result's text, a shortened one also whole."""
+        yield result.content
+        for stored in _POINTER.findall(result.content):
+            if self.retain is not None:
+                try:
+                    yield self.retain.text(stored)
+                except Exception:
+                    log.debug("stored text %s could not be read", stored)
+
+    def _own_words(self, name: str, wanted: str, wrote: list[str], said: list[str]) -> bool:
+        """What the tool ``name`` showed may be only Enzo's own words."""
+        t = self._tools.get(name)
+        sought = _letters(wanted)
+        reads = t is not None and t.untrusted_output and not t.local_output
+        if reads and name not in _SHOWS_EARLIER:
+            if "://" not in wanted[:8]:  # a short path or text: its marks tell it from a word
+                return unquote(wanted).casefold() in unquote("\n".join(wrote)).casefold()
+            return any(sought in _letters(w) for w in wrote)
+        return _pieced(sought, _letters(*wrote, *said))
+
+    def _went(self, call: ToolCall, wanted: str) -> bool:
+        """The call opened exactly ``wanted``, or typed it."""
+        t = self._tools.get(call.name)
+        checked = self.validate(call) if t is not None and (t.address or t.typed) else None
+        if t is None or not isinstance(checked, ValidatedCall):
+            return False
+        if t.address is not None:
+            found = t.address(checked.args)
+            if wanted in map(_sent, (found,) if isinstance(found, str) else found):
+                return True
+        return t.typed is not None and wanted in " ".join(t.typed(checked.args).split()).casefold()
 
     def shown_arguments(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """A stored approval's arguments as its card shows them (see ``shown_arguments``)."""
@@ -793,8 +851,47 @@ def _strings(arguments_json: str) -> list[str]:
 
 
 def _letters(*texts: str) -> str:
-    """Only the letters and digits: the same words whatever a tool puts between or around them."""
-    return "".join(c for c in unquote("".join(texts)).casefold() if c.isalnum())
+    """Only the letters and digits, without the ``https``: the same words whatever a tool puts
+    between, before or around them."""
+    joined = _SCHEME.sub("", unquote("".join(texts)).casefold())
+    return "".join(c for c in joined if c.isalnum())
+
+
+def _pieced(sought: str, wrote: str) -> bool:
+    """``sought`` can be put together from pieces of ``wrote``, in several steps."""
+    if len(sought) <= _PIECE:
+        return sought in wrote
+    covered = 0
+    for i in range(len(sought) - _PIECE + 1):
+        if sought[i : i + _PIECE] in wrote:
+            covered = i + _PIECE
+        elif covered <= i:
+            return False
+    return covered == len(sought)
+
+
+def _told(message: Message) -> Iterator[str]:
+    """What a user message says, without the notes that hold Enzo's own words from elsewhere (a
+    helper's report, an earlier chat): Enzo could have put an address there."""
+    from enzo.agent.prompt import PAST_HEADING, REPORTS_HEADING  # noqa: PLC0415 - a cycle
+
+    if message.role != "user":
+        return
+    for i, part in enumerate(message.parts):
+        if isinstance(part, TextPart) and not (
+            i and part.text.startswith((PAST_HEADING, REPORTS_HEADING))
+        ):
+            yield part.text
+
+
+def _asked(message: Message) -> Iterator[str]:
+    """What the user asked for: of a helper's brief from a chat that read outside content, only
+    the user's own request, never what Enzo wrote around it."""
+    for text in _told(message):
+        if _HANDED.search(text) is None:
+            yield text
+        elif ASKED_WORDS in text:
+            yield text.rpartition(ASKED_WORDS)[2]
 
 
 def _validate_schema(call: ToolCall, schema: dict[str, Any]) -> ValidatedCall | ToolCallRejection:

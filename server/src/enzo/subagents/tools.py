@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.context import current_conversation
 from enzo.subagents.manager import HelperRefusedError, Subagents
-from enzo.tools.registry import Tool, plain_words, tool
+from enzo.tools.registry import Tool, addresses_in, plain_words, tool
 
 
 class _Params(BaseModel):
@@ -70,6 +70,12 @@ HANDED = (
 )
 
 
+def _handing_summary(p: DelegateParams) -> str:
+    named = addresses_in(p.title, p.task, p.limits, p.context or "")
+    where = f", which may open {', '.join(named)}" if named else ""
+    return plain_words(f"Hand “{p.title}” to a helper{where}", 400)
+
+
 def subagent_tools(helpers: Subagents) -> list[Tool[Any, Any]]:
     def handing(p: DelegateParams) -> str:
         return f"Handing to a helper: {plain_words(p.title, 60)}"
@@ -84,6 +90,9 @@ def subagent_tools(helpers: Subagents) -> list[Tool[Any, Any]]:
             "which splits it among helpers of its own."
         ),
         activity=handing,
+        # The helper opens what its brief names, so an address Enzo made up asks here (ADR 0104).
+        address=lambda p: addresses_in(p.title, p.task, p.limits, p.context or ""),
+        summary=_handing_summary,
     )
     async def delegate(p: DelegateParams) -> Delegated:
         chat = current_conversation()

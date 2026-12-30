@@ -41,9 +41,11 @@ Three ways text Enzo reads could act for its writer without a card:
    for doubled ones. Models tidy a search result's `http://peps.python.org//pep-0602` that way, and in both live
    research runs a step then stopped on a card nobody had reason to expect (`research.cited` timed out). Only that
    one fully tidied form passes; a mix still asks, so an address carries at most one bit.
-   A result that comes after Enzo wrote the address in a call doesn't make it known (2026-12-29): a refusal that says
-   its words back ("No toolbox called https://…") did, so a leak in two steps opened without a card. A page that was
-   opened counts, because it was known or the user said yes.
+   An address is known only when someone else wrote it (2026-12-29). A result that repeats what Enzo wrote in a call, or
+   that shows what Enzo made or said itself (a document, an earlier chat, a helper's report), does not count. Exactly the
+   address a step opened does: it was known then, or the user said yes. What follows a `#` counts in a browser, whose page
+   reads it. A helper's brief and a workflow's inputs name their addresses too, so one Enzo made up asks before the work
+   is handed on; what a helper types counts as asked for only from the user's own request.
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted
