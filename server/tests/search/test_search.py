@@ -389,4 +389,4 @@ def test_the_setting_decides_who_searches(
     with TestClient(app):
         searcher = app.state.service.registry.get("web_search")
     assert searcher.params is params
-    assert Settings().search == "tavily"  # until Enzo's own has done as well (ADR 0128)
+    assert Settings().search == "own"

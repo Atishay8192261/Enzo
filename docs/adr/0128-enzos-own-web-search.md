@@ -1,7 +1,7 @@
 # ADR 0128 — Enzo searches, reads and researches the web itself
 
-- **Status:** Accepted as a direction (2026-12-24, Atishay: drop Tavily, build it in the project). Tavily stays the
-  default until decision 6 is met.
+- **Status:** Accepted as a direction (2026-12-24, Atishay: drop Tavily, build it in the project). The default once
+  decision 6 is met.
 - **Spec:** §7.2.2 and §7.2.4 (browser, text-fetch), §12.4 (untrusted content), §12.5 (what leaves the computer)
 - **Replaces, when done:** decision 1 of ADR 0011 and ADR 0114 (Tavily). **Builds on:** ADR 0027 (browser), 0066 (research).
 
@@ -35,9 +35,10 @@ Enzo can own is the rest: wording the searches, asking several places at once, r
    alone is 44.9 MB of download on a Mac) and those guards written, tested and reviewed a second time. The time goes to
    waiting for websites, which neither language makes faster. No package is added: `httpx2`, `lxml`, `trafilatura`,
    `pypdf` and `playwright` are already installed.
-6. **Tavily goes last, alone.** `ENZO_SEARCH=own` turns the new search on. The default changes, and Tavily's code,
-   sign-in and docs leave, only after both have answered the same questions with a real AI and Enzo's own did at least
-   as well.
+6. **Tavily goes last, alone.** Enzo's own search is the default only once both have answered the same questions with
+   a real AI and Enzo's own did at least as well. From then on Tavily gets no query and its saved key is only kept to be
+   signed out of; `ENZO_SEARCH=tavily` is the way back. Its code, sign-in and docs leave after that, in a change of their
+   own.
 
 ## Consequences
 
