@@ -100,7 +100,8 @@ class TaskParams(_Params):
         max_length=200,
         description=(
             "For a watch ('tell me when…'): when the task is done, e.g. 'a table for two is "
-            "free on Friday'. Runs before that stay quiet; the run that finds it reports."
+            "free on Friday'. Runs before that stay quiet; the run that finds it reports. "
+            "Leave it out for a task that asks or tells them something every time."
         ),
     )
     goal: int | None = _GOAL

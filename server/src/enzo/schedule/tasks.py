@@ -174,7 +174,9 @@ def judge(job: Job, done: TurnOutcome | None, finished: str | None) -> tuple[Out
         return "failed", summary or f"The run stopped ({done.stop})."
     if finished is not None:
         return "finished", summary or finished
-    return ("quiet" if job.stop_when else "reported"), summary or "Done."
+    # A check-in on a goal asks the user something: an end to it doesn't make it a watch.
+    watch = job.stop_when is not None and job.goal_id is None
+    return ("quiet" if watch else "reported"), summary or "Done."
 
 
 def run_note(job: Job, start: TaskStart) -> str:

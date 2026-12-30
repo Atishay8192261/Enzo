@@ -3,6 +3,7 @@ their own chat, reported where they were set, quiet until a watch's end, and sto
 stop condition, by repeated failure or by cancelling."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -165,6 +166,12 @@ def test_how_a_run_is_judged() -> None:
         "Not yet: dry all week.",
     )
     assert judge(watch, _done("final_answer", "Rain at 3pm."), "rain forecast")[0] == "finished"
+    # A check-in on a goal asks them something: an end to it doesn't make it a watch.
+    check_in = replace(watch, goal_id=1)
+    assert judge(check_in, _done("final_answer", "How is Dune going?"), None) == (
+        "reported",
+        "How is Dune going?",
+    )
     assert judge(plain, _done("approval_pending", ""), None)[0] == "needs_approval"
     assert judge(plain, _done("brain_failure", "No model account"), None) == (
         "failed",
