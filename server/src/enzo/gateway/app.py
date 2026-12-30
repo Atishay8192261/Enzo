@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from enzo import __version__
+from enzo import __version__, disk
 from enzo.about import About
 from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
@@ -826,6 +826,7 @@ def _watcher(
         own_port=cfg.port,
         local_ok=not cfg.demo,  # the demo's computer is not the visitor's (ADR 0103)
         on_missing=functools.partial(connect.missing_read, cfg.config_dir),  # a Home card (0102)
+        trying=lambda group: group in tools.trying,
     )
     watcher = Watcher(Hooks(store.engine), sources, runner.bus, notify=notify)
     for t in in_toolbox("watches", watch_tools(watcher, on_set=runner.poke)):
@@ -935,6 +936,8 @@ async def _invalid_request(_request: Request, exc: RequestValidationError) -> JS
 
 async def _database_down(request: Request, exc: Exception) -> JSONResponse:
     """While Enzo's own database is down the apps say so, not "internal error" (ADR 0016)."""
+    if disk.is_full(exc):
+        return JSONResponse(status_code=507, content={"detail": disk.FULL})
     watch: Watch | None = getattr(request.app.state, "database", None)
     problem = watch.problem if watch is not None else None
     if problem is None:
@@ -991,11 +994,14 @@ class Connectors:
                 if passes:
                     why = f"{why.rstrip('.')}. {KEEPS_TRYING}"
                     self._again.later(name, busy=busy(failed))
+                    self._registry.trying.add(name)
                 else:
                     self._again.stop(name)
+                    self._registry.trying.discard(name)
                 problem = problem or (why if not loaded else None)
             else:
                 self._again.stop(name)
+                self._registry.trying.discard(name)
             if problem is None:
                 self._registry.unusable.pop(name, None)
             else:  # a saved account this Enzo cannot use: loading its toolbox says why (#233)
