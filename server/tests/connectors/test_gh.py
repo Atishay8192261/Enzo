@@ -140,9 +140,9 @@ async def test_anything_else_is_refused_before_gh_starts(fake_gh: Path, words: s
     ["exit 4", "echo 'HTTP 401: Bad credentials'; echo 'Try: gh auth login'; exit 1"],
 )
 async def test_gh_signed_out_even_midway_says_to_connect_github(fake_gh: Path, says: str) -> None:
-    assert not (await look("issue", "list")).is_error
+    assert not (await look("issue", "list", "-R", "o/r")).is_error
     (fake_gh / "says").write_text(says)
-    result = await look("issue", "list")
+    result = await look("issue", "list", "-R", "o/r")
     assert result.is_error
     # The words that pick the request up again after the sign-in (ADR 0088).
     assert "GitHub is not connected: run /login github" in result.content
@@ -173,7 +173,9 @@ async def test_a_flood_of_json_asks_for_only_what_is_needed(fake_gh: Path) -> No
     assert "Ask again with --jq" in flood.content
     assert "0000000000" not in flood.content
     assert not (await look("api", "repos/o/r/branches", "--jq", ".[].name")).is_error
-    assert not (await look("pr", "diff", "3")).is_error  # a long diff is kept, read in parts
+    assert not (
+        await look("pr", "diff", "3", "-R", "o/r")
+    ).is_error  # a long diff is kept, read in parts
 
 
 async def test_what_gh_says_went_wrong_reaches_the_answer(fake_gh: Path) -> None:
@@ -181,6 +183,19 @@ async def test_what_gh_says_went_wrong_reaches_the_answer(fake_gh: Path) -> None
     result = await look("issue", "list", "-R", "o/nope")
     assert "Could not resolve to a Repository" in result.content
     assert '"exit_code":1' in result.content
+
+
+@pytest.mark.parametrize("words", ["issue list", "pr list --state open", "pr view 3", "repo view"])
+async def test_a_look_that_names_no_repository_says_how_to_find_it(
+    fake_gh: Path, words: str
+) -> None:
+    """Real AI got gh's own "fatal: not a git repository" and asked the user for the repository's
+    owner, though their list was one look away. gh would also take it from the home folder."""
+    (fake_gh / "says").write_text(f'touch "{fake_gh}/started"\n')
+    result = await look(*words.split())
+    assert result.is_error
+    assert not (fake_gh / "started").exists()
+    assert '["repo", "list"]' in json.loads(result.content)["message"]
 
 
 @pytest.mark.parametrize(
@@ -299,11 +314,11 @@ async def test_neither_says_to_connect_github_until_gh_is_installed(
     (fake_gh / "gh").rename(fake_gh / "later")
     monkeypatch.setattr("enzo.tools.gh_git.USUAL", ())
     assert await one_way(monkeypatch, nothing) == ([gh.LOOK], {})
-    result = await look("issue", "list")
+    result = await look("issue", "list", "-R", "o/r")
     assert result.is_error
     assert "GitHub is not connected: run /login github" in result.content
     (fake_gh / "later").rename(fake_gh / "gh")
-    assert not (await look("issue", "list")).is_error
+    assert not (await look("issue", "list", "-R", "o/r")).is_error
 
 
 def test_a_demo_never_reaches_the_machines_own_github(fake_gh: Path) -> None:

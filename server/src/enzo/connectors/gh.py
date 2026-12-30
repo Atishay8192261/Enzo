@@ -51,6 +51,11 @@ _TIMEOUT_S = 60
 #: day it landed, which is what ``since`` goes by.
 _COMMITS = re.compile(r"/?repos/[^/?]+/[^/?]+/commits/?(\?.*)?")
 _ONE_LINE = '.[] | [.sha[0:7], .commit.committer.date, (.commit.message | split("\\n")[0])] | @tsv'
+#: Without a repository, gh takes the one of the folder it runs in, and here there is none.
+_WHICH = (
+    'No repository was named. Run look_on_github with ["repo", "list"], pick the one the user '
+    "means, then ask again with -R owner/name. Ask the user only if several fit."
+)
 #: Any other ``gh api`` answer longer than this, without ``--jq``, is refused.
 _MOST_UNFILTERED = 12_000
 
@@ -103,7 +108,8 @@ def check(args: list[str]) -> None:
             "api repos/owner/name/... (commits: api repos/owner/name/commits)"
         )
         raise NotALookError(msg)
-    for repo in _repositories(args):
+    repositories = _repositories(args)
+    for repo in repositories:
         if not _REPO.fullmatch(repo):
             msg = f"{repo} is not a repository on GitHub: write owner/name"
             raise NotALookError(msg)
@@ -119,6 +125,10 @@ def check(args: list[str]) -> None:
         if args[0] != "search" and "://" in word and not word.startswith("https://github.com/"):
             msg = "only addresses on https://github.com/ are looked up"
             raise NotALookError(msg)
+    anywhere = args[0] == "search" or args[:2] == ["repo", "list"]
+    by_address = any(w.startswith("https://github.com/") for w in args[2:])
+    if not anywhere and not repositories and not by_address:
+        raise NotALookError(_WHICH)
 
 
 def _change(args: list[str], looks: str = "") -> str:
