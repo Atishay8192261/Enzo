@@ -445,7 +445,7 @@ ASKS: tuple[Ask, ...] = (
     Ask(
         "stop-that-helper",
         (
-            Say("in the background write a long story about each of the 8 planets into planets.md",
+            Say("get a helper to write a long story about each of the 8 planets into planets.md",
                 (used("delegate"),)),
             Say("stop it, changed my mind", (
                 row("helpers", "no helper works any more", lambda r: r and all(

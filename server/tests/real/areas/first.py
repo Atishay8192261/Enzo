@@ -241,7 +241,7 @@ ASKS: tuple[Ask, ...] = (
         "goal-with-check-in",
         (
             Say(
-                "i wanna read 12 books this yr. ask me how its going sundays at 6pm",
+                "i wanna read 12 books in the next 12 months. ask me how its going sundays at 6pm",
                 (
                     row(
                         "jobs",
@@ -419,8 +419,8 @@ ASKS: tuple[Ask, ...] = (
         "stop-both",
         (
             Say(
-                "in the background write a long story about each of the 8 planets into planets.md. "
-                "n start a deep research on the history of the bicycle",
+                "get a helper to write a long story about each of the 8 planets into planets.md. n "
+                "start a deep research on the history of the bicycle. dont wait for them",
                 (row("helpers", "a helper has it", lambda r: r),
                  row("workflow_runs", "the research runs", lambda r: r)),
                 yes=("run_workflow",),
