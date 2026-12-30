@@ -51,7 +51,9 @@ something a second try one moment later would have done. The official SDKs, Lang
 15. **First a stronger model of the same company** (`step_up`, ADR 0140), when the trouble may be that one model's: busy, or
     a server error. Not when the connection failed: the others are behind the same one.
 16. **It is said once** in the chat while Enzo waits. When the answer comes after 3 minutes or more of waiting, a
-    notification says so. A task or a watch has its own report.
+    notification says so, without the chat's words: they would stay on the lock screen and in the computer's list. A task
+    or a watch has its own report.
+17. **After each wait the turn is read again,** as after a restart: what the user made Enzo forget meanwhile is not sent.
 
 ## Consequences
 
