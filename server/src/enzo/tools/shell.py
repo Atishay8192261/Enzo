@@ -38,7 +38,7 @@ from enzo.boxes import keeper
 from enzo.paths import shown
 from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.gh_git import refuse_setup, settings
+from enzo.tools.gh_git import refuse_bare_clone, refuse_setup, settings
 from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, tool
 from enzo.tools.risky import risk
 
@@ -129,6 +129,7 @@ def shell_tools(root: Path, *, private: Sequence[Path] = ()) -> list[Tool[Any, A
             folder = workspace.resolve(params.folder, folder_ok=True)
         except FileToolError:
             return Prepared(params.model_copy(update={"files": {}}))
+        refuse_bare_clone(params.command, folder)
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         return Prepared(params.model_copy(update={"files": pins}))
 

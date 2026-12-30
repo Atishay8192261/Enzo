@@ -48,6 +48,9 @@ could be reached or connected, so it searched the public web for a private repos
    the only password helper for `https://github.com`, and ssh addresses there read as https, but only when a quick
    `git ls-remote` shows that ssh doesn't work. Only a command that names `git` or `gh` and a step that reaches a server gets
    this. `gh auth setup-git` is refused, with why.
+9. **When the AI takes a wrong turn, Enzo's answer names the right one.** Real runs (gpt-6-luna, 2026-12-29) looked for a
+   GitHub repository among the folders on this computer, looked with no repository named, cloned by name alone, and drew a
+   card with `show_card` and called it the approval card. Each of those answers now says what to do next.
 
 ## Consequences
 

@@ -23,6 +23,9 @@ _REACHES = re.compile(
     r"\b(?:git|gh)\b.*\b(?:clone|fetch|pull|push|remote|submodule|lfs|pr|repo)\b", re.DOTALL
 )
 _SETUP = re.compile(r"\bauth\s+setup-git\b")
+_BARE_CLONE = re.compile(
+    r"\bgit\s+clone\s+(?:--?[\w-]+(?:[= ]\d+)?\s+)*([\w.-]+)(?=\s*(?:$|[;&|\n]))"
+)
 _HTTPS = "https://github.com"
 _SSH = ("git@github.com:", "ssh://git@github.com/")
 #: Any public repository answers whether ssh works here: GitHub's own command.
@@ -31,7 +34,8 @@ _CHECK_TIMEOUT_S = 10
 
 
 class NotNeededError(ValueError):
-    """A command that would change the user's git settings for good, for nothing."""
+    """A command that would change the user's git settings for good, for nothing, or that git
+    cannot run."""
 
 
 def installed() -> str | None:
@@ -48,6 +52,18 @@ def refuse_setup(command: str) -> None:
             "here: run the git command itself."
         )
         raise NotNeededError(msg)
+
+
+def refuse_bare_clone(command: str, folder: Path) -> None:
+    """Refuses ``git clone name``: git takes a lone name for a folder here. ``gh`` finds it among
+    the user's own repositories."""
+    for name in _BARE_CLONE.findall(command):
+        if not (folder / name).exists():
+            msg = (
+                f"Not run: git clone needs the whole address. If {name} is the user's own "
+                f"repository on GitHub, run: gh repo clone {name}"
+            )
+            raise NotNeededError(msg)
 
 
 async def settings(command: str, env: Mapping[str, str]) -> dict[str, str]:

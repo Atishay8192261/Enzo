@@ -103,7 +103,10 @@ class ProjectOut(BaseModel):
 
 class ProjectList(BaseModel):
     projects: list[ProjectOut]
-    note: str = "Only these folders can be worked in. Ask to grant another one if needed."
+    note: str = (
+        "Only these folders on this computer can be worked in. Ask to grant another one if needed. "
+        "A repository's issues, pull requests and checks are on GitHub, not here: look there."
+    )
 
 
 class FindParams(_Params):

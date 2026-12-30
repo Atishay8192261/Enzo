@@ -407,3 +407,9 @@ async def test_the_search_programs_never_see_enzos_keys(
     assert code == 0
     assert "secret-value" not in out
     assert "LANG=C.UTF-8" in out
+
+
+async def test_the_project_list_says_github_is_elsewhere(tools: dict[str, Any]) -> None:
+    """Asked what is open on a GitHub repository, real AI looked here and asked for a folder."""
+    listed = await run(tools["list_projects"])
+    assert "GitHub" in listed.note

@@ -163,3 +163,19 @@ async def test_changing_the_users_git_settings_is_refused_before_a_card(
         ValueError, match="Git already signs in as gh here: run the git command itself"
     ):
         await tool.prepare(tool.params(command=command))
+
+
+@pytest.mark.parametrize("command", ["git clone sandbox", "cd x && git clone --depth 1 sandbox"])
+async def test_a_clone_by_name_alone_is_refused_with_the_command_that_works(
+    computer: Path, command: str
+) -> None:
+    """Real AI ran it on a yes, got "repository does not exist" and asked for the address."""
+    home = computer / "home/Enzo"
+    [tool] = shell_tools(home)
+    assert tool.prepare is not None
+    with pytest.raises(ValueError, match="gh repo clone sandbox"):
+        await tool.prepare(tool.params(command=command))
+    (home / "sandbox").mkdir(parents=True)  # a folder here can be cloned by its name
+    await tool.prepare(tool.params(command=command))
+    for whole in ("git clone o/r.git x", "git clone git@github.com:o/r.git", "gh repo clone r"):
+        await tool.prepare(tool.params(command=whole))
