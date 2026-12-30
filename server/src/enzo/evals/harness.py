@@ -34,6 +34,7 @@ from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig
 from enzo.brain.models import TextDelta
 from enzo.brain.router import BrainFactory, CallRecord, Router
+from enzo.browser.reader import PageRenderer
 from enzo.evals.checks import (
     ApprovalSeen,
     CallSeen,
@@ -129,6 +130,7 @@ def standard_tools(
             tavily_key=tavily_key,
             own_search=own_search,
             tavily_account=tavily_account,
+            render=PageRenderer(http).render,
         )
 
     return make
