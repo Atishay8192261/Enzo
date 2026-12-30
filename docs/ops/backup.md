@@ -65,8 +65,19 @@ curl -fsSL https://github.com/Atishay8192261/Enzo/releases/download/v0.4.2/insta
 enzo restore --replace "$(ls -t ~/Enzo-backups/before-updates/*.tar.gz | head -1)"
 ```
 
-What you did since the update is not in that copy. The restore backs it up first and says where. This works for going
-back to 0.4.2 or newer: 0.4.1 can't open that database, not even to restore over it.
+What you did since the update is not in that copy. The restore backs it up first and says where.
+
+**Back to 0.4.1,** which can't restore over a newer database, two things move out of its way first:
+
+```bash
+enzo stop
+mv ~/.local/share/enzo/postgres ~/enzo-0.4.2-database
+chmod u+w ~/Enzo/Goals.md
+curl -fsSL https://github.com/Atishay8192261/Enzo/releases/download/v0.4.1/install.sh | sh
+enzo restore --replace "$(ls -t ~/Enzo-backups/before-updates/*.tar.gz | head -1)"
+```
+
+`~/enzo-0.4.2-database` holds what you did on 0.4.2. Keep it until you are sure.
 
 ## Moving to a new computer
 
