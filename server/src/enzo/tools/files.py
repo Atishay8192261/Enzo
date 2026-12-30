@@ -143,6 +143,8 @@ class ReadFileParams(_Params):
 
 class FileText(BaseModel):
     path: str
+    #: Enzo made or changed it: its words may be Enzo's own (ADR 0104).
+    made_by_enzo: bool = False
     location: str
     text: str
     truncated: bool
@@ -451,6 +453,7 @@ class Workspace:
             raise FileToolError(msg) from exc
         return FileText(
             path=self._show(path),
+            made_by_enzo=self.enzo_wrote(path),
             location=shown(path),
             text=text[:max_chars],
             truncated=len(text) > max_chars,
@@ -506,6 +509,20 @@ class Workspace:
         path.replace(target)
         self._note("deleted", path, target)
         return Deleted(path=relative, recoverable_from=self._show(target))
+
+    def enzo_wrote(self, path: Path) -> bool:
+        """Enzo made or changed this file, in any chat: by its own notes of what it did here, or
+        because the file still holds exactly what Enzo left in another."""
+        root = self.resolve(".", folder_ok=True)
+        if not path.is_relative_to(root):
+            return False
+        inside = path.relative_to(root)
+        if (root / HIDDEN / "documents" / inside.parent / f"{inside.name}.json").is_file():
+            return True
+        written = [c for c in self._changes()[0] if c.kind != "deleted"]
+        if any(c.path == inside.as_posix() for c in written):
+            return True
+        return bool(written) and _sha256(path.read_bytes()) in {c.sha256 for c in written}
 
     # -- undo (ADR 0056) -------------------------------------------------------------------
 

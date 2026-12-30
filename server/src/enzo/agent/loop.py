@@ -45,6 +45,7 @@ from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
 from enzo.steer import last_turn
+from enzo.tools.addresses import named_in_all
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
     AFTER_CUT_OFF,
@@ -599,7 +600,10 @@ async def _ask_for(
         (tool.asks_after_outside_content and outside is not None)
         or (tool.asks_after_remote_content and remote)
     )
-    wrote = tool is not None and outside is not None and (tool.address or tool.typed) is not None
+    typed = tool is not None and tool.typed is not None and outside is not None
+    wrote = typed or (
+        tool is not None and (tool.address is not None or tool.asks_after_outside_content)
+    )
     steps = registry.steps_taken(call, history) if tool and tool.acts and outside else 0
     capped = steps > 0 and steps % STEP_CAP == 0
     unknown = tool is not None and not tool.reads and unknown_before(call, history)
@@ -623,7 +627,7 @@ async def _ask_for(
         args, detail, summary = prepared.args, prepared.detail, prepared.summary
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
-    own = _wrote_itself(registry, tool, args, history) if wrote else None
+    own = _wrote_itself(registry, tool, args, history, outside) if wrote else None
     if own is None and capped:  # a long run of tiny steps could spell data out (decision 10)
         own = f"Enzo has taken {steps} steps in a row without asking you"
     ask = ask or own is not None
@@ -664,18 +668,27 @@ async def _ask_for(
 
 
 def _wrote_itself(
-    registry: ToolRegistry, tool: Tool[Any, Any], args: BaseModel, history: Sequence[Message]
+    registry: ToolRegistry,
+    tool: Tool[Any, Any],
+    args: BaseModel,
+    history: Sequence[Message],
+    outside: Outside,
 ) -> str | None:
-    """Why the call asks because Enzo wrote part of it itself after outside content, or None:
-    an address no one wrote in the chat (ADR 0104), or text typed into a page (decision 9)."""
-    if tool.address is not None:
-        found = tool.address(args)
+    """Why the call asks because Enzo wrote part of it itself after outside content, here or in
+    the chat its words came from, or None: an address no one else wrote (ADR 0104), or text
+    typed into a page (decision 9)."""
+    if tool.address is not None or tool.asks_after_outside_content:
+        # What asks after outside content is kept for later chats: no other chat's words may
+        # get an address in there unasked.
+        found: str | Sequence[str] = named_in_all(args.model_dump(mode="json"))
+        if tool.address is not None:
+            found = tool.address(args)
         addresses = (found,) if isinstance(found, str) else found
-        if any(registry.new_address(a, history) for a in addresses):
+        if any(registry.made_up(a, history, outside) for a in addresses):
             return NEW_ADDRESS
-    if tool.typed is not None and registry.new_text(tool.typed(args), history):
-        return NEW_TEXT
-    return None
+    if tool.typed is None or outside is None:
+        return None
+    return NEW_TEXT if registry.new_text(tool.typed(args), history) else None
 
 
 def _declined_again(registry: ToolRegistry, call: ToolCall, history: Sequence[Message]) -> bool:
