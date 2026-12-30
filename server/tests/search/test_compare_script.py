@@ -127,6 +127,22 @@ async def test_an_answer_it_was_shown_and_got_wrong_is_the_models(
     )
 
 
+async def test_a_miss_with_no_internet_shows_what_failed(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def down(_request: httpx2.Request) -> httpx2.Response:
+        msg = "no route"
+        raise httpx2.ConnectError(msg)
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(down))
+    monkeypatch.setattr(script, "public_client", lambda _s: client)
+    use(script, monkeypatch, lambda _q: "I could not look.")
+    await script.ask_all("gpt-sol", ["own"], {1})
+    cause = records(tmp_path)["own-01"]["cause"]
+    assert cause.startswith("Enzo, or the internet: every search and page failed (")
+    assert "web search got no answer from Hacker News, Wikipedia" in cause
+
+
 async def test_at_the_ais_limit_the_run_ends_and_later_goes_on_there(
     script: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
