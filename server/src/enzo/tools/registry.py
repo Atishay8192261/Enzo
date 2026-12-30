@@ -59,10 +59,11 @@ type FailureKind = Literal[
 type Handler[P: BaseModel, R: BaseModel] = Callable[[P], Awaitable[R]]
 
 
+#: Said when a change was sent and its answer got lost. A second go then always asks.
+MAY_BE_DONE = "It may have gone through"
 #: Said of a step cut short that changes something: it may have sent or saved it already.
 MAY_HAVE_HAPPENED = (
-    "It may have gone through all the same: say that it is not known, and do not do it again "
-    "without checking or asking."
+    f"{MAY_BE_DONE}: check before trying again, and do not say that it worked or that it failed."
 )
 
 
@@ -513,6 +514,18 @@ class ToolRegistry:
             )
             return not any(word.search(t) for t in said)
         return not any(wanted in " ".join(t.split()).casefold() for t in self._written(messages))
+
+    def may_be_done(self, name: str, messages: Sequence[Message]) -> bool:
+        """This tool's change may have gone through (its answer got lost), and none of its calls
+        has worked since: another go needs the user's own yes, whatever its words."""
+        for message in reversed(messages):
+            for part in reversed(message.parts):
+                if isinstance(part, ToolResult) and part.name == name:
+                    if not part.is_error:
+                        return False
+                    if MAY_BE_DONE in part.content:
+                        return True
+        return False
 
     def steps_taken(self, call: ToolCall, messages: Sequence[Message]) -> int:
         """How many steps that act on a page or app (``acts``) ran in this turn before ``call``:
