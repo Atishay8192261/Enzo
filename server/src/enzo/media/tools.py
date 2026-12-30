@@ -607,6 +607,7 @@ def media_tools(media: Media) -> list[Tool[Any, Any]]:
         description="What images and videos cost today, the daily limit, and which accounts can "
         "make them.",
         activity=lambda p: "Checking what images and videos cost today",
+        reads=True,
     )
     async def media_spending(p: SpendingParams) -> Spending:
         return await media.spending()

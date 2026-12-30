@@ -23,6 +23,10 @@ PGVECTOR = "https://github.com/pgvector/pgvector#installation"
 EXTENSION = "vector"
 
 
+class NewerDatabaseError(Exception):
+    """A newer Enzo changed the database: this one says so in words and changes nothing."""
+
+
 class DatabaseUnreachableError(Exception):
     """The user's own Postgres cannot be used; the message says why and how to fix it."""
 

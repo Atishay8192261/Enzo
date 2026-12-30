@@ -644,6 +644,9 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
       media_type: "application/pdf",
     })),
     forgetMemory: mock(async () => {}),
+    setMemoryAlways: mock(async () => {
+      throw new Error("not in this test");
+    }),
     setMemoryQuiet: mock(async (id: number, quiet: boolean) => ({
       id,
       text: "A memory.",
@@ -783,6 +786,10 @@ export function fakeClient(overrides: Partial<Client> = {}): Client {
     deletePlaybook: mock(async () => {}),
     revokeSessionApproval: mock(async () => {}),
     stop: mock(async () => false),
+    queue: mock(async () => {}),
+    takeBack: mock(async () => null),
+    reorderWaiting: mock(async () => {}),
+    live: () => events(),
     ...overrides,
   };
 }
@@ -907,9 +914,13 @@ export async function press(
   await settle(s);
 }
 
-export async function arrow(s: Screen, direction: "up" | "down" | "left" | "right") {
+export async function arrow(
+  s: Screen,
+  direction: "up" | "down" | "left" | "right",
+  modifiers?: { shift?: boolean },
+) {
   await act(async () => {
-    s.mockInput.pressArrow(direction);
+    s.mockInput.pressArrow(direction, modifiers);
   });
   await settle(s);
 }

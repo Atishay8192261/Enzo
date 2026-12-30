@@ -126,6 +126,7 @@ def search_tools(index: SemanticIndex) -> list[Tool]:  # type: ignore[type-arg]
         ),
         untrusted_output=True,
         activity=searching,
+        reads=True,
     )
     async def search_past_chats(p: SearchPastParams) -> PastFound:
         chat = current_conversation()

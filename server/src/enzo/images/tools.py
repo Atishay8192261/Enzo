@@ -37,6 +37,7 @@ def image_tools(store: ImageStore) -> list[Tool[Any, Any]]:
             "lists them). The image comes with the result."
         ),
         activity=lambda _a: "Looking at an earlier image",
+        reads=True,
     )
     async def view_image(params: ViewParams) -> Viewed:
         stored = store.get(params.id)
