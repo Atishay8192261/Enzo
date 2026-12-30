@@ -80,7 +80,6 @@ def script(
     monkeypatch.setattr(web, "check_public", public)
     monkeypatch.setattr(module, "public_client", lambda _s: played.client())
     monkeypatch.setattr(module, "has_key", lambda *_a: True)
-    monkeypatch.setattr(module, "PAUSE_S", 0)
     monkeypatch.setenv("COMPARE_SEARCH_DIR", str(tmp_path / "out"))
     monkeypatch.setenv("ENZO_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("ENZO_DATABASE_URL", database_url)
@@ -189,7 +188,7 @@ async def test_every_source_is_asked_once_and_its_raw_answer_kept(
 ) -> None:
     await script.sources()
     out = capsys.readouterr().out
-    assert "FAILED" not in out.split("Mwmbl")[0]
+    assert "FAILED" not in out
     for name in ("Wikipedia", "Hacker News", "Stack Overflow", "GitHub", "GDELT", "arXiv"):
         assert f"ok {name}" in out
     assert len(list((tmp_path / "out" / "raw").iterdir())) >= 8

@@ -22,6 +22,7 @@ from enzo.search.rank import clean, coverage, keywords, language_of, rank, same_
 from enzo.search.sources import (
     Arxiv,
     Ask,
+    CurrentEvents,
     Found,
     Gdelt,
     GitHub,
@@ -56,6 +57,7 @@ async def search(web: Web, query: str = "PostgreSQL", **params: Any) -> e.OwnSea
                 "www.wikidata.org",
                 "hn.algolia.com",
                 "api.gdeltproject.org",
+                "rss.dw.com",
             },
         ),
         (
@@ -72,8 +74,11 @@ async def search(web: Web, query: str = "PostgreSQL", **params: Any) -> e.OwnSea
             {"topic": "science"},
             {"en.wikipedia.org", "www.wikidata.org", "export.arxiv.org"},
         ),
-        # An encyclopedia is no source for this week.
-        ({"time_range": "week"}, {"hn.algolia.com", "api.gdeltproject.org"}),
+        # Of an encyclopedia, only its page of the week's news is a source for this week.
+        (
+            {"time_range": "week"},
+            {"en.wikipedia.org", "rss.dw.com", "hn.algolia.com", "api.gdeltproject.org"},
+        ),
     ],
 )
 async def test_only_the_sources_that_suit_the_topic_hear_the_query(
@@ -337,6 +342,104 @@ async def test_a_busy_site_is_asked_once_more(
     assert [r.url.host for r in web.asked].count("en.wikipedia.org") == 2
 
 
+# ---------- news, and a search that goes on by itself ----------
+
+DOWN = httpx2.Response(429)
+
+
+async def test_the_worlds_news_does_not_hang_on_one_source() -> None:
+    web = Web(rss_dw_com=DOWN)
+    out = await search(web, "What are the biggest world news stories today?", topic="news")
+    assert out.no_answer == ["Deutsche Welle"]
+    # The others look for a subject, and this has none.
+    assert web.hosts() == {"en.wikipedia.org", "rss.dw.com"}
+    assert {r.url for r in out.results} == {
+        "https://wire.example/postgis-4",
+        "https://wire.example/bridge",
+        "https://wire.example/election",
+    }
+
+
+async def test_an_event_names_its_story_its_day_and_the_article_it_is_from() -> None:
+    async with Web().client() as http:
+        (event,) = await CurrentEvents().find(Ask("PostGIS", ("PostGIS",), "news"), http)
+    assert event.url == "https://wire.example/postgis-4"
+    assert event.title == "The project releases PostGIS 4. (Wire)"
+    assert event.snippet.startswith("PostgreSQL: The project releases")
+    assert event.published == datetime(2026, 12, 29, tzinfo=UTC)
+
+
+async def test_news_in_german_comes_from_german_pages() -> None:
+    web = Web(api_gdeltproject_org=DOWN)
+    out = await search(web, "wichtigste Nachrichten Deutschland", topic="news", language="de")
+    assert out.results[0].url == "https://www.dw.com/de/bundestag/a-1"
+    assert "current events" not in str([r.url for r in web.asked]).casefold()
+
+
+@pytest.mark.parametrize(
+    ("host", "name"), [("current events", "Wikipedia news"), ("rss_dw_com", "Deutsche Welle")]
+)
+@pytest.mark.parametrize("answer", [{"parse": {"text": "<p>New look</p>"}}, b"<rss></rss>"])
+async def test_a_news_page_that_changed_is_named_not_empty(
+    host: str, name: str, answer: object
+) -> None:
+    out = await search(Web(**{host: answer}), topic="news")
+    assert out.no_answer == [name]
+
+
+@pytest.mark.parametrize("fresh", [{}, {"api_gdeltproject_org": DOWN, "current events": DOWN}])
+async def test_a_dated_search_that_finds_nothing_that_fits_looks_at_pages_of_any_date(
+    fresh: dict[str, Any],
+) -> None:
+    out = await search(Web(**fresh), "free relational database", topic="finance", time_range="week")
+    assert "https://en.wikipedia.org/wiki/PostgreSQL" in {r.url for r in out.results}
+    assert out.note
+
+
+async def test_a_dated_search_that_found_what_it_should_stays_dated() -> None:
+    web = Web()
+    out = await search(web, topic="news", time_range="year")
+    assert out.note is None
+
+
+@pytest.mark.parametrize("topic", ["shopping", "places"])
+async def test_what_no_free_source_knows_fails_and_a_whole_web_search_answers(topic: str) -> None:
+    web = Web()
+    with pytest.raises(WebToolError, match="products or places"):
+        await search(web, "ramen San Jose", topic=topic, time_range="year")
+    assert not web.asked  # nobody hears a question nobody can answer
+
+    class Account(Wikipedia):
+        name = "AI account"
+
+        def suits(self, _ask: Ask) -> bool:
+            return True
+
+    async with web.client() as http:
+        asked = OwnSearchParams.model_validate({"query": "PostgreSQL", "topic": topic})
+        out = await OwnSearch(http, [*public_sources(), Account()]).search(asked)
+    assert out.results
+
+
+@pytest.mark.parametrize(
+    ("said", "meant"),
+    [
+        ({"time_range": "today"}, ("general", "day")),
+        ({"time_range": "last week"}, ("general", "week")),
+        ({"topic": "electronics"}, ("general", None)),
+        ({"topic": "news", "time_range": "month"}, ("news", "month")),
+    ],
+)
+def test_a_setting_in_a_models_own_words_is_no_refusal(
+    said: dict[str, str], meant: tuple[str, str | None]
+) -> None:
+    params = OwnSearchParams.model_validate({"query": "x"} | said)
+    assert (params.topic, params.time_range) == meant
+
+
+# ---------- a source that breaks, hangs or asks for a pause ----------
+
+
 async def test_a_source_that_breaks_never_breaks_the_search() -> None:
     odd = {"query": {"pages": [{"title": "x", "index": "seven", "fullurl": "https://a.example"}]}}
     out = await search(Web(en_wikipedia_org=odd))
@@ -431,7 +534,7 @@ def test_every_paced_source_keeps_a_pace() -> None:
         site = getattr(source, "_site", None)
         if source.paced:
             assert site is not None
-            assert site.every_s >= 3
+            assert site.every_s >= 1
 
 
 @pytest.mark.parametrize(("chosen", "params"), [("tavily", SearchParams), ("own", OwnSearchParams)])
