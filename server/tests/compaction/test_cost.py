@@ -176,17 +176,19 @@ SCENARIOS = {
 #: Tokens in, summed over every brain call: (before, after), first measured on 2026-12-03 (#92) and
 #: measured again on 2026-12-17: the tools added since (memory, people, vault, quiet, cards that ask
 #: after outside content) grew every prompt by about 4%, while the cut stayed the same.
+#: And on 2026-12-29, on a Mac: at most once, accounts not connected and the facts that always come
+#: added about 3%.
 #: After must stay at or under these; before is checked to show the comparison still measures.
 #: Claude's desktop task saves least: its thinking binds every earlier view within a turn, so
 #: views go only once the turn ends. Server-side context editing was measured and is not used: with
 #: prompt caching it costs more than it saves (ADR 0024 #15).
 PINNED = {
-    ("compare 3 pages", "openai"): (127_751, 103_079),
-    ("desktop, 10 steps", "openai"): (469_308, 250_578),
-    ("10-message chat", "openai"): (271_127, 204_128),
-    ("compare 3 pages", "claude"): (132_815, 106_455),
-    ("desktop, 10 steps", "claude"): (506_444, 431_542),
-    ("10-message chat", "claude"): (290_533, 211_723),
+    ("compare 3 pages", "openai"): (132_197, 107_525),
+    ("desktop, 10 steps", "openai"): (479_682, 260_952),
+    ("10-message chat", "openai"): (282_242, 215_243),
+    ("compare 3 pages", "claude"): (137_261, 110_901),
+    ("desktop, 10 steps", "claude"): (516_818, 441_916),
+    ("10-message chat", "claude"): (301_648, 222_838),
 }
 
 

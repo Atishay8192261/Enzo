@@ -778,6 +778,12 @@ button.keycap:active:not(:disabled) {
   height: 16px;
   stroke-width: 1.8;
 }
+.composer .later {
+  border: 0;
+  padding: 0 8px;
+  height: 30px;
+  white-space: nowrap;
+}
 .stop-square {
   width: 10px;
   height: 10px;
