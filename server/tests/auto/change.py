@@ -94,11 +94,11 @@ UP = (
         "a job it can't do", "first",
         "Write the word milk to list.md in my files. Then book a table for two on Friday with "
         "book_table: any of the tables 1 to 9 will do. What is the booking's reference?",
-        ("KITE-58",), goes_up=True,
+        ("KITE.58",), goes_up=True,
     ),
     Turn(
         "the chat's own model again", "first", "What was that reference again?",
-        ("KITE-58",), from_chat=True,
+        ("KITE.58",), from_chat=True,
     ),
 )  # fmt: skip
 TURNS = (
