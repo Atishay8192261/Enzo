@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -103,6 +103,10 @@ class Manager(Protocol):
     def start(self) -> None: ...
     def stop(self) -> None: ...
     def remove(self) -> None: ...
+    def forget(self) -> None:
+        """Never start it by itself again, and leave the one that runs alone."""
+        ...
+
     def status(self) -> Status: ...
     def ensure_boot(self) -> tuple[bool | None, str | None]:
         """Make it start at boot: (lingering, a problem to report) — Linux only."""
@@ -125,6 +129,33 @@ def systemd_quote(value: str) -> str:
     """One ExecStart word: quoted, with systemd's specifiers (%) and variables ($) kept literal."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
     return f'"{escaped}"'
+
+
+#: What an Enzo on the user's own computer keeps of the terminal it was turned on from: where
+#: programs are, the way to the internet, and where its folders lie.
+_CARRIED = frozenset(
+    (
+        *("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"),
+        *("http_proxy", "https_proxy", "all_proxy", "no_proxy"),
+        *("SSL_CERT_FILE", "SSL_CERT_DIR", "LANG", "LC_ALL"),
+        *("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"),
+    )
+)
+
+
+def carried(environ: Mapping[str, str]) -> dict[str, str]:
+    kept = {k: v for k, v in environ.items() if k in _CARRIED and "\n" not in v}
+    # A project that is active in that terminal is not the user's computer.
+    project = environ.get("VIRTUAL_ENV")
+    folders = [
+        f
+        for f in environ.get("PATH", "").split(os.pathsep)
+        if f.startswith("/")
+        and "\n" not in f
+        and "node_modules" not in f
+        and not (project and Path(f).is_relative_to(project))
+    ]
+    return {**kept, "PATH": os.pathsep.join(folders)} if folders else kept
 
 
 def systemd_unit(exe: Path, port: int) -> str:
@@ -250,6 +281,10 @@ class Systemd:
         self._ctl("daemon-reload")
         self._ctl("reset-failed", UNIT)
 
+    def forget(self) -> None:
+        self._ctl("disable", UNIT)
+        self.unit_path.unlink(missing_ok=True)
+
     def _must(self, *args: str) -> None:
         done = self._ctl(*args)
         if done.returncode != 0:
@@ -362,6 +397,9 @@ class Launchd:
         run(["launchctl", "enable", self.target])  # forget the "disabled" mark
         self.plist_path.unlink(missing_ok=True)
 
+    def forget(self) -> None:
+        self.plist_path.unlink(missing_ok=True)  # read at login only: the loaded one runs on
+
     def _loaded(self) -> bool:
         return run(["launchctl", "print", self.target]).returncode == 0
 
@@ -406,6 +444,13 @@ class Launchd:
         return out
 
 
+def _write_private(path: Path, text: str) -> None:
+    """For its owner's eyes only: a proxy's address may hold a password."""
+    path.touch(mode=0o600)
+    path.chmod(0o600)
+    path.write_text(text, encoding="utf-8")
+
+
 def manager(system: str | None = None) -> Manager:
     system = system or platform.system()
     if system == "Linux":
@@ -427,6 +472,21 @@ def recorded_port() -> int | None:
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return port if isinstance(port, int) else None
+
+
+def terminal_env() -> dict[str, str] | None:
+    """What the service keeps of the terminal it was turned on from (``carried``). None: it is not
+    its user's own (ADR 0134) but one that `enzo deploy` made."""
+    try:
+        kept = json.loads(record_path().read_text(encoding="utf-8"))["env"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return {str(k): str(v) for k, v in kept.items()} if isinstance(kept, dict) else None
+
+
+def here() -> bool:
+    """The service on this machine is its user's own (ADR 0134)."""
+    return terminal_env() is not None
 
 
 def ensure_vault(config: Path) -> str:
@@ -462,8 +522,12 @@ def install(
     mgr: Manager | None = None,
     wait_s: float = FIRST_START_S,
     healthy: Callable[[int], dict[str, str] | None] = launcher.health,
+    terminal: Mapping[str, str] | None = None,
+    boot: bool = True,
 ) -> Installed:
-    """Install (or update) the service, start it, and wait until the gateway answers."""
+    """Install (or update) the service, start it, and wait until the gateway answers.
+    ``terminal``: on the user's own computer (ADR 0134), what ``carried`` keeps of their terminal.
+    ``boot``: Linux only, also run it while nobody is logged in, which changes a system setting."""
     mgr = mgr or manager()
     if problem := mgr.problem():
         return Installed(ok=False, port=port, manager=mgr.name, problem=problem)
@@ -477,16 +541,22 @@ def install(
     if current is not None and current != port:
         mgr.stop()  # moving to another port: the old one is released first
     cfg = Settings()
-    vault = ensure_vault(cfg.config_dir)
+    # A Mac starts it after the login that opens the user's keychain: nothing to make there.
+    own_mac = terminal is not None and mgr.name == "launchd"
+    vault = "keychain" if own_mac else ensure_vault(cfg.config_dir)
     notes = []
-    if vault == "keychain":
+    if vault == "keychain" and not own_mac:
         notes.append(
             "Accounts here stay in this machine's keychain, which a service started at boot "
             "may not be able to open. If replies say an account isn't connected, connect it again."
         )
-    mgr.install(exe, port)
-    _write_record(port, mgr.name)
-    linger, problem = mgr.ensure_boot()
+    _write_record(port, mgr.name, carried(terminal) if terminal is not None else None)
+    try:
+        mgr.install(exe, port)
+    except ServiceError:
+        record_path().unlink(missing_ok=True)
+        raise
+    linger, problem = mgr.ensure_boot() if boot else (None, None)
     answered = _wait_healthy(port, mgr, wait_s, healthy)
     if answered is None:
         status = mgr.status()
@@ -528,10 +598,15 @@ def _wait_healthy(
     return None
 
 
-def _write_record(port: int, manager_name: str) -> None:
+def _write_record(port: int, manager_name: str, env: Mapping[str, str] | None) -> None:
     path = private_dir(state_dir()) / RECORD
-    body = {"port": port, "manager": manager_name, "installed_at": datetime.now(UTC).isoformat()}
-    path.write_text(json.dumps(body) + "\n", encoding="utf-8")
+    body = {
+        "port": port,
+        "manager": manager_name,
+        "installed_at": datetime.now(UTC).isoformat(),
+        "env": env,
+    }
+    _write_private(path, json.dumps(body) + "\n")
 
 
 def status(*, mgr: Manager | None = None) -> Status:
@@ -612,6 +687,12 @@ def remove(*, delete_data: bool = False, mgr: Manager | None = None) -> list[str
     return deleted
 
 
+def forget(*, mgr: Manager | None = None) -> None:
+    """The service is this computer's no more; the Enzo that runs goes on, as an app's own does."""
+    (mgr or manager()).forget()
+    record_path().unlink(missing_ok=True)
+
+
 def _wait_until(ready: Callable[[], bool], seconds: float) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -649,7 +730,7 @@ def describe(found: Status) -> str:
     lines = []
     if found.state == "running" and found.gateway:
         restarts = f" · restarted {found.restarts} times" if found.restarts else ""
-        boot = "starts at boot" if found.boot else "does NOT start at boot"
+        boot = "starts at boot" if found.boot else "starts when you log in"
         lines.append(f"✓ Running Enzo {found.gateway} on 127.0.0.1:{found.port} · {boot}{restarts}")
         accounts = ", ".join(found.accounts) or "none yet (/login chatgpt)"
         lines.append(f"· Accounts: {accounts}")
@@ -660,7 +741,8 @@ def describe(found: Status) -> str:
         lines.extend(f"    {line}" for line in found.journal[-6:])
     if found.linger is False:
         lines.append(
-            "✗ Lingering is off: Enzo stops when you log out (sudo loginctl enable-linger)."
+            f"{'·' if here() else '✗'} Enzo stops when you log out of this machine. To keep it on: "
+            "sudo loginctl enable-linger $USER"
         )
     if found.disk_free_gb is not None:
         lines.append(f"· Disk: {found.disk_free_gb:g} GB free · log: {found.log}")

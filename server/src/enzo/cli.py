@@ -352,6 +352,7 @@ def chat(
     dep = _deployment(remote, local=local)  # not deployed, or not there: said before a download
     with httpx2.Client(timeout=httpx2.Timeout(30.0, connect=15.0)) as http:
         app = tui.ensure(data_dir(), http, progress=print)
+    on = dep is None and _stay_on()
     with _gateway(dep) as gateway, _ignoring_interrupts():
         env = {**os.environ, "ENZO_GATEWAY_URL": gateway.url}
         if gateway.token:
@@ -365,7 +366,22 @@ def chat(
             # new terminal app, in the last chat. Same pid: still one of the gateway's apps.
             again = [sys.executable, "-P", "-m", "enzo.cli", "-c", *(["--local"] if local else [])]
             os.execv(sys.executable, again)  # noqa: S606 - Enzo itself
-        return code
+    if on:
+        _tell_it_stays()
+    return code
+
+
+def _stay_on() -> bool:
+    """Turn Enzo's service on where it is not yet (ADR 0134). True: Enzo runs without this app."""
+    from enzo.deploy import stay_on  # noqa: PLC0415
+
+    return stay_on.ensure()
+
+
+def _tell_it_stays() -> None:
+    from enzo.deploy import stay_on  # noqa: PLC0415
+
+    stay_on.tell()
 
 
 def _deployment(remote: str | None, *, local: bool) -> record.Deployment | None:
@@ -422,13 +438,17 @@ def web(*, remote: str | None = None, local: bool = False) -> int:
     if dep is None and not web_bundled():
         print(f"{BAD} This copy of Enzo has no web app built in. From a clone: scripts/dev.sh web")
         return 1
+    on = dep is None and _stay_on()
     with _gateway(dep) as gateway:
-        print(f"Enzo is open at {gateway.url}  (Ctrl+C here stops it)")
+        print(f"Enzo is open at {gateway.url}" + ("" if on else "  (Ctrl+C here stops it)"))
         address = _web_address(gateway)
         if not webbrowser.open(address):
             # Over SSH, in WSL or with no desktop: without the link there is no way to sign in.
             print("No browser opened here. Open this link within a minute, it signs you in once:")
             print(f"  {address}")
+        if on:  # it runs without this window
+            _tell_it_stays()
+            return 0
         with contextlib.suppress(KeyboardInterrupt):
             while True:
                 time.sleep(3600)
@@ -488,6 +508,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     import uvicorn  # noqa: PLC0415 - only the gateway process needs the server stack
 
     from enzo import bundled_db  # noqa: PLC0415
+    from enzo.deploy.service import terminal_env  # noqa: PLC0415
     from enzo.gateway.app import create_app  # noqa: PLC0415
     from enzo.store.migrate import upgrade  # noqa: PLC0415
 
@@ -495,6 +516,9 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
     # end the process on the spot and skip the exit hooks that stop the bundled Postgres: exit
     # normally instead, so they run. Set first: a stop can come while the database starts.
     signal.signal(signal.SIGTERM, _exit_normally)
+    kept = terminal_env() if service else None
+    if kept is not None:
+        os.environ.update(kept)
     # An installed gateway (started by the apps) writes only its log file (#48); `enzo serve`
     # also shows it on screen.
     logs.configure(file=log_file(), stream=None if managed or service else sys.stderr)
@@ -511,7 +535,7 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
         return 1
     upgrade(url)  # every start: `enzo update` needs no separate migration step
     settings = Settings(database_url=url, api_token=gateway_token.serving_token(state_dir()))
-    if managed:
+    if managed or service:  # `enzo stop` finds either
         launcher.write_own_pid(state_dir())
         atexit.register(launcher.forget_own_pid, state_dir())
     log.info(
@@ -534,7 +558,8 @@ def serve_gateway(*, managed: bool, service: bool = False) -> int:
         nonlocal restart
         restart = server.should_exit = True
 
-    app.state.always_on = service  # updated from the user's computer, never from an app
+    # On another machine: updated from the user's computer, never from an app.
+    app.state.always_on = service and kept is None
     app.state.restart = restart_soon
     app.state.database = watch  # what the apps say while it is down
     try:
@@ -615,12 +640,17 @@ def run_service(
     replace: bool = False,
 ) -> int:
     """`enzo service`: Enzo always on, on this machine (`enzo deploy` runs it over SSH)."""
-    from enzo.deploy import service  # noqa: PLC0415
+    from enzo.deploy import service, stay_on  # noqa: PLC0415
 
     if action == "install":
+        # Asked for JSON it is `enzo deploy`, setting up another machine of the user's.
+        usual = service.DEFAULT_PORT if as_json else Settings().port
         done = service.install(
-            service.this_enzo(), port or service.recorded_port() or service.DEFAULT_PORT
+            service.this_enzo(),
+            port or service.recorded_port() or usual,
+            terminal=None if as_json else os.environ,
         )
+        stay_on.chosen(on=done.ok)
         if as_json:
             print(service.to_json(done))
         elif done.ok:
@@ -646,8 +676,10 @@ def run_service(
 def _switch_service(action: str, *, delete_data: bool) -> int:
     """`enzo service start`, `stop` or `remove`. With no service here they say so: systemctl
     would fail on a unit that isn't there, and "Removed" would be untrue."""
-    from enzo.deploy import service  # noqa: PLC0415
+    from enzo.deploy import service, stay_on  # noqa: PLC0415
 
+    if action == "remove":
+        stay_on.chosen(on=False)
     if not delete_data and not service.installed():
         if action == "start":
             print(f"{BAD} {service.NOT_HERE}")
@@ -664,7 +696,7 @@ def _switch_service(action: str, *, delete_data: bool) -> int:
         print("Stopped Enzo here. It stays off, even after a restart, until `enzo service start`.")
         return 0
     deleted = service.remove(delete_data=delete_data)
-    print("Removed Enzo's service here." + (" Deleted: " + ", ".join(deleted) if deleted else ""))
+    print("Enzo no longer stays on here." + (" Deleted: " + ", ".join(deleted) if deleted else ""))
     return 0
 
 
@@ -793,15 +825,24 @@ def _stop_if_idle(state: Path) -> None:
 
 def stop() -> int:
     """`enzo stop`: turn off a gateway left on in the background for reminders."""
+    from enzo.deploy import service  # noqa: PLC0415
+
+    if service.here():
+        if not launcher.stop_background(state_dir()):
+            print("Enzo is not running.")
+            return 0
+        print(
+            "Stopped Enzo. It comes back when you open it or restart this computer. "
+            "To turn that off: enzo service remove"
+        )
+        return 0
     if launcher.stop_background(state_dir()):
         print(
             "Stopped Enzo. Reminders wait until you open Enzo again; any missed meanwhile "
             "arrive then, marked late."
         )
         return 0
-    from enzo.deploy.service import recorded_port  # noqa: PLC0415
-
-    own = recorded_port()
+    own = service.recorded_port()
     if own is not None and launcher.health(own) is not None:
         print(f"{BAD} Enzo runs as a service on this machine. To stop it: enzo service stop")
         return 1
@@ -921,7 +962,23 @@ def update() -> int:
             f"Updated Enzo {__version__} → {now}. The next `enzo` fetches the matching terminal "
             "app and updates your data."
         )
+        _move_service_on()
     return 0
+
+
+def _move_service_on() -> None:
+    """After an update: the Enzo that stays on starts again on the new version, unless it works on
+    something: then the next app that opens does it (``_bring_up``)."""
+    from enzo.deploy import service  # noqa: PLC0415
+
+    port = service.recorded_port()
+    if port is None or not service.here():
+        return
+    if launcher.working(port, launcher.auth_headers(state_dir(), port)):
+        print("Enzo is working on something: it moves to the new version when you next open it.")
+        return
+    launcher.stop_background(state_dir())
+    service.start()
 
 
 @contextlib.contextmanager
@@ -1076,9 +1133,7 @@ def _gateway(dep: record.Deployment | None = None) -> Iterator[launcher.Gateway]
         return
     own = _service_port()
     if own is not None:
-        if launcher.health(own) is None:
-            msg = "Enzo's always-on service here isn't answering. Check it: enzo service status"
-            raise launcher.LauncherError(msg)
+        _bring_up(own)
         if not launcher.listener_is_mine(own):
             msg = f"What answers on port {own} is not one of your programs; the token was not sent"
             raise launcher.LauncherError(msg)
@@ -1124,6 +1179,24 @@ def _keep_alive(state: Path, port: int, done: threading.Event) -> None:
         except launcher.LauncherError as exc:
             tries += 1
             log.info("gateway.revive_failed", extra={"port": port, "error": str(exc)[:500]})
+
+
+def _bring_up(port: int) -> None:
+    """The service on this machine, answering: started when it was stopped, and on this version."""
+    from enzo.deploy import service  # noqa: PLC0415
+
+    found = launcher.health(port)
+    if found is not None and (found.get("version") == __version__ or not service.here()):
+        return
+    if found is None:
+        print("Starting Enzo…")
+        up = service.start()
+    else:
+        print(f"Restarting Enzo for version {__version__}…")
+        up = service.install(service.this_enzo(), port, terminal=os.environ).ok
+    if not up:
+        msg = "Enzo doesn't start here. See why: enzo service status"
+        raise launcher.LauncherError(msg)
 
 
 def _service_port() -> int | None:
