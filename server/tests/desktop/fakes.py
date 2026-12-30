@@ -105,6 +105,12 @@ class FakeDesktop:
         self.log: list[str] = []
         self.installable: dict[str, FakeApp] = {}
         self.missing: list[str] = []
+        #: The system has a page for what is off, and how often it was opened.
+        self.has_page = False
+        self.asked = 0
+        #: What macOS says when no picture may be taken (off, refused, or its question is open).
+        self.no_picture: str | None = None
+        self.pictures_off = False
         self.stop_key: FakeStopKey | None = None
         self.scale = scale
         self.closed = False
@@ -119,12 +125,19 @@ class FakeDesktop:
     def readiness(self) -> Readiness:
         if self.missing:
             return Readiness(self.label, tuple(Check(ok=False, line=m) for m in self.missing))
-        return Readiness(self.label, (Check(ok=True, line="Fake desktop: ready"),))
+        pictures = Check(ok=not self.pictures_off, line="Pictures are off.", needed=False)
+        return Readiness(self.label, (Check(ok=True, line="Fake desktop: ready"), pictures))
+
+    def ask(self) -> bool:
+        self.asked += 1
+        return self.has_page
 
     def screen(self) -> Rect:
         return Rect(0, 0, 1000, 800)
 
     def capture(self) -> Capture:
+        if self.no_picture:
+            raise OSError(self.no_picture)
         w, h = round(1000 * self.scale), round(800 * self.scale)
         image = Image.new("RGB", (w, h), (90, 90, 90))
         draw = ImageDraw.Draw(image)

@@ -594,6 +594,31 @@ async def test_a_missing_permission_is_said_before_any_card(store: Store) -> Non
         await desktops.close_all()
 
 
+async def test_a_refused_picture_does_not_end_the_task(store: Store, tmp_path: Path) -> None:
+    fake = FakeDesktop(postbox())
+    fake.no_picture = "macOS gave no picture of the screen"
+    desktops = make_desktops(fake)
+    brain = ScreenBrain(
+        [
+            start(),
+            calls(call("computer_look", "l1")),
+            calls(call("computer_read", "r1")),
+            Message.assistant("Done."),
+        ]
+    )
+    svc = make_service(store, brain, desktops, ImageStore(tmp_path / "images"))
+    chat = await store.create_conversation("main")
+    try:
+        events = await approved(store, svc, chat, await drain(await svc.send(chat, "look")))
+        (_, look, read) = finished(events)
+        assert "macOS gave no picture" in look.outcome.result.content
+        assert "Go on without pictures" in look.outcome.result.content
+        assert read.outcome.status == "ok"
+        assert "To" in read.outcome.result.content
+    finally:
+        await desktops.close_all()
+
+
 async def test_look_shows_only_the_tasks_apps_and_clicks_land_where_the_image_says(
     store: Store, tmp_path: Path
 ) -> None:

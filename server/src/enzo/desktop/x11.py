@@ -118,6 +118,9 @@ class X11Backend:
                 self._display.close()
             self._display = None
 
+    def ask(self) -> bool:
+        return False
+
     def readiness(self) -> Readiness:
         checks = []
         if os.environ.get("WAYLAND_DISPLAY") and not self._name:
