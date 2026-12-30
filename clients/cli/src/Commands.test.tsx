@@ -744,6 +744,7 @@ describe("accounts", () => {
       status: "pending" | "connected" | "failed";
       message: string | null;
     }) => void = () => {};
+    let polling = false;
     let signedIn = false;
     const ghBase: ProviderConnection = {
       provider: "github",
@@ -771,6 +772,7 @@ describe("accounts", () => {
       gitHubSignIn: () =>
         new Promise((resolve) => {
           resolvePoll = resolve;
+          polling = true;
         }),
     });
     await using s = await screen(client, {
@@ -786,6 +788,8 @@ describe("accounts", () => {
     expect(opened).toEqual(["https://github.com/login/device"]);
     expect(s.captureCharFrame()).toContain("https://github.com/login/device");
 
+    // An answer before the first poll would go nowhere.
+    for (let i = 0; i < 100 && !polling; i++) await settle(s, 10);
     signedIn = true;
     resolvePoll({ status: "connected", message: "Connected GitHub as octocat." });
     await until(s, "Connected GitHub as octocat.", 5000);
