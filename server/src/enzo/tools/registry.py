@@ -25,6 +25,7 @@ from collections.abc import (
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
+from urllib.parse import unquote
 
 import jsonschema
 from pydantic import BaseModel, ConfigDict, Field
@@ -478,10 +479,11 @@ class ToolRegistry:
         ``https://a.example/b`` for a result's ``http://a.example//b``."""
         whole = address.split("#", 1)[0]
         bare = whole.rstrip("/")
-        for text in self._written(messages):
-            if whole in text or (len(bare) > 8 and (bare in text or bare in _tidied(text))):
-                return False
-        return True
+
+        def holds(text: str) -> bool:
+            return whole in text or (len(bare) > 8 and (bare in text or bare in _tidied(text)))
+
+        return not any(holds(text) for text in self._written(messages, whole))
 
     def new_text(self, text: str, messages: Sequence[Message]) -> bool:
         """``text`` is not written in the chat (the user's words, a result), ignoring case and
@@ -500,7 +502,8 @@ class ToolRegistry:
                 if isinstance(p, TextPart)
             )
             return not any(word.search(t) for t in said)
-        return not any(wanted in " ".join(t.split()).casefold() for t in self._written(messages))
+        written = self._written(messages, wanted)
+        return not any(wanted in " ".join(t.split()).casefold() for t in written)
 
     def may_be_done(self, name: str, messages: Sequence[Message]) -> bool:
         """This tool's change may have gone through (its answer got lost), and none of its calls
@@ -536,14 +539,21 @@ class ToolRegistry:
         t = self._tools.get(name)
         return t is not None and t.acts
 
-    def _written(self, messages: Sequence[Message]) -> Iterator[str]:
+    def _written(self, messages: Sequence[Message], wanted: str) -> Iterator[str]:
         """The user's words and every result, a shortened one also whole. Enzo's own replies
-        do not count: it could write an address there first."""
+        do not count: it could write an address there first. Nor do results after Enzo wrote
+        ``wanted`` in a call: a tool that says its words back ("No toolbox called …") would make
+        them count. A step that goes to an address or types counts once done: it was asked."""
+        sought = _letters(wanted)
+        mine = False
         for message in messages:
             for part in message.parts:
                 if isinstance(part, TextPart) and message.role == "user":
                     yield part.text
-                elif isinstance(part, ToolResult):
+                elif isinstance(part, ToolCall):
+                    wrote = _letters(*_strings(part.arguments_json))
+                    mine = mine or (bool(sought) and sought in wrote)
+                elif isinstance(part, ToolResult) and (not mine or self._went(part)):
                     yield part.content
                     for stored in _POINTER.findall(part.content):
                         if self.retain is not None:
@@ -551,6 +561,10 @@ class ToolRegistry:
                                 yield self.retain.text(stored)
                             except Exception:
                                 log.debug("stored text %s could not be read", stored)
+
+    def _went(self, result: ToolResult) -> bool:
+        t = self._tools.get(result.name)
+        return not result.is_error and t is not None and (t.address or t.typed) is not None
 
     def shown_arguments(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """A stored approval's arguments as its card shows them (see ``shown_arguments``)."""
@@ -760,6 +774,27 @@ class ToolRegistry:
             latency_ms=_since(started),
             started_at=began or datetime.now(UTC),
         )
+
+
+def _strings(arguments_json: str) -> list[str]:
+    """Every text in a call's arguments, in order, however deep."""
+    try:
+        left = [json.loads(arguments_json or "{}")]
+    except json.JSONDecodeError:
+        return [arguments_json]
+    found: list[str] = []
+    while left:
+        value = left.pop(0)
+        if isinstance(value, str):
+            found.append(value)
+        elif isinstance(value, dict | list):
+            left[:0] = value.values() if isinstance(value, dict) else value
+    return found
+
+
+def _letters(*texts: str) -> str:
+    """Only the letters and digits: the same words whatever a tool puts between or around them."""
+    return "".join(c for c in unquote("".join(texts)).casefold() if c.isalnum())
 
 
 def _validate_schema(call: ToolCall, schema: dict[str, Any]) -> ValidatedCall | ToolCallRejection:
