@@ -51,7 +51,14 @@ jobs:
         run: |
           google-chrome --version
           time timeout 120 google-chrome --headless=new --no-sandbox --disable-gpu --dump-dom about:blank > /dev/null
-      - run: uv run pytest
+      # The test set's own tests start a whole Enzo each time: beside the rest, not after it.
+      - name: Tests
+        run: |
+          uv run pytest tests/real > /tmp/real.txt 2>&1 & real=$!
+          uv run pytest --ignore=tests/real || failed=1
+          wait $real || failed=1
+          cat /tmp/real.txt
+          exit ${failed:-0}
 
   boxes-macos:
     name: commands and database (macos)
