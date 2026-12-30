@@ -242,6 +242,10 @@ class CredentialStore:
                 self._save(index)
 
     def credential(self, provider: str) -> Credential | None:
+        """The secret of a connection the index names, and of no other: a secret left in the vault,
+        or saved there by another copy of Enzo on this computer, is not connected here."""
+        if provider not in self._index():
+            return None
         raw = self._vault.get(_entry(provider))
         return None if raw is None else _CREDENTIAL.validate_json(raw)
 

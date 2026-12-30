@@ -52,6 +52,21 @@ def test_reconnecting_replaces_the_key(tmp_path: Path) -> None:
     assert list(store.connections()) == ["xai"]
 
 
+def test_a_key_the_list_does_not_name_is_not_used(tmp_path: Path) -> None:
+    """The Mac's Keychain is one for every copy of Enzo on it: a key another copy saved showed as
+    "not connected" here, and was used all the same."""
+    store = file_store(tmp_path)
+    store.connect("anthropic", credential())
+    (tmp_path / "connections.json").unlink()
+    assert store.connections() == {}
+    assert store.credential("anthropic") is None
+    assert store.api_key("anthropic") is None
+    # It may be the other copy's, so it stays; connecting here works as ever.
+    assert store.vault.get("provider:anthropic") is not None
+    store.connect("anthropic", credential(fake_key("mine")))
+    assert store.api_key("anthropic") == fake_key("mine")
+
+
 def test_disconnect_removes_the_secret_and_the_listing(tmp_path: Path) -> None:
     store = file_store(tmp_path)
     store.connect("anthropic", credential())
