@@ -14,18 +14,20 @@ from typing import Any
 import httpx2
 import pytest
 
+from enzo import programs
 from enzo.accounts.check import check_api_key
 from enzo.accounts.service import AccountsService
 from enzo.accounts.store import ApiKeyCredential, CredentialStore
 from enzo.accounts.vault import EncryptedFileVault
 from enzo.brain.config import load_config
 from enzo.gateway.connections import SERVICES
+from enzo.schedule import notify
 from enzo.schedule.runner import Runner
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
 from tests.real import all as whole_set
-from tests.real import fake_gemini, features
+from tests.real import fake_gemini, features, run
 from tests.real.all import (
     BY_ID,
     TESTS,
@@ -616,3 +618,15 @@ def test_a_tool_counts_as_proved_only_when_it_ran_in_a_test_that_passed(tmp_path
 
 def test_every_tool_no_real_ai_had_used_has_a_test() -> None:
     assert [t for t in features.never() if not features.tests_of(f"tool:{t}")] == []
+
+
+async def test_the_stand_in_for_notifications_is_found_outside_pytest_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enzo starts programs only from folders no command can change (ADR 0118), and conftest.py
+    opens every folder to it. The set on a person's computer has no conftest.py."""
+    monkeypatch.setattr(programs, "ALSO", ())
+    with run._folders(tmp_path / "now", tmp_path / "no-models"):
+        assert await notify.desktop("Enzo", "Water the plants")
+    assert run.notifications(tmp_path / "now") == (("Enzo", "Water the plants"),)
+    assert programs.ALSO == ()

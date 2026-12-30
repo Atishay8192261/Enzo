@@ -43,6 +43,7 @@ from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from enzo import programs
 from enzo.accounts.service import AccountsService
 from enzo.agent.service import ConversationService
 from enzo.config import Settings
@@ -164,9 +165,12 @@ def _folders(own: Path, models: Path, backs_up: Settings | None = None) -> Itera
         (own / "data" / "models").symlink_to(models)
     before["PATH"] = os.environ.get("PATH")
     os.environ["PATH"] = f"{_notifier(own)}{os.pathsep}{os.environ.get('PATH', '')}"
+    # Enzo starts programs only from folders no command can change (ADR 0118): this is one too.
+    trusted, programs.ALSO = programs.ALSO, (*programs.ALSO, (own / "bin").resolve())
     try:
         yield
     finally:
+        programs.ALSO = trusted
         for name, value in before.items():
             if value is None:
                 os.environ.pop(name)
