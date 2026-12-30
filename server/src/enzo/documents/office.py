@@ -463,7 +463,10 @@ class Documents:
     def _target(self, relative: str) -> Path:
         path = self.workspace._writable(relative)
         if path.suffix.lower() not in FORMATS:
-            msg = f"{relative} must end in .docx (Word) or .pdf"
+            msg = (
+                f"{relative} must end in .docx (Word) or .pdf. A text file is made with "
+                'create_file (toolbox "files").'
+            )
             raise FileToolError(msg)
         return path
 
