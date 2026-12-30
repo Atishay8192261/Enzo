@@ -103,6 +103,9 @@ class Conversation(Base):
     #: When a turn last started here (or the chat was made): a temporary chat is never deleted
     #: while a reply is on its way, and a fresh fork of an old one is fresh (ADR 0065).
     active_at: Mapped[datetime] = _created_at()
+    #: Ids of the tool calls running now, saved before they start and cleared with their results:
+    #: still set after a crash, they may have happened and never run again on their own (#433).
+    started_calls: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class MessageRow(Base):
