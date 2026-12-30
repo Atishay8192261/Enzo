@@ -96,8 +96,8 @@ def browser_control_routes(auth: params.Depends, *, demo: bool = False) -> APIRo
         browsers = await task(request, s, conversation_id)
         session = _session(browsers, conversation_id)
         async with _page(session):
-            png = await _answer_async(session.frame(control))
-        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+            picture = await _answer_async(session.frame(control))
+        return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @router.post("/{conversation_id}/browser/control/input", status_code=204)
     async def user_input(
