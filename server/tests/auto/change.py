@@ -78,7 +78,7 @@ TURNS = (
         "facts and a tool's result", "second",
         "From this chat, without opening my mail again: when does the parcel come, what can Mia "
         "not eat, and what is our code word?",
-        ("14|thursday", "walnut", "heron-42"), from_chat=True,
+        ("14|thursday", "walnut", "heron.42"), from_chat=True,
     ),
     Turn("a waiting yes", "first", "Delete old.md from my files.", changes_at_card=True),
     Turn(

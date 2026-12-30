@@ -1,6 +1,7 @@
 """The context window inside the agent loop: count before every call, compact when over budget."""
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from enzo.compaction import Compacted, ContextWindow
 from enzo.compaction.view import split_lead
 from enzo.tools import ToolRegistry, tool
 from enzo.tools.focus import LOAD_TOOLS, in_toolbox
+from enzo.tools.stored import OutputStore
 from tests.agent import tools as t
 from tests.compaction.fakes import Request, RuleBrain, config
 
@@ -224,6 +226,38 @@ async def test_a_summary_the_model_did_not_write_is_a_failure_not_a_guess() -> N
         "the summary could not be written"
     ]
     assert window.made == []
+
+
+async def test_a_summary_in_the_wrong_form_is_asked_for_again_with_what_was_wrong() -> None:
+    fakes = brains(quick={"bad_summaries": ['{"story": "It', '{"notes": "all fine"}']})
+    _, out, window, _ = await run([*chat(24), Message.user("next")], fakes=fakes)
+    assert (out.stop, len(window.made)) == ("final_answer", 1)
+    first, second, third = (r.messages[-1].text for r in fakes["quick-1"].requests[:3])
+    assert "last try" not in first
+    assert "last try" in second
+    assert "notes" in third[len(first) :]  # it hears what was wrong
+
+
+async def test_with_no_summary_a_chat_too_long_goes_on_with_its_transcript_stored(
+    tmp_path: Path,
+) -> None:
+    cfg, fakes = config(), brains(quick={"refuses_summary": True})
+    store = OutputStore(
+        tmp_path, tool_inline_chars=20_000, paste_inline_chars=100_000, excerpt_chars=4_000
+    )
+    router = make_router(cfg, fakes, None)
+    window = ContextWindow(router, TokenCounter(cfg), store=store)
+    special = {3: "Actually, make it 4 people, not 3."}
+    history = [*chat(40, special=special), Message.user("next")]
+    _, out, _, _ = await run(history, fakes=fakes, window=window)
+    (made,) = window.made
+    (kept,) = [r.id for r in made.summary.stored]
+    assert special[3] in store.text(kept)
+    assert out.stop == "final_answer"
+    assert len(fakes["quick-1"].requests) == 3
+    sent = "\n".join(m.text for m in main_requests(fakes)[0].messages)
+    assert kept in sent
+    assert special[3] in sent  # a correction is still carried word for word
 
 
 async def test_nothing_oversized_is_ever_sent() -> None:

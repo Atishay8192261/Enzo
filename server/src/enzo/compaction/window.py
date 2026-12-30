@@ -61,6 +61,9 @@ from enzo.tools.stored import OutputStore
 
 log = logging.getLogger("enzo.compaction")
 
+#: How often a model is asked for a summary whose form it gets wrong.
+TRIES = 3
+
 
 @dataclass(frozen=True, slots=True)
 class Compacted:
@@ -374,9 +377,14 @@ class ContextWindow:
             raise _NotWorthItError(msg)
         writer = self._summarizer(primary)
         previous = self.record.summary if self.record else None
-        summary = await self._summarize(
-            writer, previous, {t: turns[t] for t in range(start, keep_from)}, calls
-        )
+        old = {t: turns[t] for t in range(start, keep_from)}
+        try:
+            summary = await self._summarize(writer, previous, old, calls)
+        except SummaryError as exc:
+            if not must or self._store is None:
+                raise
+            log.warning("context.compact stored whole", extra={"brain": writer, "error": str(exc)})
+            summary = self._stored_whole(previous, old, self._store)
         return Compaction(
             summary=summary,
             turns=keep_from,
@@ -386,6 +394,20 @@ class ContextWindow:
             before=0,
             after=0,
         )
+
+    def _stored_whole(
+        self, previous: Summary | None, turns: dict[int, list[Message]], store: OutputStore
+    ) -> Summary:
+        """The turns' summary when the model can't write one and they no longer fit: nothing but
+        where the whole transcript is, so the chat goes on and nothing is lost."""
+        folded = fold(turns, store, limit=self._ctx.excerpt_chars)
+        where = f"turns {folded.first + 1} to {folded.last + 1} of this chat"
+        kept = store.keep(folded.text, source=where, untrusted=True)
+        folded.refs[kept.id] = f"the transcript of {where}, {kept.chars:,} characters"
+        story = f"No notes were written. The transcript is stored as {kept.id}: look there first."
+        new = merge(previous, NotesParams(story=story), folded)
+        check(previous, new, folded, ())
+        return new
 
     def _summarizer(self, primary: str) -> str:
         """The conversation's own provider writes the summary: its ``summary_tier`` brain if it
@@ -446,20 +468,39 @@ class ContextWindow:
         calls: list[CallRecord],
     ) -> Summary:
         folded = fold(chunk, self._store, limit=self._ctx.excerpt_chars)
-        notes = await self._ask(writer, summary, folded, calls)
+        notes = await self._notes(writer, summary, folded, calls)
         new = merge(summary, notes, folded)
         check(summary, new, folded, notes.retire)  # raises rather than lose a correction
         return new
 
-    async def _ask(
+    async def _notes(
         self, writer: str, summary: Summary | None, folded: Folded, calls: list[CallRecord]
+    ) -> NotesParams:
+        """The model's notes. A small one may get their form wrong: it hears why and tries again."""
+        wrong = ""
+        for _ in range(TRIES - 1):
+            try:
+                return await self._ask(writer, summary, folded, calls, wrong)
+            except SummaryError as exc:
+                log.info("context.compact again", extra={"brain": writer, "error": str(exc)})
+                why = str(exc)[:500]
+                wrong = f"\n\nYour last try could not be used: {why}. Call {TOOL} again, mended."
+        return await self._ask(writer, summary, folded, calls, wrong)
+
+    async def _ask(
+        self,
+        writer: str,
+        summary: Summary | None,
+        folded: Folded,
+        calls: list[CallRecord],
+        wrong: str,
     ) -> NotesParams:
         brain = self._router.brain(writer)
         prompt = [
             Message.system(SYSTEM),
             Message.user(
                 f"{previous_notes(summary)}\n\nThe transcript of turns {folded.first + 1} to "
-                f"{folded.last + 1}:\n\n{folded.text}"
+                f"{folded.last + 1}:\n\n{folded.text}{wrong}"
             ),
         ]
         try:

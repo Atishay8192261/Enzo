@@ -21,6 +21,7 @@ sent found six ways it failed or lost something:
 | After a sign-in with another OpenAI account, its old hidden thinking can be refused, and so every message | The chat goes once more without that thinking; the words and results stay |
 | The old model's hidden thinking was counted for a model that never gets it, so a small one summarized too early | Only what is sent counts |
 | Beside a company with a smaller window (Grok's is not published, so 128,000 is assumed), ChatGPT and Claude chats were summarized at about 74,000 tokens, not 150,000 | The chat's own model decides. A stand-in too small for it is not asked |
+| A small local model wrote its summary in the wrong form, and the message was not sent (real AI, gpt-oss 20B, twice) | It hears what was wrong and tries again, three times in all. If none can be used and the chat no longer fits, the older part is stored whole and the model is told where, so the chat goes on |
 
 Already right, now tested: a waiting yes runs once, as its card showed it, and the new model goes on; a change while Enzo
 works starts with the next message; back on Auto the chat stays with the company that has it; a much smaller window gets
@@ -31,4 +32,4 @@ one summary of the older part and the newest messages as they were.
 - The new model reads the whole chat once at its full price: 60,000 tokens cost 3.0 credits on GPT-6.2 Sol, 0.15 on each
   message after that. A summary first would still cost about 2.2 (the newest 30,000 stay as they are), and it loses words. So the whole chat goes.
 - `invalid_encrypted_content` is known from others' reports, not seen in Enzo.
-- NOT TESTED on real AI: all of it. Claude, Gemini, Grok and Kimi cannot be tested now.
+- Real AI (ChatGPT and gpt-oss 20B): 6 of 8 before the summary row; that row is NOT TESTED. Claude, Gemini, Grok and Kimi cannot be tested now.

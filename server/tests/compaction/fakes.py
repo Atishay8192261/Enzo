@@ -77,6 +77,8 @@ class RuleBrain:
     fails: list[BrainError] = field(default_factory=list)
     #: Answer the summary request without calling the tool.
     refuses_summary: bool = False
+    #: Answer the first summary requests with these arguments, as they stand.
+    bad_summaries: list[str] = field(default_factory=list)
     #: Each reply carries replay data, like Claude's thinking.
     replay: bool = True
     #: Replies to give first (before the rules), in order.
@@ -160,6 +162,11 @@ class RuleBrain:
         raise NotImplementedError
 
     def _summary(self, request: Request) -> Message:
+        if self.bad_summaries:
+            bad = self.bad_summaries.pop(0)
+            return Message.assistant(
+                tool_calls=(ToolCall(id="bad", name="record_summary", arguments_json=bad),)
+            )
         transcript = request.messages[-1].text
         users = re.findall(r"Turn (\d+), the user[^\n]*:\n([^\n]+)", transcript)
         decisions = [f"Turn {n}: {words}" for n, words in users if "decide" in words.lower()]
