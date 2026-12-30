@@ -59,6 +59,7 @@ from enzo.privacy import Discretion, Rules
 from enzo.redact import redact
 from enzo.schedule import FinishedTasks, Schedule
 from enzo.schedule.bus import Bus
+from enzo.search import OwnSearch
 from enzo.store.migrate import upgrade
 from enzo.store.reach import plainly
 from enzo.store.repository import Store
@@ -74,6 +75,7 @@ from enzo.subagents import HelperStore, Subagents
 from enzo.tools.files import HIDDEN
 from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import Tool, ToolRegistry, plain_words
+from enzo.tools.web import AccountSearch
 from enzo.tracing import brain_step, tool_step
 from enzo.workflows import Workflows, WorkflowStore, workflow_tools
 from enzo.workflows.builtin import DEEP_RESEARCH
@@ -106,7 +108,12 @@ class TaskEnv:
 type ToolsFactory = Callable[[TaskEnv], Sequence[Tool[Any, Any]]]
 
 
-def standard_tools(http: httpx2.AsyncClient, tavily_key: Callable[[], str | None]) -> ToolsFactory:
+def standard_tools(
+    http: httpx2.AsyncClient,
+    tavily_key: Callable[[], str | None],
+    own_search: OwnSearch | None = None,
+    tavily_account: Callable[[], AccountSearch | None] = lambda: None,
+) -> ToolsFactory:
     """The tools the gateway gives the user (minus connectors), bound to the task's workspace."""
 
     def make(env: TaskEnv) -> Sequence[Tool[Any, Any]]:
@@ -120,6 +127,8 @@ def standard_tools(http: httpx2.AsyncClient, tavily_key: Callable[[], str | None
             tracked=env.tracked,
             http=http,
             tavily_key=tavily_key,
+            own_search=own_search,
+            tavily_account=tavily_account,
         )
 
     return make
