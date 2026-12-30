@@ -27,6 +27,7 @@ on() { [ "$(enzo doctor | grep -c 'allowed (Enzo)')" = 2 ]; }
 say "turned on, Enzo sees both at once, with no restart" "$(is on)"
 enzo doctor | grep -E 'Desktop'; say "still the same Enzo" "$([ "$(gw)" = "$before" ] && echo yes || echo NO)"
 kill -9 "$(gw)"; sleep 2; say "after a crash it is back by itself" "$(is up 40)"; say "one Enzo, not two" "$([ "$(gw | wc -w | xargs)" = 1 ] && echo yes || echo NO)"
+"$(dirname "$0")/picture.sh"
 first=$(codesign -dvvv "$APP" 2>&1 | grep ^CDHash)
 uv tool install --python 3.13 -q --force "$1"; enzo stop; open_app
 say "after a new install the app is the same" "$([ "$first" = "$(codesign -dvvv "$APP" 2>&1 | grep ^CDHash)" ] && echo yes || echo NO)"
