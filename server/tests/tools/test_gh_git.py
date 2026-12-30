@@ -115,6 +115,19 @@ async def test_a_command_that_reaches_nobody_asks_nobody(computer: Path) -> None
     assert not (computer / "ssh-asked").exists()
 
 
+async def test_a_look_at_ssh_never_runs_a_program_the_folder_names(computer: Path) -> None:
+    """A folder unpacked from a zip, or a bare repository hidden in a project, brings its own git
+    settings: nobody approved running what they name."""
+    ran_it = computer / "ran-it"
+    here = computer / "home/Enzo"
+    a_repository(here)
+    with (here / ".git/config").open("a") as config:
+        config.write(f'[core]\n\tsshCommand = "touch {ran_it}; false"\n')
+    await ran(computer, "gh repo view o/r")
+    assert (computer / "ssh-asked").exists()
+    assert not ran_it.exists()
+
+
 async def test_the_users_own_git_settings_stay_as_they_are(computer: Path) -> None:
     settings = computer / "home/.gitconfig"
     settings.write_text("[user]\n\tname = Me\n")

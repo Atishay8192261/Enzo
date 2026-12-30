@@ -367,7 +367,7 @@ _KEEPER_STOP_S = keeper.STOP_S + 2
 
 async def run_as_user(command: str, folder: Path, timeout_s: float) -> CommandResult:
     """:func:`run`, with git signed in to GitHub as the user's own ``gh`` is (ADR 0132 #8)."""
-    return await run(command, folder, timeout_s, await settings(command, folder, _env()))
+    return await run(command, folder, timeout_s, await settings(command, _env()))
 
 
 async def run(

@@ -51,7 +51,7 @@ def refuse_setup(command: str) -> None:
         raise NotNeededError(msg)
 
 
-async def settings(command: str, folder: Path, env: Mapping[str, str]) -> dict[str, str]:
+async def settings(command: str, env: Mapping[str, str]) -> dict[str, str]:
     """What ``command`` gets on top of ``env``. Nothing when it names neither git nor ``gh``, or
     ``gh`` is not signed in. Ssh that works is left alone."""
     program = installed() if _NAMED.search(command) else None
@@ -62,14 +62,14 @@ async def settings(command: str, folder: Path, env: Mapping[str, str]) -> dict[s
         path = f"{path}{os.pathsep}{Path(program).parent}"
     out = {"PATH": path}
     if not _REACHES.search(command) or not await _works(
-        (program, "auth", "token", "--hostname", "github.com"), folder, env
+        (program, "auth", "token", "--hostname", "github.com"), env
     ):
         return out
     helper = f"credential.{_HTTPS}.helper"
     # The empty one first: git hands a password that worked to every helper it knows, which would
     # leave a copy of gh's in the Mac's Keychain.
     config = [(helper, ""), (helper, f"!{shlex.quote(program)} auth git-credential")]
-    if not await _works(("git", "ls-remote", _ANY_REPO, "HEAD"), folder, env):
+    if not await _works(("git", "ls-remote", _ANY_REPO, "HEAD"), env):
         config += [(f"url.{_HTTPS}/.insteadOf", address) for address in _SSH]
     out["GIT_CONFIG_COUNT"] = str(len(config))
     for i, (key, value) in enumerate(config):
@@ -77,12 +77,14 @@ async def settings(command: str, folder: Path, env: Mapping[str, str]) -> dict[s
     return out
 
 
-async def _works(words: tuple[str, ...], folder: Path, env: Mapping[str, str]) -> bool:
-    """Whether ``words`` ends well. What it prints (a token) goes nowhere, not even to Enzo."""
+async def _works(words: tuple[str, ...], env: Mapping[str, str]) -> bool:
+    """Whether ``words`` ends well. What it prints (a token) goes nowhere, not even to Enzo. It runs
+    outside every repository: git runs the program a repository's own settings name for ssh, and
+    nobody approved that."""
     try:
         proc = await asyncio.create_subprocess_exec(
             *words,
-            cwd=folder,
+            cwd=os.sep,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
