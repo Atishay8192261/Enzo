@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, TextPart, ToolCall, ToolChoice, ToolSpec
@@ -300,7 +300,9 @@ async def test_a_fork_whose_texts_cannot_be_copied_is_not_saved(
     assert sorted(os.listdir(tmp_path)) == [cid]  # the half copy is gone
     async with store._sessions() as session:
         forks = await session.scalar(
-            select(func.count()).select_from(Conversation).where(Conversation.affinity == cid)
+            select(func.count())
+            .select_from(Conversation)
+            .where(Conversation.affinity.startswith(cid))
         )
     assert forks == 0  # and no chat points at texts that are not there
 
@@ -322,9 +324,56 @@ async def test_a_fork_goes_on_with_the_original_chats_provider(store: Store) -> 
         turn = await c.post(f"/conversations/{fork}/turns", json={"message": "again"})
         assert events(turn.text)[-1][1]["brain"] == first  # the same provider, its cache warm
         again = (await c.post(f"/conversations/{fork}/fork", json={})).json()["id"]
-    info = await store.conversation(uuid.UUID(again))
-    assert info is not None
-    assert info.routes_as == cid  # a fork of a fork: still the original
+        unsaid = (await c.post(f"/conversations/{again}/fork", json={})).json()["id"]
+        # The first fork moves on; what is made from it now goes where it went.
+        other = next(n for n in ("a-mid", "o-mid") if n != first)
+        await store.set_brain(uuid.UUID(fork), other)
+        await c.post(f"/conversations/{fork}/turns", json={"message": "only for you"})
+        await store.set_brain(uuid.UUID(fork), None)
+        moved = (await c.post(f"/conversations/{fork}/fork", json={})).json()["id"]
+        for chat in (moved, again, unsaid):
+            turn = await c.post(f"/conversations/{chat}/turns", json={"message": "go on"})
+            assert events(turn.text)[-1][1]["brain"] == other
+
+
+async def test_a_fork_keeps_its_company_when_the_original_is_deleted(store: Store) -> None:
+    """The company was read from the original, so a fork without a reply lost it."""
+    svc, _ = spread_service(store, [])
+    async with client(svc) as c:
+        for n in range(6):  # wherever its id alone would send it
+            cid = await new_conversation(c)
+            mine = ("a-mid", "o-mid")[n % 2]
+            await store.set_brain(uuid.UUID(cid), mine)
+            await c.post(f"/conversations/{cid}/turns", json={"message": "only for you"})
+            await store.set_brain(uuid.UUID(cid), None)
+            fork = (await c.post(f"/conversations/{cid}/fork", json={})).json()["id"]
+            async with store._sessions.begin() as session:
+                await session.execute(delete(Conversation).where(Conversation.id == uuid.UUID(cid)))
+            turn = await c.post(f"/conversations/{fork}/turns", json={"message": "go on"})
+            assert events(turn.text)[-1][1]["brain"] == mine
+
+
+async def test_a_chat_stays_with_its_company_when_another_signs_in(store: Store) -> None:
+    """It could move: its place among the companies changed with their number. When its own signs
+    out it goes on with who is left, with all that was said."""
+    served: list[str] = []
+    svc, router = spread_service(store, served)
+    signed_in = {"openai"}
+    router._available = lambda c: c.provider_name in signed_in
+    async with client(svc) as c:
+        chats = [await new_conversation(c) for _ in range(4)]
+        for companies, answers in (
+            ({"openai"}, "o-mid"),
+            ({"openai", "anthropic"}, "o-mid"),
+            ({"anthropic"}, "a-mid"),
+        ):
+            signed_in.clear()
+            signed_in.update(companies)
+            for cid in chats:
+                turn = await c.post(f"/conversations/{cid}/turns", json={"message": "hi"})
+                assert events(turn.text)[-1][1]["brain"] == answers
+        said = await store.history(uuid.UUID(chats[0]))
+    assert [m.text for m in said if m.role == "assistant"] == ["o-mid", "o-mid", "a-mid"]
 
 
 async def test_a_fork_is_refused_while_enzo_works_and_for_a_bad_point(store: Store) -> None:

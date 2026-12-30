@@ -14,6 +14,7 @@ import httpx2
 from enzo.agent.loop import TurnDone
 from enzo.agent.service import ConversationService, TurnMeta
 from enzo.brain.config import BrainConfig, BrainsConfig
+from enzo.brain.errors import ProviderServerError
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
 from enzo.brain.tokens import estimate_tokens
@@ -186,3 +187,57 @@ async def test_reopened_chats_show_where_older_messages_were_summarized(
     assert shown[marked[0]]["role"] == "assistant"
     assert big.status_code == 200  # a very long message is accepted, not refused
     assert "event: compacted" in big.text or "event: done" in big.text
+
+
+async def test_a_long_chat_moved_to_a_much_smaller_model_keeps_its_decisions(
+    store: Store, tmp_path: Path
+) -> None:
+    """A chat of a big model goes on with a small local one (ADR 0136): the older part is
+    summarized once, by the new model's own company, and the newest words go as they were."""
+    cfg = config(compact_at=50_000, task_share=0.0, keep_recent=600)
+    cfg.brains["main"] = cfg.brains["main"].model_copy(update={"context_window": 200_000})
+    svc, fakes = service(store, tmp_path, cfg)
+    svc.router._available = lambda _c: True
+    chat = await store.create_conversation(brain="main")
+    await say(svc, chat, DECISION)
+    for n in range(30):
+        await say(svc, chat, words(n))
+    assert not any(r.summarizing for f in fakes.values() for r in f.requests)
+    await store.set_brain(chat, "other")
+    await say(svc, chat, "What did we decide?")
+    other = fakes["other-1"].requests
+    assert [r.summarizing for r in other][-1] is False
+    assert all(r.summarizing for r in other[:-1])
+    assert DECISION in other[-1].text
+    assert words(29) in other[-1].text
+    assert estimate_tokens(other[-1].messages, other[-1].tools, chars_per_token=4.0) <= 3_000
+    # Its next message costs no other summary, and back on the big one the notes go along.
+    before = len(other)
+    await say(svc, chat, "And when?")
+    assert len(other) == before + 1
+    await store.set_brain(chat, "main")
+    await say(svc, chat, "Thanks")
+    assert DECISION in fakes["main-1"].requests[-1].text
+
+
+async def test_a_smaller_model_beside_it_does_not_shrink_a_chat(
+    store: Store, tmp_path: Path
+) -> None:
+    """Signing in to Grok as well made every ChatGPT chat be summarized at half its size, so that
+    Grok could stand in. Now a stand-in too small for the chat is not asked (ADR 0136)."""
+    cfg = config(compact_at=50_000, task_share=0.0)
+    cfg.brains["main"] = cfg.brains["main"].model_copy(update={"context_window": 200_000})
+    svc, fakes = service(store, tmp_path, cfg)
+    svc.router._available = lambda _c: True
+    down = ProviderServerError("down", provider="anthropic", model="main-1")
+    chat = await store.create_conversation(brain="main")
+    await say(svc, chat, DECISION)
+    fakes["main-1"].fails = [down]
+    await say(svc, chat, "short")  # still small: the other one stands in
+    assert len(fakes["other-1"].requests) == 1
+    for n in range(30):
+        await say(svc, chat, words(n))
+    assert not any(r.summarizing for f in fakes.values() for r in f.requests)
+    fakes["main-1"].fails = [down]
+    await say(svc, chat, "long by now")
+    assert len(fakes["other-1"].requests) == 1

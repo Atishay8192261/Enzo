@@ -22,8 +22,8 @@ const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const NARROW = 78;
 
 function when(item: WaitingItem, streaming: boolean, width: number): string {
+  if (item.unsent !== undefined) return "not sent"; // why has a line of its own
   if (width >= NARROW) return lower(waitingWords(item, streaming));
-  if (item.unsent !== undefined) return "not sent";
   return !streaming ? "after you answer" : item.later ? "when Enzo is done" : "joins this job";
 }
 
@@ -72,11 +72,17 @@ export function Waiting({
         const on = item.id === picked;
         const words = item.unsent === undefined ? COLOR.dim : COLOR.error;
         return (
-          <box key={item.id} {...bg(on ? COLOR.selectedBg : undefined)} flexShrink={0}>
+          <box
+            key={item.id}
+            flexDirection="column"
+            {...bg(on ? COLOR.selectedBg : undefined)}
+            flexShrink={0}
+          >
             <text wrapMode="none" {...(on ? { fg: COLOR.selectedFg } : {})}>
               {`${on ? "›" : " "} ${String(start + n + 1).padEnd(2)} ${(texts[n] ?? "").padEnd(column)}   `}
               <span fg={on ? COLOR.selectedFg : words}>{said[n]}</span>
             </text>
+            {item.unsent && <text fg={COLOR.error}>{`     ${item.unsent}`}</text>}
           </box>
         );
       })}

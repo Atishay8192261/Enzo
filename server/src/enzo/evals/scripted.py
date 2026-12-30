@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import httpx2
 
+from enzo.agent.second_look import is_look
 from enzo.agent.toolset import core_tools
 from enzo.brain.fake import estimate_tokens
 from enzo.brain.models import (
@@ -340,6 +341,8 @@ class SuiteAgent:
     ) -> BrainResponse:
         if any(t.name == SUMMARY_TOOL for t in tools):
             message = summarize(messages)
+        elif is_look(messages[-1]):  # it did what its reply says
+            message = Message.assistant("OK")
         else:
             # Its scripts are written for every tool at hand: it loads what a step needs first,
             # as a capable model does (ADR 0040), and its scripts never see those loads.

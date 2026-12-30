@@ -188,7 +188,10 @@ class Watcher:
         store = self._service.store
         if hook.chat_id is not None and await store.conversation(hook.chat_id):
             return hook.chat_id
-        chat = await store.create_conversation(title=f"👀 {plain_words(hook.what, 56)}")
+        chat = await store.create_conversation(
+            title=f"👀 {plain_words(hook.what, 56)}",
+            asked_in=hook.conversation_id,
+        )
         await self.hooks.set_chat(hook.id, chat)
         return chat
 

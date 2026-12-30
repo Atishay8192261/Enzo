@@ -155,6 +155,43 @@ class Message(_Frozen):
         )
 
 
+#: Whether a prompt has an image: none, one from earlier in the chat, or one the user just sent.
+type Sight = bool | Literal["before"]
+
+
+def looks(messages: Sequence[Message]) -> Sight:
+    """What a brain has to see in this prompt. An image sent now needs one that can (ADR 0033);
+    one from before does not close the chat to a brain that cannot (ADR 0136)."""
+    asked = next((m for m in reversed(messages) if m.role == "user"), None)
+    if asked is not None and asked.images:
+        return True
+    return "before" if any(m.images for m in messages) else False
+
+
+def unseen(messages: Sequence[Message]) -> list[Message]:
+    """The prompt for a brain that cannot see: a line in each image's place, never nothing."""
+    return [
+        m if not m.images else m.model_copy(update={"parts": tuple(map(_unseen, m.parts))})
+        for m in messages
+    ]
+
+
+def _unseen(part: Part) -> Part:
+    if isinstance(part, ImagePart):
+        return TextPart(text=UNSEEN.format(id=part.id))
+    if isinstance(part, ToolResult) and part.images:
+        notes = [UNSEEN.format(id=i.id) for i in part.images]
+        return part.model_copy(update={"images": (), "content": "\n".join([part.content, *notes])})
+    return part
+
+
+#: The brain's only word about an image it is not sent.
+UNSEEN = (
+    "[An image was here ({id}). You cannot see images. What was said about it in this chat still "
+    "holds; if the image itself is needed, say that you cannot see it.]"
+)
+
+
 def cacheable(messages: Sequence[Message]) -> bool:
     """Whether a provider may keep this prompt in its cache: never while it holds a result
     marked ``unstored`` (ADR 0080)."""

@@ -1635,7 +1635,7 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDefined();
   });
 
-  it("marks a refused message not sent, and says why (#46)", async () => {
+  it("keeps a refused message by the box, not sent, and says why (#46)", async () => {
     const send = () =>
       (async function* (): AsyncGenerator<AgentEvent> {
         yield* [];
@@ -1644,9 +1644,12 @@ describe("App", () => {
     render(<App client={fakeClient({ send })} />);
     fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "hi" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText("Not sent")).toBeDefined();
+    expect(await screen.findByText("Not sent: No model can see images.")).toBeDefined();
     expect(screen.queryByText(/422/)).toBeNull();
-    expect(screen.getByText(/No model can see images/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("hi"),
+    );
   });
 
   it("tells a browser that is not signed in to open Enzo with `enzo web` (ADR 0097)", async () => {

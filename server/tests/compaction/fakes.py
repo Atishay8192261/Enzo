@@ -73,6 +73,8 @@ class RuleBrain:
     true_ratio: float = 1.0
     #: Fail the summary request with this error (once each).
     summary_errors: list[BrainError] = field(default_factory=list)
+    #: Fail the next requests with these errors.
+    fails: list[BrainError] = field(default_factory=list)
     #: Answer the summary request without calling the tool.
     refuses_summary: bool = False
     #: Each reply carries replay data, like Claude's thinking.
@@ -102,6 +104,8 @@ class RuleBrain:
     ) -> BrainResponse:
         request = Request(tuple(messages), tuple(tools), max_output_tokens)
         self.requests.append(request)
+        if self.fails:
+            raise self.fails.pop(0)
         if request.summarizing:
             if self.summary_errors:
                 raise self.summary_errors.pop(0)

@@ -355,7 +355,7 @@ describe("a chat in the terminal", () => {
     expect(resume).toHaveBeenCalledTimes(1);
   });
 
-  it("marks a refused message not sent, and says why (#46)", async () => {
+  it("keeps a refused message by the box, not sent, and says why (#46)", async () => {
     const send = () =>
       (async function* () {
         yield* [];
@@ -363,8 +363,8 @@ describe("a chat in the terminal", () => {
       })();
     await using s = await screen(fakeClient({ send }));
     await enter(s, "are you back?");
-    const frame = await until(s, "you · not sent");
-    expect(frame).toContain("Not sent: No model can see images.");
+    const frame = await until(s, "No model can see images.");
+    expect(frame).toMatch(/are you back\? +not sent/);
     expect(frame).not.toContain("HTTP 422"); // never a raw status or URL
     expect(frame).not.toContain("◆ enzo"); // nothing answered it, so no reply header
   });

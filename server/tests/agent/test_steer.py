@@ -30,8 +30,10 @@ async def working(store: Store, *after: Message) -> tuple[ConversationService, R
     return one(brain, store), brain
 
 
-async def in_step(svc: ConversationService, chat: uuid.UUID) -> "asyncio.Task[list[ServiceEvent]]":
-    stream = await svc.send(chat, HI, TurnMeta(device="web"))
+async def in_step(
+    svc: ConversationService, chat: uuid.UUID, ask: str = HI
+) -> "asyncio.Task[list[ServiceEvent]]":
+    stream = await svc.send(chat, ask, TurnMeta(device="web"))
 
     async def read() -> list[ServiceEvent]:
         return [e async for e in stream]

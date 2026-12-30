@@ -335,19 +335,16 @@ async def test_a_summary_that_would_take_out_too_little_waits() -> None:
     assert fakes["quick-1"].requests == []
 
 
-async def test_the_fallback_brain_must_fit_the_prompt_too() -> None:
-    """A prompt that fits the primary but not its fallback is compacted first: if the primary
-    failed over, the fallback would get the same prompt."""
+async def test_a_smaller_fallback_does_not_make_the_chat_smaller() -> None:
+    """It was compacted for a fallback that is hardly ever asked (changed by ADR 0136)."""
     raw = config().model_dump()
-    raw["brains"]["other"]["context_window"] = 1_000  # the fallback compacts above 600 tokens
+    raw["brains"]["other"]["context_window"] = 1_000  # it would compact above 600 tokens
     cfg = BrainsConfig.model_validate(raw)
     history = [*chat(10), Message.user("next")]  # ~730 tokens: under main's trigger (1,000)
-    _, _, _, alone = await run(history, cfg=cfg, fakes=brains())  # no fallback connected
-    assert alone["quick-1"].requests == []
     events, _, _, fakes = await run(
         history, cfg=cfg, available=lambda n: True, override="main", fakes=brains()
     )
-    assert any(isinstance(e, Compacted) and e.failed is None for e in events)
+    assert not any(isinstance(e, Compacted) for e in events)
     assert fakes["other-1"].requests == []
 
 

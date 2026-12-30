@@ -37,8 +37,10 @@ def svc(store: Store, index: SemanticIndex) -> ConversationService:
     return ConversationService(store, router, ToolRegistry([]), index=index)
 
 
-async def said(store: Store, asked: str, answer: str = "Noted.", **kind: bool) -> uuid.UUID:
-    chat = await store.create_conversation("main", None, None, **kind)
+async def said(
+    store: Store, asked: str, answer: str = "Noted.", temporary: bool = False
+) -> uuid.UUID:
+    chat = await store.create_conversation("main", None, None, temporary=temporary)
     await store.save_turn(chat, messages=[Message.user(asked), Message.assistant(answer)])
     return chat
 

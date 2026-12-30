@@ -286,6 +286,9 @@ async def test_a_gated_action_in_a_step_waits_for_the_user_in_that_steps_chat(
     helper = await f.rig.helpers.store.by_step(row.id)
     assert helper is not None
     assert helper.chat_id is not None
+    own = await store.conversation(helper.chat_id)
+    assert own is not None
+    assert own.affinity == str(chat)  # it goes where that chat may (ADR 0137)
     words = (
         f"Workflow “Post notes” (run #{run.id}) waits for your approval in its step “Post it”: "
         "Post a note: Hello. /runs opens its steps."
@@ -623,7 +626,7 @@ async def test_the_run_workflow_tool_passes_whether_the_chat_read_outside_conten
     assert tool is not None
     ids = []
     for marked in (True, False):
-        token = outside_var.set(marked)
+        token = outside_var.set("remote" if marked else None)
         conv = conversation_var.set(str(chat))
         try:
             out = await tool.handler(tool.params(workflow="page-sweep", inputs={"pages": [A]}))

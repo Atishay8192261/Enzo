@@ -7,16 +7,19 @@ from typing import Any
 
 import pytest
 
+from enzo.agent import loop
 from enzo.agent.loop import AgentEvent, TurnDone, TurnOutcome, run_turn
 from enzo.agent.second_look import ANOTHER_ROUTE, DO_IT_NOW, NO_ROUTE
 from enzo.brain import BrainResponse, Message, NativePart, RateLimitError, TextDelta, ToolCall
-from enzo.brain.config import BrainsConfig, load_config
+from enzo.brain.config import BrainsConfig
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import StreamEvent, ToolChoice, ToolResult, ToolSpec, Usage
 from enzo.brain.router import Router
 from enzo.tools import ToolRegistry, tool
 from enzo.tools.registry import AFTER_ANOTHER, AFTER_OUTSIDE_CONTENT
 from tests.agent import tools as t
+
+pytestmark = pytest.mark.second_look
 
 HERE = "http://127.0.0.1:11434/v1"
 ASK = [Message.user("Remind me tomorrow at 9 to call the dentist")]
@@ -143,11 +146,11 @@ async def test_a_step_that_needs_a_yes_asks_on_its_card() -> None:
     assert after.text == "Sent."
 
 
-async def test_two_tries_in_a_turn_and_never_more() -> None:
-    script = [PROMISE, step("look_up"), PROMISE, step("look_up", "2"), PROMISE]
-    _, out, brain = await run(script)
+async def test_three_looks_and_never_more() -> None:
+    script = [m for i in "123" for m in (PROMISE, step("look_up", i))]
+    _, out, brain = await run([*script, PROMISE])
     assert out.text == f"{PROMISE.text}\n\n{NO_ROUTE}"
-    assert len(brain.calls) == 5
+    assert len(brain.calls) == 7
 
 
 async def test_the_tries_stay_inside_the_step_limit() -> None:
@@ -238,11 +241,74 @@ async def test_stop_works_at_once(before: list[Message], ends: str) -> None:
     assert t.ran == []
 
 
-async def test_only_a_local_ai_is_asked_again() -> None:
-    _, out, brain = await run([PROMISE], base_url=None)
-    assert out.text == PROMISE.text
-    assert len(brain.calls) == 1
-    assert not any(b.local for b in load_config().brains.values())
+@pytest.mark.parametrize("base_url", [None, HERE])
+async def test_every_ai_is_looked_at_the_same(base_url: str | None) -> None:
+    _, out, _ = await run([PROMISE, step("step"), Message.assistant("Set.")], base_url=base_url)
+    assert t.ran == [("step", "1")]
+    assert out.text == "Set."
+
+
+def stronger(monkeypatch: pytest.MonkeyPatch, times: int) -> list[list[Message]]:
+    """A stand-in for the step up, with ``times`` stronger models left; the chat each was given."""
+    given: list[list[Message]] = []
+
+    def step_up(_ask: object, turn: Any, _why: str) -> bool:
+        if len(given) == times:
+            return False
+        given.append(list(turn.messages))
+        return True
+
+    monkeypatch.setattr(loop, "step_up", step_up)
+    return given
+
+
+async def test_a_stronger_model_does_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    given = stronger(monkeypatch, 1)
+    saved = Message.assistant("Saved.")
+    script = [saved, NO, step("step"), Message.assistant("Your reminder is set.")]
+    read, out, brain = await run(script)
+    assert given == [ASK]  # it never sees the untrue words
+    assert t.ran == [("step", "1")]
+    assert (out.stop, out.text) == ("final_answer", "Your reminder is set.")
+    assert read.startswith("Saved.\n\n")
+    assert saved not in out.messages
+    assert [c.messages[-1] == ANOTHER_ROUTE for c in brain.calls] == [False] * 4
+
+
+async def test_a_stronger_models_own_claim_is_looked_at_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given = stronger(monkeypatch, 2)
+    script = [PROMISE, NO, Message.assistant("Saved."), NO, Message.assistant("All set."), NO, NO]
+    _, out, _ = await run(script)
+    assert given == [ASK, ASK]
+    assert out.text == f"All set.\n\n{NO_ROUTE}"  # only now that the strongest failed too
+    assert out.messages == (*ASK, Message(role="assistant", parts=out.messages[-1].parts))
+
+
+async def test_what_was_read_goes_along_to_the_stronger_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given = stronger(monkeypatch, 1)
+    script = [PROMISE, step("look_up"), PROMISE, NO, step("step"), Message.assistant("Set.")]
+    _, out, _ = await run(script)
+    assert [m.role for m in given[0]] == ["user", "assistant", "tool"]
+    assert out.text == "Set."
+
+
+async def test_no_stronger_model_is_asked_after_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    given, stop = stronger(monkeypatch, 1), asyncio.Event()
+
+    class Stopped(ScriptedBrain):
+        async def chat(self, *args: Any, **kw: Any) -> BrainResponse:
+            if len(self.calls) == 1:
+                stop.set()
+            return await super().chat(*args, **kw)
+
+    _, out, _ = await run(Stopped([PROMISE, NO, step("step")]), stop=stop)
+    assert given == []
+    assert t.ran == []
+    assert out.messages == (*ASK, PROMISE)
 
 
 @tool(
@@ -325,3 +391,19 @@ async def test_a_look_stays_with_the_ai_that_wrote_the_reply() -> None:
     assert events[-1].outcome.text == PROMISE.text
     assert len(here.calls) > 1
     assert company.calls == []
+
+
+async def test_the_reply_still_says_which_ai_stood_in() -> None:
+    down = [RateLimitError("busy", provider="own", model="m") for _ in range(2)]
+    first, second = ScriptedBrain(down), ScriptedBrain([Message.assistant("Canberra."), OK])
+    main = {"api": "openai-responses", "api_key_env": "KEY", "tier": "balanced"}
+    brains = {"one": {**main, "model": "a", "provider": "xai"}, "two": {**main, "model": "b"}}
+    config = BrainsConfig.model_validate({"brains": brains})
+    both = Router(
+        config, build=lambda c: first if c.model == "a" else second, available=lambda _: True
+    )
+    events = [e async for e in run_turn(both, registry(), ASK, override="one", max_steps=8)]
+    assert isinstance(events[-1], TurnDone)
+    answered = events[-1].outcome.brain_calls[-1]
+    assert len(second.calls) == 2
+    assert (answered.brain, answered.fallback_from) == ("two", "one")

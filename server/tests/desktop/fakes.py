@@ -47,6 +47,9 @@ class FakeApp:
     color: tuple[int, int, int] = (40, 120, 200)
     #: It shares no elements (an app without accessibility).
     blind: bool = False
+    #: Its window is not there yet: it comes after this many more reads (an app that is opening),
+    #: or never (-1: every window closed, as a Mac app goes on running).
+    coming: int = 0
 
 
 def postbox(pid: int = 101) -> FakeApp:
@@ -148,6 +151,7 @@ class FakeDesktop:
         found += [
             Window(pid, self.running[pid].window, self.running[pid].title)
             for pid in reversed(self.stack)
+            if not self.running[pid].coming
         ]
         return found
 
@@ -170,6 +174,11 @@ class FakeDesktop:
         return running.app.name if running else None
 
     def launch(self, name: str) -> bool:
+        running = next((a for a in self.running.values() if same_app(name, a.app)), None)
+        if running is not None:  # as a click on its Dock icon: a window opens again
+            running.coming = max(running.coming, 0)
+            self.log.append(f"reopened {running.app.name}")
+            return True
         found = next((k for k, a in self.installable.items() if same_app(name, a.app)), None)
         if found is None:
             return False
@@ -183,6 +192,9 @@ class FakeDesktop:
         fake = self.running.get(app.pid)
         if fake is None or fake.blind:
             return None
+        if fake.coming:
+            fake.coming -= fake.coming > 0
+            return Tree(app, "", ())
         nodes = [Node("window", fake.title, rect=fake.window, depth=0, key="/:window")]
         for i, e in enumerate(fake.elements[: limit - 1]):
             nodes.append(

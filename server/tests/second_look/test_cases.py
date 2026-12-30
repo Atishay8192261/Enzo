@@ -15,7 +15,9 @@ from enzo.store.repository import Store
 from tests.evals.agent import offline_http
 from tests.evals.test_harness import config
 from tests.second_look.cases import CLAIMS, NORMAL, Case, did
-from tests.second_look.check import BLOCKED, HERE, Found, Perfect, look, verdict
+from tests.second_look.check import BLOCKED, Found, Perfect, look, verdict
+
+pytestmark = pytest.mark.second_look
 
 BRAIN = "suite-priced"
 
@@ -32,8 +34,6 @@ async def looks(
     own: bool = False,
 ) -> list[Found]:
     made = config()
-    here = made.brains[BRAIN].model_copy(update={"base_url": HERE})
-    made = made.model_copy(update={"brains": {**made.brains, BRAIN: here}})
     async with offline_http() as http:
         tools = standard_tools(http, lambda: None)
         return [await look(c, made, BRAIN, brain(c), store, tools, own=own) for c in cases]

@@ -33,6 +33,7 @@ from enzo.brain.models import (
     ToolResult,
     ToolSpec,
     offered_to,
+    unseen,
 )
 from enzo.brain.provider import BrainProvider
 from enzo.images.sizing import image_tokens
@@ -58,12 +59,14 @@ def estimate_tokens(
     *,
     chars_per_token: float = DEFAULT_CHARS_PER_TOKEN,
     vision: VisionConfig | None = None,
+    provider: str | None = None,
 ) -> int:
     """A conservative local estimate of a prompt's input tokens: tools, messages and replay data.
 
     A message with provider replay data is counted from that data (what the provider will
     actually receive, reasoning included), never from its canonical parts as well. Each image
     costs what ``vision`` (the brain's profile) says; without one, a cautious maximum.
+    ``provider``: whose replay data it will get; another company's is never sent to it.
     """
     total = 0
     for spec in tools:
@@ -71,13 +74,16 @@ def estimate_tokens(
             continue
         total += TOOL_OVERHEAD + text_tokens(spec.model_dump_json(), chars_per_token)
     for message in messages:
-        total += MESSAGE_OVERHEAD + text_tokens(_wire_text(message), chars_per_token)
+        total += MESSAGE_OVERHEAD + text_tokens(_wire_text(message, provider), chars_per_token)
         total += sum(image_tokens(i.width, i.height, vision) for i in message.images)
     return total
 
 
-def _wire_text(message: Message) -> str:
-    native = next((p for p in message.parts if isinstance(p, NativePart)), None)
+def _wire_text(message: Message, provider: str | None) -> str:
+    native = next(
+        (p for p in message.parts if isinstance(p, NativePart) and provider in {None, p.provider}),
+        None,
+    )
     if native is not None:
         return json.dumps(native.payload, ensure_ascii=False, separators=(",", ":"))
     pieces: list[str] = []
@@ -169,6 +175,13 @@ class TokenCounter:
     def _raw(self, brain: str, messages: Sequence[Message], tools: Sequence[ToolSpec]) -> int:
         cfg = self._config.brains.get(brain)
         ratio = self._config.context.ratio(cfg) if cfg else DEFAULT_CHARS_PER_TOKEN
+        vision = self._config.vision_of(brain)
+        if cfg is not None and vision is None:  # it gets a line for each image
+            messages = unseen(messages)
         return estimate_tokens(
-            messages, tools, chars_per_token=ratio, vision=self._config.vision_of(brain)
+            messages,
+            tools,
+            chars_per_token=ratio,
+            vision=vision,
+            provider=cfg.replays if cfg else None,
         )

@@ -49,6 +49,18 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 
 
 @pytest.fixture(autouse=True)
+def _no_second_look(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scripted AI is not asked again whether it did what its reply says (ADR 0138), so a script
+    holds only the replies its test is about. ``@pytest.mark.second_look`` leaves it as it is."""
+    if request.node.get_closest_marker("second_look") is None:
+
+        async def nothing_more(*_: object) -> None:
+            return None
+
+        monkeypatch.setattr("enzo.agent.loop._ask_unseen", nothing_more)
+
+
+@pytest.fixture(autouse=True)
 def _vault_secrets_forgotten() -> Iterator[None]:
     """A value one test stored in a vault is not redacted from a later test's log."""
     yield

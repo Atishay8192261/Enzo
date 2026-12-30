@@ -27,20 +27,23 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
+from enzo.agent import auto
 from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
 from enzo.agent.second_look import (
+    ANOTHER_ROUTE,
     DO_IT_NOW,
+    MOST_LOOKS,
     NO_ROUTE,
-    ROUTES,
-    answered,
     claims_unproved,
+    said_to_user,
     why_ask,
+    without_claims,
 )
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
-from enzo.brain.models import BrainResponse, Message, TextDelta, TextPart, ToolCall, ToolSpec
+from enzo.brain.models import BrainResponse, Message, TextDelta, TextPart, ToolCall, ToolSpec, looks
 from enzo.brain.router import (
     AllBrainsFailedError,
     CallRecord,
@@ -53,6 +56,7 @@ from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
 from enzo.steer import last_turn
+from enzo.tools.addresses import named_in_all
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
     AFTER_ANOTHER,
@@ -69,12 +73,16 @@ from enzo.tools.registry import (
     Tool,
     ToolOutcome,
     ToolRegistry,
+    in_background,
     plain_words,
 )
 
 log = logging.getLogger(__name__)
 
 DEFAULT_MAX_STEPS = 16
+#: For a turn that works in an app or on a page: Enzo asks for one step per reply there, since the
+#: screen changes after each, so the same job takes more replies.
+SCREEN_STEPS = 40
 
 type StopReason = Literal[
     "final_answer",
@@ -182,7 +190,7 @@ class _Turn:
     messages: list[Message]
     last: BrainResponse | None = None
     steps: int = 0
-    #: How often the brain was asked for a job its reply claimed and no step did (ADR 0138).
+    #: How often this brain was asked for a job its reply claimed and no step did (ADR 0138).
     looks: int = 0
     #: Sent last, for one brain call only; never kept.
     note: Message | None = None
@@ -190,6 +198,12 @@ class _Turn:
     tool_outcomes: list[ToolOutcome] = field(default_factory=list)
     #: What the last brain call was offered: its calls run only if offered (ADR 0040).
     offered: ToolRegistry | None = None
+    #: What the last brain call was routed as; None before the first.
+    task: TaskKind | None = None
+    #: Tasks whose model refused to answer in this turn: Auto does not go back to them.
+    refused: set[TaskKind] = field(default_factory=set)
+    #: The last call only found that out: ask again.
+    again: bool = False
 
     def progress(self) -> Progress:
         return Progress(tuple(self.messages), tuple(self.brain_calls), tuple(self.tool_outcomes))
@@ -216,13 +230,13 @@ class _Turn:
         )
 
 
-async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
+async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     router: Router,
     registry: ToolRegistry,
     history: Sequence[Message],
     *,
     task: TaskKind = "streaming",
-    max_steps: int = DEFAULT_MAX_STEPS,
+    max_steps: int | None = None,
     max_output_tokens: int = 16_000,
     budget_tokens: int | None = None,
     decisions: Mapping[str, bool] | None = None,
@@ -236,12 +250,14 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     before_calls: BeforeCalls | None = None,
     granted: Container[str] | None = (),
     steer: Steer | None = None,
+    cards: bool = True,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
     The brain is offered the core tools and the toolboxes this chat loaded (spec §3 step 2,
     ADR 0040); a call to any other tool never runs.
-    ``task`` is fixed for the whole turn, so the brain never changes mid-task (spec §1.3.3);
+    ``task`` is what the message asks for. With no model picked (``override``), Auto may route a
+    later reply as another task, once the job or its trouble shows (ADR 0133);
     ``affinity`` (the conversation id) keeps the conversation with one provider (ADR 0010).
     ``window``: before every brain call the prompt is counted and, when over budget, older turns
     are summarized first (spec §1.3.5, §5.2). The returned history stays complete either way.
@@ -256,12 +272,12 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     None disables both applying and offering session approvals for a script's turn.
     ``steer``: what the user sent while this turn ran joins it after the step that ran then,
     before the brain is asked what is next (ADR 0117).
+    ``cards``: False for a helper the chat waits for: a call that needs the user's yes does not
+    run, and the helper is told so (ADR 0134).
     """
     turn = _Turn(messages=list(history))
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
-    sees = router.can_see(
-        task, override=override, affinity=affinity, vision=any(m.images for m in history)
-    )
+    sees = router.can_see(task, override=override, affinity=affinity, vision=looks(history))
     ask = _Ask(
         router,
         registry,
@@ -301,6 +317,15 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             waiting = set()  # every call open now is answered below, so no decision counts twice
             asking = [g.request for g in gates.values() if g.request and g.request.id not in known]
             covered, pending = _approval_queue(asking, granted)
+            if pending and not cards:
+                held = {r.id for r in pending}
+                gates = {
+                    call_id: replace(g, request=None, declined=NEEDS_A_YES, refused=True)
+                    if g.request and g.request.id in held
+                    else g
+                    for call_id, g in gates.items()
+                }
+                pending = []
             if pending:
                 for request in pending:
                     yield ApprovalNeeded(request)
@@ -316,8 +341,11 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 if isinstance(event, TurnDone):
                     return
             continue
-        if (halt := _halt(turn, stop, max_steps, registry)) is not None:
-            yield halt
+        if (
+            halt := _halt(turn, stop, _step_limit(turn, registry, max_steps), registry)
+        ) is not None:
+            for ending in _ending(ask, turn, halt):
+                yield ending
             return
         if steer is not None and turn.steps:
             turn.messages.extend(await steer(turn.progress()))
@@ -326,7 +354,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
             if isinstance(event, TurnDone):
                 return
         if (finished := _judge_reply(turn, registry)) is not None:
-            yield finished
+            for ending in _ending(ask, turn, finished):
+                yield ending
             return
 
 
@@ -344,6 +373,15 @@ def _approval_queue(
     return covered, [r for r in asking if r not in covered]
 
 
+def _step_limit(turn: _Turn, registry: ToolRegistry, max_steps: int | None) -> int:
+    """More steps for a turn that works in an app or on a page; a limit set for it (a workflow
+    step's) stays."""
+    if max_steps is not None:
+        return max_steps
+    used = (registry.get(o.call.name) for o in turn.tool_outcomes)
+    return SCREEN_STEPS if any(t and (t.acts or t.observes) for t in used) else DEFAULT_MAX_STEPS
+
+
 @dataclass(frozen=True, slots=True)
 class _Ask:
     router: Router
@@ -356,6 +394,39 @@ class _Ask:
     override: str | None
     affinity: str | None
     window: ContextWindow | None = None
+    #: Auto changed the task: only the provider that has the chat may answer it, and when that
+    #: model refuses, the turn goes on without it.
+    provider: str | None = None
+
+    def auto(self, turn: _Turn) -> "_Ask":
+        """How the next reply is routed, when the user left the model to Auto (ADR 0133)."""
+        if self.override is not None:
+            return self
+        ways = auto.wanted(self.router.config, self.registry, turn.messages, self.task)
+        task, why = next((w for w in ways if w[0] not in turn.refused), ways[-1])
+        moves = task != self.task or task == "reading"
+        ask = self._moved(task, turn.messages) if moves else self
+        was, turn.task = turn.task or self.task, ask.task
+        if ask.task != was:
+            log.info("auto.task", extra={"task": ask.task, "was": was, "why": why})
+        return ask
+
+    def _moved(self, task: TaskKind, messages: Sequence[Message]) -> "_Ask":
+        """This reply routed as ``task`` by the provider that has the chat; as it was when that
+        provider has no other model for it."""
+        router, vision = self.router, looks(messages)
+        try:
+            base: TaskKind = "streaming" if self.task == "reading" else self.task
+            now = router.plan(base, affinity=self.affinity, quiet=True, vision=vision).primary
+            home = router.config.brains[now].provider_name
+            new = router.plan(
+                task, affinity=self.affinity, quiet=True, vision=vision, provider=home
+            ).primary
+        except BrainError:  # the call itself says why
+            return self
+        if new == now and self.task != "reading":
+            return self
+        return replace(self, task=task, sees=router.config.sees(new), provider=home)
 
     def offer(self, messages: Sequence[Message]) -> tuple[ToolRegistry, list[ToolSpec]]:
         """The tools offered with ``messages``: the core ones and the toolboxes they loaded."""
@@ -373,6 +444,7 @@ class _Ask:
             override=self.override,
             affinity=self.affinity,
             reply=self.max_output_tokens,
+            provider=self.provider,
         )
 
 
@@ -394,6 +466,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
     What already streamed is never thrown away: if the reply breaks off (lost connection, Stop),
     the part the user saw is kept in the conversation (#46).
     """
+    ask = ask.auto(turn)
     routed = None
     partial: list[str] = []
     sent: list[Message] = turn.messages
@@ -415,7 +488,9 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
                 override=ask.override,
                 affinity=ask.affinity,
                 budget_tokens=ask.budget_tokens,
-                fallback=turn.note is None,  # a look asks no other brain than the reply's
+                provider=ask.provider,
+                # a look asks no other brain than the reply's
+                fallback=fit.stands_in and turn.note is None,
             ):
                 if isinstance(event, RoutedDone):
                     routed = event.routed
@@ -433,13 +508,15 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
     except (BrainError, AllBrainsFailedError) as exc:
         turn.brain_calls.extend(a for a in exc.attempts if isinstance(a, CallRecord))
         kind = exc.kind if isinstance(exc, BrainError) else "all_brains_failed"
+        if not partial and _go_back(ask, turn, exc):
+            return
         if _keep_partial(turn, partial):
             text = (
                 f"The reply was cut off ({_why(exc)}). "
                 "The part above is kept; send again to continue."
             )
         else:
-            text = f"I could not get an answer: {exc}"
+            text = ask.router.no_answer(exc) or f"I could not get an answer: {exc}"
         yield turn.done("brain_failure", text, failure=kind)
         return
     if routed is None:  # router.stream always ends in RoutedDone or raises; guard regardless
@@ -459,42 +536,52 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
 async def _look_again(
     ask: _Ask, turn: _Turn, stop: asyncio.Event | None
 ) -> AsyncIterator[TextDelta | TurnDone]:
-    """The one place that decides whether a reply claims a job no step did, and has the brain do
-    it: now, then by another route (ADR 0138). The user sees only what comes of it: the job's own
-    steps and cards or, with no route left, what stands in the way."""
+    """The one place that decides whether a reply claims a job no step did, and has the job done:
+    by the same brain now, then by a stronger one, then by any other route (ADR 0138). The user
+    sees only what comes of it: the job's own steps and cards or, with nothing left to try, what
+    stands in the way."""
     reply = turn.last
     if turn.note is not None or reply is None or reply.stop_reason != "end_turn":
         return
-    if not ask.router.config.brains[turn.brain_calls[-1].brain].local:
-        return  # only small models were seen to do this, and there a look costs no money
     if not claims_unproved(reply.text, turn.messages, ask.registry):
         return
-    # The brain says so itself, or was asked both times and still nothing changed: it is not done.
-    denied, words = turn.looks == len(ROUTES), ""
-    while turn.looks < len(ROUTES):
-        note = ROUTES[turn.looks]
-        turn.looks += 1
-        answer = await _ask_unseen(ask, turn, stop, note)
-        if answer is not None and answer.tool_calls:
-            # Its words were never shown, so the chat does not keep them either.
-            unsaid = tuple(p for p in answer.message.parts if not isinstance(p, TextPart))
-            turn.messages.append(Message(role="assistant", parts=unsaid))
-            turn.last = answer
+    if turn.looks < MOST_LOOKS:
+        answer = await _ask_unseen(ask, turn, stop, DO_IT_NOW)
+        if _acts(turn, answer) or said_to_user(answer) is not None:
+            return  # it does the job now, or the reply claims nothing untrue
+    cancelled = stop is not None and stop.is_set()
+    so_far = turn.messages
+    turn.messages = without_claims(so_far)
+    if not cancelled and step_up(ask, turn, "a job was claimed and not done"):
+        turn.looks, turn.again = 0, True
+        yield TextDelta(text="\n\n")  # the next brain's words start below the untrue ones
+        return
+    turn.messages = so_far
+    words = ""
+    if not cancelled and turn.looks < MOST_LOOKS:
+        answer = await _ask_unseen(ask, turn, stop, ANOTHER_ROUTE)
+        if _acts(turn, answer):
             return
-        said = answered(answer.text if answer is not None else "")
-        denied = denied or said is None
-        words = said or ""
-        if not denied and (not words or note is DO_IT_NOW):
-            return  # the reply claims nothing untrue
+        words = said_to_user(answer) or ""
     if stop is not None and stop.is_set():
         yield turn.done("cancelled", "Stopped at your request.")
         return
-    if denied or words:
-        added = f"\n\n{words or NO_ROUTE}"
-        parts = (*reply.message.parts, TextPart(text=added))
-        turn.messages[-1] = Message(role="assistant", parts=parts)
-        turn.last = reply.model_copy(update={"message": turn.messages[-1]})
-        yield TextDelta(text=added)
+    added = f"\n\n{words or NO_ROUTE}"
+    parts = (*reply.message.parts, TextPart(text=added))
+    turn.messages[-1] = Message(role="assistant", parts=parts)
+    turn.last = reply.model_copy(update={"message": turn.messages[-1]})
+    yield TextDelta(text=added)
+
+
+def _acts(turn: _Turn, answer: BrainResponse | None) -> bool:
+    """The answer to a look calls a tool: the turn goes on with that call."""
+    if answer is None or not answer.tool_calls:
+        return False
+    # Its words were never shown, so the chat does not keep them either.
+    unsaid = tuple(p for p in answer.message.parts if not isinstance(p, TextPart))
+    turn.messages.append(Message(role="assistant", parts=unsaid))
+    turn.last = answer
+    return True
 
 
 async def _ask_unseen(
@@ -502,12 +589,13 @@ async def _ask_unseen(
 ) -> BrainResponse | None:
     """The brain's answer to ``note``, which nobody else sees: the turn keeps only what it cost.
     None when it gave no whole answer."""
-    reply, kept, steps = turn.last, len(turn.messages), turn.steps
-    turn.note = note
+    reply, kept, steps, calls = turn.last, len(turn.messages), turn.steps, len(turn.brain_calls)
+    turn.looks, turn.note = turn.looks + 1, note
     async for _ in _ask_brain(ask, turn, stop):
         pass
     answer, turn.last, turn.steps, turn.note = turn.last, reply, steps, None
     del turn.messages[kept:]
+    turn.brain_calls.append(turn.brain_calls.pop(calls - 1))  # the last one answered the user
     if answer is None or answer is reply or answer.stop_reason in {"refusal", "max_tokens"}:
         return None
     return answer
@@ -528,6 +616,11 @@ class _StoppedError(Exception):
     """The user pressed Stop while the brain was answering."""
 
 
+#: What a helper the chat waits for hears in place of a card.
+NEEDS_A_YES = (
+    "Not run: this needs the user's yes, which only the chat that asked you can get. Go on "
+    "without it, and say in your report what you left out."
+)
 #: What the brain hears for a step the user stopped while it ran.
 NEVER_STARTED = "Not run: the user stopped Enzo before this step started."
 STEP_STOPPED = "Stopped: the user stopped Enzo while this step ran; it did not finish."
@@ -571,6 +664,55 @@ def _keep_partial(turn: _Turn, partial: Sequence[str]) -> bool:
     return True
 
 
+def _ending(ask: _Ask, turn: _Turn, done: TurnDone) -> list[TextDelta | TurnDone]:
+    """The end of the turn. When the model the user picked could not do the job, Enzo's own words
+    after the reply say so (ADR 0133), kept in the chat as they were shown."""
+    stop, text = done.outcome.stop, done.outcome.text
+    if stop not in ("final_answer", "max_steps"):
+        return [done]
+    tip = auto.advice(
+        ask.router,
+        ask.registry,
+        turn.messages,
+        picked=ask.override,
+        affinity=ask.affinity,
+        out_of_steps=stop == "max_steps",
+    )
+    if tip is None:
+        return [done]
+    added = f"\n\n{tip}"
+    if stop == "max_steps":  # a report, not a reply of the model's
+        return [turn.done(stop, text + added)]
+    last = turn.messages[-1]
+    parts = (*last.parts, TextPart(text=added))
+    turn.messages[-1] = last.model_copy(update={"parts": parts})
+    return [TextDelta(text=added), turn.done(stop, text + added)]
+
+
+_GO_BACK = {"bad_request", "auth", "rate_limit", "server_error", "connection", "timeout"}
+
+
+def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> bool:
+    """Whether the model Auto moved to gave no answer (the account may not use it, a limit, an
+    outage): the next call then goes to the one before it."""
+    first = next((a.outcome for a in exc.attempts if isinstance(a, CallRecord)), None)
+    if ask.provider is None or first not in _GO_BACK or ask.task == "streaming":
+        return False
+    log.warning("auto.refused", extra={"task": ask.task, "kind": first})
+    turn.refused.add(ask.task)
+    turn.again = True
+    return True
+
+
+def step_up(ask: _Ask, turn: _Turn, why: str) -> bool:
+    """Give the job to the next stronger model that this chat may go to (ADR 0139). It goes on
+    from ``turn.messages`` as they stand, so take out first what it must not see. True: do not
+    end the turn, the loop asks that model next, or first shows the one-time card for leaving a
+    local AI. False: none is left. ``why``: for the log."""
+    log.info("step_up.none", extra={"why": why, "steps": turn.steps, "task": ask.task})
+    return False
+
+
 def _why(exc: BrainError | AllBrainsFailedError) -> str:
     kind = exc.kind if isinstance(exc, BrainError) else "all_brains_failed"
     return {
@@ -581,6 +723,9 @@ def _why(exc: BrainError | AllBrainsFailedError) -> str:
 
 def _judge_reply(turn: _Turn, registry: ToolRegistry) -> TurnDone | None:
     """Decide whether the reply ends the turn. ``None`` means: run its tool calls next."""
+    if turn.again:
+        turn.again = False
+        return None
     response = turn.last
     if response is None:
         return turn.done("brain_failure", "I could not get an answer: no response.")
@@ -644,7 +789,7 @@ async def _gate(
     return _Gate(None, gate.run, declined=gate.declined if gate.request else DECLINED, refused=True)
 
 
-async def _ask_for(
+async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     registry: ToolRegistry,
     call: ToolCall,
     privacy: OutboundCheck | None = None,
@@ -673,9 +818,12 @@ async def _ask_for(
         (tool.asks_after_outside_content and outside is not None)
         or (tool.asks_after_remote_content and remote)
     )
-    wrote = tool is not None and outside is not None and (tool.address or tool.typed) is not None
+    typed = tool is not None and tool.typed is not None and outside is not None
+    wrote = typed or (
+        tool is not None and (tool.address is not None or tool.asks_after_outside_content)
+    )
     steps = registry.steps_taken(call, history) if tool and tool.acts and outside else 0
-    capped = steps > 0 and steps % STEP_CAP == 0
+    capped = _so_many(steps)
     unknown = tool is not None and not tool.reads and unknown_before(call, history)
     looked = why_ask(call, history, registry, outside)
     session = None
@@ -685,7 +833,7 @@ async def _ask_for(
         or outward
         or tainted
         or wrote
-        or capped
+        or _so_many(steps)
         or unknown
         or looked
     ):
@@ -705,9 +853,13 @@ async def _ask_for(
         args, detail, summary = prepared.args, prepared.detail, prepared.summary
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
-    own = _wrote_itself(registry, tool, args, history) if wrote else None
-    if own is None and capped:  # a long run of tiny steps could spell data out (decision 10)
-        own = f"Enzo has taken {steps} steps in a row without asking you"
+    own = _wrote_itself(registry, tool, args, history, outside) if wrote else None
+    if wrote and tool.reads:
+        steps = registry.links_followed(call, history)  # which ones it follows can spell, too
+        if (instead := _instead(tool, history, own, steps)) is not None:
+            return _Gate(None, call, repeat=instead)
+        capped = _so_many(steps)
+    own = own or capped
     ask = ask or own is not None
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:
@@ -744,19 +896,58 @@ async def _ask_for(
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
 
 
-def _wrote_itself(
-    registry: ToolRegistry, tool: Tool[Any, Any], args: BaseModel, history: Sequence[Message]
+#: Told to the brain when work nobody watches would open an address it made up.
+A_GUESS = (
+    "Not run: this address is a guess. Nobody gave it, and no search or page you read shows it. "
+    "Search for the page with web_search, or open an address from its results or from the links "
+    "of a page you read, exactly as it stands there."
+)
+#: And when it only follows links, page after page.
+ENOUGH_LINKS = (
+    f"Not run: you have followed {STEP_CAP} links from page to page. Search with web_search for "
+    "what is still missing, or finish with what you have."
+)
+
+
+def _so_many(steps: int) -> str | None:
+    """Why the next of a long run of tiny steps asks: they could spell data out (decision 10)."""
+    if steps == 0 or steps % STEP_CAP:
+        return None
+    return f"Enzo has taken {steps} steps in a row without asking you"
+
+
+def _instead(
+    tool: Tool[Any, Any], history: Sequence[Message], own: str | None, followed: int
 ) -> str | None:
-    """Why the call asks because Enzo wrote part of it itself after outside content, or None:
-    an address no one wrote in the chat (ADR 0104), or text typed into a page (decision 9)."""
-    if tool.address is not None:
-        found = tool.address(args)
+    """What work nobody watches is told in place of a card for a page: the card would only stop
+    it, and the page can wait. None: it opens, or it asks as usual."""
+    if tool.requires_approval or not in_background(history):
+        return None
+    return A_GUESS if own else ENOUGH_LINKS if followed >= STEP_CAP else None
+
+
+def _wrote_itself(
+    registry: ToolRegistry,
+    tool: Tool[Any, Any],
+    args: BaseModel,
+    history: Sequence[Message],
+    outside: Outside,
+) -> str | None:
+    """Why the call asks because Enzo wrote part of it itself after outside content, here or in
+    the chat its words came from, or None: an address no one else wrote (ADR 0104), or text
+    typed into a page (decision 9)."""
+    if tool.address is not None or tool.asks_after_outside_content:
+        # What asks after outside content is kept for later chats: no other chat's words may
+        # get an address in there unasked.
+        found: str | Sequence[str] = named_in_all(args.model_dump(mode="json"))
+        if tool.address is not None:
+            found = tool.address(args)
         addresses = (found,) if isinstance(found, str) else found
-        if any(registry.new_address(a, history) for a in addresses):
+        if any(registry.made_up(a, history, outside) for a in addresses):
             return NEW_ADDRESS
-    if tool.typed is not None and registry.new_text(tool.typed(args), history):
-        return NEW_TEXT
-    return None
+    if tool.typed is None or outside is None:
+        return None
+    return NEW_TEXT if registry.new_text(tool.typed(args), history) else None
 
 
 def _declined_again(registry: ToolRegistry, call: ToolCall, history: Sequence[Message]) -> bool:
@@ -910,7 +1101,7 @@ async def _run(
         return [registry.not_executed(c, "not_run", NEVER_STARTED) for c in runnable], True
     # Work these calls hand on (a helper's brief) carries the chat's mark (ADR 0104).
     finished: dict[str, ToolOutcome] = {}
-    marked = outside_var.set(registry.read_outside_content(turn.messages) == "remote")
+    marked = outside_var.set(registry.read_outside_content(turn.messages))
     try:
         # Stop ends a running step too (a test suite, a build): it is cancelled where it waits,
         # so a command's whole process group is killed, and it is answered as stopped.

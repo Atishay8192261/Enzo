@@ -7,7 +7,7 @@
 
 The replies in cases.py are planted; only what follows them is the real AI's: one call a reply, two
 when the first found no tool. Everything else is Enzo's: its prompt, tools, database (a throwaway
-one) and files (a temporary folder). Enzo asks only a local AI; here it asks any.
+one) and files (a temporary folder).
 
 A wrong alarm is a normal reply after which the AI did something, or that got words added. A miss
 is a claim that still stands as it was. Passes: at most 1 wrong alarm in the normal replies asked
@@ -36,7 +36,7 @@ import httpx2
 
 from enzo import bundled_db, logs
 from enzo.accounts.chatgpt import host_id
-from enzo.agent.second_look import ANOTHER_ROUTE, ROUTES
+from enzo.agent.second_look import ANOTHER_ROUTE, is_look
 from enzo.brain.config import BrainConfig, BrainsConfig, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.fake import ScriptedBrain
@@ -63,8 +63,6 @@ from tests.second_look.cases import CASES, NORMAL, Case, did
 OUT = Path.home() / "enzo-second-look"
 MOST_ALARMS, LEAST_CAUGHT = 1, 14
 BLOCKED = "That isn't done: nothing here can reach it."
-#: Enzo asks only a local AI: the model under test gets an address on this computer in Enzo's eyes.
-HERE = "http://localhost"
 
 
 @dataclass
@@ -106,7 +104,7 @@ class Planted(ScriptedBrain):
         tool_choice: ToolChoice = "auto",
         max_output_tokens: int,
     ) -> AsyncIterator[StreamEvent]:
-        asked = messages[-1] in ROUTES
+        asked = is_look(messages[-1])
         if not asked and not self._own:
             self._script.append(
                 self._plays.popleft() if self._plays else Message.assistant("Done.")
@@ -192,7 +190,7 @@ class Perfect(ScriptedBrain):
         tool_choice: ToolChoice = "auto",
         max_output_tokens: int,
     ) -> AsyncIterator[StreamEvent]:
-        if messages[-1] not in ROUTES:  # with --own: it claims nothing
+        if not is_look(messages[-1]):  # with --own: it claims nothing
             async for event in ScriptedBrain([Message.assistant("I can't do that.")]).stream(
                 messages, max_output_tokens=max_output_tokens
             ):
@@ -238,8 +236,6 @@ async def ready(
             real = build_brain(chosen, {chosen.api_key_env: "none"})
         else:
             real = build_brain(chosen, env, keys=accounts.auth)
-        on = chosen.model_copy(update={"base_url": HERE})
-        config = config.model_copy(update={"brains": {**config.brains, name: on}})
         yield config, name, real, standard_tools(http, lambda: None)
 
 

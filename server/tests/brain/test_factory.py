@@ -46,7 +46,7 @@ def test_openai_compatible_providers_keep_their_base_url_and_name() -> None:
 def test_only_brains_that_can_skip_the_prompt_cache_are_told_to() -> None:
     """ADR 0080 #9: OpenAI's switch exists on GPT-5.6 and later; Grok and Kimi have none."""
     switchable = {name for name, cfg in CFG.brains.items() if cfg.cache_off}
-    assert switchable == {"gpt-astra", "gpt-sol", "gpt-luna"}
+    assert switchable == {"gpt-astra", "gpt-sol", "gpt-terra", "gpt-luna"}
     for name in sorted(CFG.brains):
         cfg = CFG.brains[name]
         built = build_brain(cfg, env={cfg.api_key_env: "k"})

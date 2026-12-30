@@ -338,6 +338,17 @@ describe("nothing is lost on the way (ADR 0117)", () => {
     expect(mine.waits).toEqual(["three", "two"]);
   });
 
+  it("refused in a free chat: it can be changed and sent again, nothing is lost", async () => {
+    line.refuse = "mac can't see images.";
+    const id = mine.type("what is this?");
+    await settle();
+    expect(mine.waits).toEqual(["what is this? (mac can't see images.)"]);
+    expect([mine.chat, mine.state.status]).toEqual([[], "ready"]);
+    line.refuse = null;
+    expect(await mine.live.takeBack(id)).toEqual({ draft: "draft of what is this?" });
+    expect(mine.waits).toEqual([]);
+  });
+
   it("another chat on screen meanwhile: the message still goes to its own", async () => {
     let made: (id: string) => void = () => {};
     const chat = new Promise<string>((r) => {
