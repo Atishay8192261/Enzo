@@ -62,12 +62,13 @@ OK, BAD, NOTE = "✓", "✗", "·"
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         """A mistyped command: the one it could be, not a list of all of them."""
+        # Newer Pythons 3.13 list the choices without quotes.
         wrong = re.match(
             r"argument command: invalid choice: '([^']*)' \(choose from (.*)\)", message
         )
         if wrong is None:
             super().error(message)
-        near = difflib.get_close_matches(wrong[1], re.findall(r"'([^']+)'", wrong[2]), n=1)
+        near = difflib.get_close_matches(wrong[1], re.findall(r"[\w-]+", wrong[2]), n=1)
         meant = f" Did you mean: enzo {near[0]}?" if near else ""
         self.exit(
             2, f"{BAD} There is no command '{wrong[1]}'.{meant} See them all with: enzo --help\n"

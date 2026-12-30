@@ -153,6 +153,7 @@ def web_tools(
         # The query leaves the computer: private details in it ask first (§12.5, ADR 0029).
         summary=lambda p: f"Search the web for “{plain_words(p.query, 160)}”",
         outbound=lambda p: [Outgoing(p.query, "search")],
+        reads=True,
     )
     async def web_search(params: SearchParams) -> SearchResults:
         account = tavily_account()
@@ -173,6 +174,7 @@ def web_tools(
         summary=lambda p: f"Open {plain_words(p.url, 200)} to read it",
         outbound=lambda p: [Outgoing(address_words(p.url), "address")],
         address=lambda p: p.url,
+        reads=True,
     )
     async def read_page(params: ReadParams) -> Page:
         return await fetch_page(params, http=http)
