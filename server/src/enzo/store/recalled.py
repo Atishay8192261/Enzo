@@ -70,6 +70,9 @@ class Gone:
     texts: Collection[str] = ()
     #: Only these chats (a save just made); None: every chat.
     chats: Collection[uuid.UUID] | None = None
+    #: The arguments of a failed call of ``arguments_of`` → the words in them that a deleted
+    #: record held (none: it was about another). Its result names no record, so it cannot say.
+    lost: Callable[[dict[str, Any]], Collection[str]] | None = None
 
 
 async def take_out(session: AsyncSession, gone: Gone) -> int:
@@ -81,6 +84,7 @@ async def take_out(session: AsyncSession, gone: Gone) -> int:
     results, answered = await _tool_results(session, gone, edited, texts)
     changed += results + await _tool_calls(session, gone, answered, edited, texts)
     await _ledger(session, gone, answered, texts)
+    changed += await _lost_steps(session, gone, edited)
     for chat in sorted(edited):
         await _drop_replayed(session, chat, edited[chat])
     await session.flush()
@@ -251,6 +255,94 @@ async def _ledger(session: AsyncSession, gone: Gone, answered: Calls, texts: set
         args = _scrub_arguments(json.dumps(card.arguments), gone, texts)
         if args is not None:
             card.arguments = json.loads(args)
+
+
+async def _lost_steps(session: AsyncSession, gone: Gone, edited: dict[uuid.UUID, int]) -> int:
+    """Steps that kept a deleted record but lost their answer: Enzo was cut off, or they were too
+    slow (ADR 0116). The words go from their arguments, label and card, and from the note that
+    says Enzo was cut off."""
+    if gone.lost is None:
+        return 0
+    steps = await session.scalars(
+        select(ToolCallRow)
+        .where(
+            ToolCallRow.tool.in_(sorted(gone.arguments_of)),
+            ToolCallRow.is_error,
+            *([] if gone.chats is None else [ToolCallRow.conversation_id.in_(sorted(gone.chats))]),
+        )
+        .order_by(ToolCallRow.id)
+        .with_for_update()
+    )
+    found: dict[uuid.UUID, dict[str, set[str]]] = {}
+    notes: dict[uuid.UUID, set[str]] = {}
+    for step in steps:
+        try:
+            args = json.loads(step.arguments_json)
+        except ValueError:
+            continue
+        words = set(gone.lost(args)) if isinstance(args, dict) else set()
+        if not words:
+            continue
+        found.setdefault(step.conversation_id, {})[step.call_id] = words
+        scrubbed = _scrub_arguments(step.arguments_json, gone, words)
+        step.arguments_json = scrubbed or step.arguments_json
+        if step.label:
+            notes.setdefault(step.conversation_id, set()).add(f"“{step.label}”")
+        step.label = None
+    changed = 0
+    for chat, calls in sorted(found.items()):
+        changed += await _lost_words(session, gone, chat, calls, notes.get(chat, set()), edited)
+    return changed
+
+
+async def _lost_words(
+    session: AsyncSession,
+    gone: Gone,
+    chat: uuid.UUID,
+    calls: dict[str, set[str]],
+    notes: set[str],
+    edited: dict[uuid.UUID, int],
+) -> int:
+    """The same in one chat's messages and cards. ``notes``: the steps as Enzo's note says them."""
+    changed = 0
+    replies = await session.scalars(
+        select(MessageRow)
+        .where(MessageRow.conversation_id == chat, MessageRow.role == "assistant")
+        .order_by(MessageRow.id)
+        .with_for_update()
+    )
+    for row in replies:
+        message = Message.model_validate(row.body)
+        parts: list[Part] = []
+        for part in message.parts:
+            if isinstance(part, ToolCall) and part.id in calls:
+                args = _scrub_arguments(part.arguments_json, gone, calls[part.id])
+                parts.append(
+                    part.model_copy(update={"arguments_json": args or part.arguments_json})
+                )
+            elif isinstance(part, TextPart):
+                said = part.text
+                for note in notes:
+                    said = said.replace(note, f"“{FORGOTTEN}”")
+                parts.append(part.model_copy(update={"text": said}))
+            else:
+                parts.append(part)
+        if tuple(parts) != message.parts:
+            _put(row, message, tuple(parts), edited)
+            changed += 1
+    cards = await session.scalars(
+        select(ApprovalRow)
+        .where(ApprovalRow.conversation_id == chat, ApprovalRow.call_id.in_(sorted(calls)))
+        .order_by(ApprovalRow.id)
+        .with_for_update()
+    )
+    for card in cards:
+        words = calls.get(card.call_id or "", set())
+        card.summary = _replaced(card.summary, words)
+        card.detail = _replaced(card.detail, words)
+        args = _scrub_arguments(json.dumps(card.arguments), gone, words)
+        card.arguments = json.loads(args) if args else card.arguments
+    return changed
 
 
 def _replaced(words: str | None, texts: set[str]) -> str | None:
