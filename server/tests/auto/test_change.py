@@ -108,7 +108,7 @@ async def test_a_job_the_first_model_cannot_do(store: Store, tmp_path: Path) -> 
     files = call("load_tools", toolboxes=["files"])
     write = [files, call("create_file", path="list.md", content="milk")]
     small = [*write, book(1), *said("It is full.", "KITE-58")]
-    rows = await changed(store, tmp_path, [book(2), *said("KITE-58")], small, UP, first=LOCAL)
+    rows = await changed(store, tmp_path, [book(2), *said("KITE\u201158")], small, UP, first=LOCAL)
     assert [(r.status, r.problem) for r in rows] == [("PASSED", "")] * 2
     assert rows[0].cards.count(NAME) == 1
     # No other model is there to help: it says so.
