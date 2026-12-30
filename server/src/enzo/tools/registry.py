@@ -143,6 +143,8 @@ ASKS_EVERY_TIME = "Enzo asks every time for this kind of action"
 AFTER_OUTSIDE_CONTENT = "Enzo read outside content in this chat"
 #: Why a step asks when Enzo was cut off in one like it (ADR 0116).
 AFTER_CUT_OFF = "Enzo was cut off while doing this before, so it may be done already"
+#: Why another go asks when an earlier step of the same kind may have been this one.
+AFTER_ANOTHER = "it may already have gone through"
 #: A shortened result's pointer to its whole text (``enzo.tools.stored.pointer``).
 _POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
 #: What outside content a chat read (``ToolRegistry.read_outside_content``).

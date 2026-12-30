@@ -29,7 +29,14 @@ from pydantic import BaseModel
 
 from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
-from enzo.agent.second_look import DO_IT_NOW, NO_ROUTE, ROUTES, answered, claims_unproved
+from enzo.agent.second_look import (
+    DO_IT_NOW,
+    NO_ROUTE,
+    ROUTES,
+    answered,
+    claims_unproved,
+    why_ask,
+)
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
@@ -48,6 +55,7 @@ from enzo.privacy.check import Verdict
 from enzo.steer import last_turn
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
+    AFTER_ANOTHER,
     AFTER_CUT_OFF,
     AFTER_OUTSIDE_CONTENT,
     MAY_HAVE_HAPPENED,
@@ -407,6 +415,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
                 override=ask.override,
                 affinity=ask.affinity,
                 budget_tokens=ask.budget_tokens,
+                fallback=turn.note is None,  # a look asks no other brain than the reply's
             ):
                 if isinstance(event, RoutedDone):
                     routed = event.routed
@@ -654,7 +663,8 @@ async def _ask_for(
     outside content (``outside``: what the chat read, ADR 0096, ADR 0104) always asks then,
     with no session rule. After content from the web, mail or an app, no session approval
     covers any call: a page could have asked for a step the user approved for other reasons.
-    A step like one that was cut off, and may be done already, always asks too (ADR 0116).
+    A step like one that was cut off, and may be done already, always asks too (ADR 0116),
+    and one that a second look led to may (ADR 0138).
     """
     tool = registry.get(call.name)
     outward = tool is not None and tool.outbound is not None and privacy is not None
@@ -667,16 +677,24 @@ async def _ask_for(
     steps = registry.steps_taken(call, history) if tool and tool.acts and outside else 0
     capped = steps > 0 and steps % STEP_CAP == 0
     unknown = tool is not None and not tool.reads and unknown_before(call, history)
+    looked = why_ask(call, history, registry, outside)
     session = None
     if tool is None or not (
-        tool.requires_approval or tool.prepare or outward or tainted or wrote or capped or unknown
+        tool.requires_approval
+        or tool.prepare
+        or outward
+        or tainted
+        or wrote
+        or capped
+        or unknown
+        or looked
     ):
         return _Gate(None, call)
     checked = registry.validate(call)
     if not isinstance(checked, ValidatedCall):
         return _Gate(None, call)
     args, detail, summary = checked.args, None, None
-    ask = tool.requires_approval or tainted or unknown
+    ask = tool.requires_approval or tainted or unknown or looked is not None
     sends: tuple[Outgoing, ...] = ()
     if tool.prepare is not None:
         try:
@@ -704,8 +722,7 @@ async def _ask_for(
     rule = session if isinstance(session, SessionRule) else None
     always = session.reason if isinstance(session, AlwaysAsks) else tool.always_asks
     # A session's yes is not a yes to a second go of what may already have been done.
-    again = "it may already have gone through"
-    own = own or (again if registry.may_be_done(call.name, history) else None)
+    own = own or looked or (AFTER_ANOTHER if registry.may_be_done(call.name, history) else None)
     if own is not None:  # or Enzo wrote it after outside content: only this yes counts
         rule, always = None, always or own
     if tainted or remote or unknown:  # text from outside may have asked for this, or it may be

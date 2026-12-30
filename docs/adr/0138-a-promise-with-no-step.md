@@ -32,12 +32,15 @@ So: go by the record of steps, ask the model to act, then for another route, and
    have gone out.
 3. **Two tries a turn,** unseen by the user and not kept in the chat. First: do it now. If the model says NOT DONE, or only
    looked something up and claims it again: go through every tool and toolbox and take another route.
-4. **A call runs like any other,** with its card, inside the turn's step limit. The reply after it is the result.
+4. **A call runs like any other,** with its card, inside the turn's step limit. The reply after it is the result. A step
+   that changes something shows its card first, also when it normally has none, if the chat holds outside content or an
+   earlier turn tried a step of that kind: it may not be the user's wish, or be done already.
 5. **No route left:** the model says in the chat's language what stands in the way and what would clear it, under its first
    reply. With no reason from it, Enzo says: "This isn't done. The AI model found no way to do it; a stronger one might."
-   Nobody is told to ask again. *These words wait for Atishay.*
+   Nobody is told to ask again.
 6. **Only a local model** (`BrainConfig.local`). The false replies were seen there only, and there a call costs no money. No
-   setting. A false promise by any other model still stands, as before.
+   setting. No other model is asked when it fails. A false promise by any other model still stands, as before: if the
+   `--own` run of `tests.second_look.check` finds one on ChatGPT, the tries go on there too.
 7. **A step that ran and failed is not handled here** but by the retries of failed calls, a change of its own. The two never
    act on the same reply, except after a call to a tool that does not exist or with wrong arguments.
 8. **Stop** ends a try at once. The reply stands, or the turn is stopped when the model had said that it is not true.

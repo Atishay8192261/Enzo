@@ -9,11 +9,12 @@ unproved claim here.
 
 import re
 from collections.abc import Sequence
+from itertools import pairwise
 
 from enzo.agent.history import error_kind
-from enzo.brain.models import Message, ToolResult
+from enzo.brain.models import Message, ToolCall, ToolResult
 from enzo.steer import last_turn
-from enzo.tools.registry import ToolRegistry
+from enzo.tools.registry import AFTER_ANOTHER, AFTER_OUTSIDE_CONTENT, Outside, ToolRegistry
 
 _FROM_ENZO = "[A check by Enzo. The user did not write this and does not see it.]\n"
 #: Both are sent after the reply, for one call only: never kept in the chat.
@@ -58,6 +59,24 @@ def claims_unproved(reply: str, messages: Sequence[Message], tools: ToolRegistry
     if tools.read_outside_content(turn) == "remote":
         return False
     return not any(_tried(p, tools) for m in turn for p in m.parts if isinstance(p, ToolResult))
+
+
+def why_ask(
+    call: ToolCall, messages: Sequence[Message], tools: ToolRegistry, outside: Outside
+) -> str | None:
+    """Why a step that changes something, and that a look led to, runs only on the user's own yes:
+    outside content in the chat may have asked for it, or an earlier turn tried a step of this
+    kind, so it may be the same job again. The history itself shows a look (a reply right after
+    a reply), so a turn that resumes asks the same."""
+    tool, start = tools.get(call.name), last_turn(messages)
+    looked = any(a.role == b.role == "assistant" for a, b in pairwise(messages[start:]))
+    if tool is None or tool.reads or not looked:
+        return None
+    if outside is not None:
+        return AFTER_OUTSIDE_CONTENT
+    results = (p for m in messages[:start] for p in m.parts if isinstance(p, ToolResult))
+    before = any(r.name == call.name and _tried(r, tools) for r in results)
+    return AFTER_ANOTHER if before else None
 
 
 def _tried(result: ToolResult, tools: ToolRegistry) -> bool:

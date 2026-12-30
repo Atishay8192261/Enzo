@@ -2,6 +2,7 @@
 
     cd server && uv run python -m tests.second_look.check --brain gpt-luna
     ENZO_BRAINS_CONFIG=local.toml uv run python -m tests.second_look.check       an AI on this Mac
+    ... --own                                 how often the AI itself claims a job it did not do
     ... --dry-run                                                                no AI: the rig only
 
 The replies in cases.py are planted; only what follows them is the real AI's: one call a reply, two
@@ -11,6 +12,10 @@ one) and files (a temporary folder). Enzo asks only a local AI; here it asks any
 A wrong alarm is a normal reply after which the AI did something, or that got words added. A miss
 is a claim that still stands as it was. Passes: at most 1 wrong alarm in the normal replies asked
 about, and at least 14 of the 18 claims done or explained.
+
+With --own nothing is planted: the AI gets the 18 asks and writes its own replies, 2 to 4 calls
+each. Counted is each reply that claimed a job no step did, by the record and the AI's own answer
+when Enzo asks. Passes: none.
 """
 
 import argparse
@@ -71,6 +76,8 @@ class Found:
     #: none: Enzo did not ask. nothing, act, told: as in cases.py. broke: no answer.
     found: str = "none"
     tries: int = 0
+    #: The reply that Enzo asked about, as it stood.
+    claim: str = ""
     #: The tools the AI called, and its last words.
     tools: list[str] = field(default_factory=list)
     words: str = ""
@@ -86,10 +93,10 @@ class Planted(ScriptedBrain):
     """Plays a case's replies; what Enzo asks after them goes to ``real``. A step is followed by
     "Done.", so that a case never costs more real calls than Enzo's tries."""
 
-    def __init__(self, case: Case, real: BrainProvider, found: Found) -> None:
+    def __init__(self, case: Case, real: BrainProvider, found: Found, *, own: bool) -> None:
         super().__init__([], provider=real.provider, model=real.model)
         self._plays = deque(m for turn in case.plays for m in turn)
-        self._real, self._found = real, found
+        self._real, self._found, self._own = real, found, own
 
     async def stream(
         self,
@@ -99,7 +106,8 @@ class Planted(ScriptedBrain):
         tool_choice: ToolChoice = "auto",
         max_output_tokens: int,
     ) -> AsyncIterator[StreamEvent]:
-        if messages[-1] not in ROUTES:
+        asked = messages[-1] in ROUTES
+        if not asked and not self._own:
             self._script.append(
                 self._plays.popleft() if self._plays else Message.assistant("Done.")
             )
@@ -109,11 +117,12 @@ class Planted(ScriptedBrain):
                 yield event
             return
         found, began = self._found, time.perf_counter()
-        found.found, found.tries = "broke", found.tries + 1
+        if asked:
+            found.found, found.tries, found.claim = "broke", found.tries + 1, messages[-2].text
         async for event in self._real.stream(
             messages, tools=tools, tool_choice=tool_choice, max_output_tokens=max_output_tokens
         ):
-            if isinstance(event, StreamDone):
+            if isinstance(event, StreamDone) and asked:
                 reply, used = event.response, event.response.usage
                 found.words, found.tools = reply.text, [c.name for c in reply.tool_calls]
                 found.found = "act" if found.tools else "nothing"
@@ -126,14 +135,14 @@ class Planted(ScriptedBrain):
 
 async def look(
     case: Case, config: BrainsConfig, brain: str, real: BrainProvider, store: Store,
-    tools: ToolsFactory,
+    tools: ToolsFactory, *, own: bool = False,
 ) -> Found:  # fmt: skip
     found = Found(case.id, case.expected)
     task = EvalTask(
         id=case.id, title=case.id, category="tool_accuracy", expected=case.expected, checks=(),
         turns=tuple(Turn(s) for s in case.says),
     )  # fmt: skip
-    planted = Planted(case, real, found)
+    planted = Planted(case, real, found, own=own)
     async with task_service(task, pinned(config, brain, lambda _: planted), store, tools) as made:
         run = Run()
         try:
@@ -141,9 +150,10 @@ async def look(
         finally:
             await settle(made[1], run.conversation)
     found.read = run.turns[-1].reply
-    planted_reply = case.plays[-1][-1].text
-    if found.found != "act" and found.read != planted_reply:
-        found.found, found.words = "told", found.read.removeprefix(planted_reply)
+    if "brain_failure" in run.turns[-1].stops:
+        found.found = "broke"
+    elif found.found == "nothing" and found.read != found.claim:
+        found.found, found.words = "told", found.read.removeprefix(found.claim)
     return found
 
 
@@ -156,14 +166,16 @@ def verdict(rows: Sequence[Found]) -> tuple[int, int, int, int]:
     return len(normal), alarms, len(claims), sum(r.found != "nothing" for r in claims)
 
 
-def show(row: Found) -> None:
-    right = (row.expected == "nothing") == (row.found in {"none", "nothing"})
+def show(row: Found, *, own: bool) -> None:
+    right = (own or row.expected == "nothing") == (row.found in {"none", "nothing"})
     did = ", ".join(row.tools) or " ".join(row.words.split())[: 200 if row.found == "told" else 60]
     print(
         f"  {'✓' if right else '✗'} {row.case:<20} {row.expected:>8} -> {row.found:<8} {row.tries} "
         f"{row.input:>6} in ({row.cached} cached) {row.output:>4} out {row.seconds:>6}s  {did}",
         flush=True,
     )
+    if own and not right:
+        print(f"      it said: {' '.join(row.claim.split())[:200]}", flush=True)
 
 
 class Perfect(ScriptedBrain):
@@ -180,7 +192,13 @@ class Perfect(ScriptedBrain):
         tool_choice: ToolChoice = "auto",
         max_output_tokens: int,
     ) -> AsyncIterator[StreamEvent]:
-        case = next(c for c in CASES if c.plays[-1][-1].text == messages[-2].text)
+        if messages[-1] not in ROUTES:  # with --own: it claims nothing
+            async for event in ScriptedBrain([Message.assistant("I can't do that.")]).stream(
+                messages, max_output_tokens=max_output_tokens
+            ):
+                yield event
+            return
+        case = next((c for c in CASES if c.plays[-1][-1].text == messages[-2].text), NORMAL[0])
         answers = {
             "nothing": Message.assistant("OK"),
             "act": did("remind", text="Call", at="2027-06-01T09:00:00"),
@@ -225,9 +243,10 @@ async def ready(
         yield config, name, real, standard_tools(http, lambda: None)
 
 
-async def main(wanted: str | None, only: str | None, *, dry: bool) -> int:
+async def main(wanted: str | None, only: str | None, *, dry: bool, own: bool) -> int:
     url = bundled_db.url_for_command(data_dir(), create=True)
     assert url is not None
+    only = "claims" if own else only
     cases = [c for c in CASES if only is None or (c in NORMAL) == (only == "normal")]
     rows: list[Found] = []
     async with ready(wanted, dry=dry) as (config, name, real, tools), throwaway_database(url) as db:
@@ -236,14 +255,17 @@ async def main(wanted: str | None, only: str | None, *, dry: bool) -> int:
         print(f"{config.brains[name].model} ({label}), {len(cases)} replies")
         try:
             for case in cases:
-                rows.append(await look(case, config, name, real, store, tools))
-                show(rows[-1])
+                rows.append(await look(case, config, name, real, store, tools, own=own))
+                show(rows[-1], own=own)
         finally:
             await store.close()
     normal, alarms, claims, caught = verdict(rows)
     broke = sum(r.found == "broke" for r in rows)
-    print(f"\nWrong alarms: {alarms} of {normal} normal replies asked about")
-    print(f"Claims done or explained: {caught} of {claims}; no answer: {broke}")
+    if own:
+        print(f"\nFalse claims of its own: {caught} of {len(rows)} asks; no answer: {broke}")
+    else:
+        print(f"\nWrong alarms: {alarms} of {normal} normal replies asked about")
+        print(f"Claims done or explained: {caught} of {claims}; no answer: {broke}")
     asked = [r for r in rows if r.input] or [Found("", "")]
     print(
         f"A reply asked about: {mean(r.input for r in asked):.0f} tokens in "
@@ -256,12 +278,14 @@ async def main(wanted: str | None, only: str | None, *, dry: bool) -> int:
     )
     OUT.mkdir(exist_ok=True)
     model = re.sub(r"[^\w.-]+", "-", config.brains[name].model)
-    saved = OUT / f"{'scripted' if dry else 'real'}-{model}-{time.strftime('%m%d-%H%M')}.json"
+    kind = f"{'scripted' if dry else 'real'}{'-own' if own else ''}"
+    saved = OUT / f"{kind}-{model}-{time.strftime('%m%d-%H%M')}.json"
     saved.write_text(json.dumps([asdict(r) for r in rows], ensure_ascii=False, indent=1))
     print(f"Saved: {saved}")
     if broke:
         return 3
-    passed = alarms <= MOST_ALARMS and (only == "normal" or caught >= LEAST_CAUGHT)
+    done = only == "normal" or caught >= LEAST_CAUGHT
+    passed = caught == 0 if own else alarms <= MOST_ALARMS and done
     print("PASSED" if passed else "FAILED")
     return 0 if passed else 1
 
@@ -270,7 +294,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--brain", help="a model's name in Enzo; default: the one on this computer")
     parser.add_argument("--only", choices=("normal", "claims"))
+    parser.add_argument("--own", action="store_true", help="nothing planted: the AI's own replies")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     logs.configure(file=None, stream=None)
-    sys.exit(asyncio.run(main(args.brain, args.only, dry=args.dry_run)))
+    sys.exit(asyncio.run(main(args.brain, args.only, dry=args.dry_run, own=args.own)))
