@@ -47,7 +47,8 @@
 8. **Delete forever (added Dec 2026):**
    - `DELETE /conversations/trash/{id}` deletes one chat in the trash for good (404 if it is not
      in the trash); `DELETE /conversations/trash` deletes every chat in it. Both answer
-     `{"chats": n}`. A chat that is not in the trash is never touched.
+     `{"chats": n}`. A chat that is not in the trash is never touched, nor one that got there after the press, while
+     a helper's last step was still running.
    - What goes: the chat's messages, steps, approvals, summaries and search rows (the foreign
      keys cascade), its long texts on disk (`context/<chat id>/`), the pictures no other chat
      shows (a picture that a scheduled task, a memory or anything else that stays names is kept),

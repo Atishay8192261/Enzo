@@ -15,7 +15,8 @@ Nothing stopped a long job, a helper or a repeating task from spending all night
 2. **The look comes before every call to a model in a turn.** Chats, helpers, repeating tasks, watches and workflow
    steps all run as turns, so there is one place.
 3. **It asks on a normal card,** written by code, never by a model: it shows in both apps, notifies, survives a restart
-   and reads as "waiting" on a helper or a task. All finished steps are saved before it.
+   and reads as "waiting" on a helper or a task. All finished steps are saved before it. Enzo keeps each question with
+   its figures: a model that makes the call itself is told there is no such tool, and a yes adds only what was kept, once.
 4. **A yes allows the same amount again, today only.** A no ends the turn with plain words and no call to a model. The
    next message asks anew.
 5. **Only money counts:** calls on the user's own keys, at published prices, since this computer's midnight.

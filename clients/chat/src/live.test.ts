@@ -207,6 +207,21 @@ describe("what waits can be changed (ADR 0117)", () => {
     await settle();
     expect(line.got).toEqual(["one", "b", "a"]);
   });
+
+  it("moves without putting off a message it had not heard of", async () => {
+    mine.type("one");
+    const [a, b] = [mine.type("a", { later: true }), mine.type("b", { later: true })];
+    await settle();
+    mine.type("no museums");
+    await settle();
+    await mine.live.reorder([b, a]); // as drawn before "no museums" was there
+    await settle();
+    expect(mine.waits).toEqual(["no museums", "b", "a"]);
+    line.step("Reading");
+    line.stepDone("Reading");
+    await settle();
+    expect(mine.chat).toContain("you+: no museums");
+  });
 });
 
 describe("another window (ADR 0117)", () => {

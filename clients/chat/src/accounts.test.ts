@@ -378,6 +378,82 @@ describe("GitHub accounts", () => {
     expect(result).toEqual({ ok: true, text: "Connected GitHub as octocat." });
   });
 
+  describe("in one click (ADR 0127)", () => {
+    const url = "http://127.0.0.1:8787/auth/github/gh1";
+    const choose = "https://github.com/apps/enzo-agent/installations/new";
+    const left = "Signed in to GitHub as octocat. One step left.";
+    const started = {
+      login_id: "gh1",
+      url,
+      verification_url: "",
+      user_code: "",
+      interval: 1,
+      expires_in: 1230,
+    };
+    type Status = {
+      status: "pending" | "connected" | "failed";
+      message: string | null;
+      install_url?: string | null;
+    };
+    const choosing: Status = { status: "pending", message: left, install_url: choose };
+
+    it("opens GitHub's page, says once that repositories are next, and never opens them twice", async () => {
+      const replies: Status[] = [
+        { status: "pending", message: null, install_url: null },
+        choosing,
+        choosing,
+        { status: "connected", message: "Signed in to GitHub as octocat.", install_url: null },
+      ];
+      const start = vi.fn(async () => started);
+      const opened: string[] = [];
+      const said: string[] = [];
+      const result = await signInWithGitHub(
+        { startGitHubSignIn: start, gitHubSignIn: async () => replies.shift() as Status },
+        {
+          open: (u) => void opened.push(u),
+          choosing: (message, u) => void said.push(`${message} ${u}`),
+          ...instant,
+        },
+      );
+      expect(start).toHaveBeenCalledWith(true);
+      expect(opened).toEqual([url]);
+      expect(said).toEqual([`${left} ${choose}`]);
+      expect(result).toEqual({ ok: true, text: "Signed in to GitHub as octocat." });
+    });
+
+    it("keeps the sign-in when the user leaves the repositories for later", async () => {
+      const stop = new AbortController();
+      const opened: string[] = [];
+      const result = await signInWithGitHub(
+        {
+          startGitHubSignIn: async () => started,
+          gitHubSignIn: async () => choosing,
+          cancelGitHubSignIn: async () => ({ ...choosing, status: "connected" }),
+        },
+        {
+          signal: stop.signal,
+          open: (u) => void opened.push(u),
+          choosing: () => stop.abort(),
+          ...instant,
+        },
+      );
+      expect(result).toEqual({ ok: true, text: left, repositoriesUrl: choose });
+      expect(opened).toEqual([url]);
+    });
+
+    it("asks for a code when the browser can't come back, and takes one when Enzo gives it", async () => {
+      const start = vi.fn(async () => GITHUB_STARTED);
+      const done = async (): Promise<Status> => ({ status: "connected", message: "In." });
+      const client = { startGitHubSignIn: start, gitHubSignIn: done };
+      await signInWithGitHub(client, { code: true, ...instant });
+      expect(start).toHaveBeenLastCalledWith(false);
+      const opened: string[] = [];
+      await signInWithGitHub(client, { open: (u) => void opened.push(u), ...instant });
+      expect(start).toHaveBeenLastCalledWith(true);
+      expect(opened).toEqual(["https://github.com/login/device"]);
+    });
+  });
+
   it("reports failed, expired, timed out or cancelled sign-in", async () => {
     const failed = await signInWithGitHub(
       {

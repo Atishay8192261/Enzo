@@ -291,36 +291,49 @@ export async function signInWithTavily(
 }
 
 export interface GitHubSignInOptions extends WaitOptions {
-  /** Display the code and verification link before any browser opens. */
+  /** Ask for a code to type: the user's browser is not on the computer running Enzo, or they chose it. */
+  code?: boolean;
+  /** Before any browser opens: `started.url` is GitHub's page (one click); without it, show the code. */
   waiting?(started: GitHubSignInStart): void | Promise<void>;
-  /** Open the verification page in the user's browser (optional: web lets the user choose). */
+  /** Open a page in the user's browser (optional: with a code, the web app lets the user choose). */
   open?(url: string): void | Promise<void>;
+  /** Signed in: the browser is on GitHub's page for choosing repositories now, at `url`. */
+  choosing?(message: string, url: string): void;
 }
 
 /**
- * Sign in with GitHub (device flow) from any surface: show the code and verification link first,
- * optionally open the browser, then poll until connected. Never throws.
+ * Sign in with GitHub from any surface. One click where GitHub can come back to Enzo (ADR 0127):
+ * open its page, then wait for the user to approve and choose repositories. Elsewhere: show the
+ * code first, then the page to type it on. Never throws.
  */
 export async function signInWithGitHub(
   client: Can<"startGitHubSignIn" | "gitHubSignIn", "cancelGitHubSignIn">,
   options: GitHubSignInOptions,
 ): Promise<SignInResult> {
   try {
-    const started = await client.startGitHubSignIn();
+    const started = await client.startGitHubSignIn(!options.code);
     await options.waiting?.(started);
     if (options.open) {
       try {
-        await options.open(started.verification_url);
+        await options.open(started.url ?? started.verification_url);
       } catch {
         // No browser could be opened: the visible link still works.
       }
     }
     const { login_id, interval, expires_in } = started;
+    let told = false;
     const waited = await waitForSignIn(
       {
         who: "GitHub",
         again: "Start again: /login github",
-        look: () => client.gitHubSignIn(login_id),
+        look: async () => {
+          const attempt = await client.gitHubSignIn(login_id);
+          if (attempt.status === "pending" && attempt.install_url && !told) {
+            told = true;
+            options.choosing?.(attempt.message ?? "Signed in with GitHub.", attempt.install_url);
+          }
+          return attempt;
+        },
         cancel: async () => client.cancelGitHubSignIn?.(login_id),
         waitFirst: true,
       },
@@ -335,7 +348,8 @@ export async function signInWithGitHub(
     const repositories = waited.attempt.install_url;
     if (!repositories) return { ok: true, text };
     try {
-      await options.open?.(repositories);
+      // In one click the browser was there already.
+      if (!started.url) await options.open?.(repositories);
     } catch {
       // No browser could be opened: the visible link still works.
     }

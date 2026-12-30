@@ -1,6 +1,6 @@
 # GitHub connector: setup and operations
 
-Spec §8.2 asks for this document before the connector is used. Design: ADR 0012, ADR 0073, ADR 0113. Issue #2.
+Spec §8.2 asks for this document before the connector is used. Design: ADR 0012, ADR 0073, ADR 0113, ADR 0127. Issue #2.
 
 ## What Enzo can do on GitHub
 
@@ -18,10 +18,15 @@ Spec §8.2 asks for this document before the connector is used. Design: ADR 0012
 
 ### Sign in with Enzo's GitHub App (from 0.4.2)
 
-1. **Accounts → GitHub → Continue with GitHub**, or `/login github`. Copy the code, paste it on GitHub's page, approve.
+1. **Accounts → GitHub → Continue with GitHub**, or `/login github`. GitHub's page opens: approve.
    GitHub's pages call Enzo's app **Enzo Personal Agent**.
 2. Choose the repositories Enzo may use, on the page that follows (**Choose repositories** in Accounts opens it again).
-   In an organization, an owner may have to approve it.
+   In an organization, an owner may have to approve it. Then the tab is back in Enzo.
+
+**With a code instead.** GitHub can only come back to a browser on the computer running Enzo, on port 8787 or 8788.
+Over SSH, from another device or on another port, Enzo shows a code: copy it, type it on GitHub's page, approve, and
+choose the repositories. You can ask for it any time: `/login github code`, or **Use a code instead** while Enzo waits.
+On port 8788, GitHub's last page may not open. Close it: the choice counts.
 
 Enzo reaches only those repositories, and can't create new ones with this sign-in. For that, connect a token (Option B)
 that has **Administration: read and write**. If Enzo says it was not given a repository, add it on the same page.
@@ -112,6 +117,7 @@ check it. Show diffs and logs only when asked, or on an approval card.
 | `/check github` | Refreshes an expiring OAuth token if due, then calls `GET /user`. "The key works" / "Connected to GitHub as …", or the reason it failed |
 | Token or OAuth grant rejected / revoked (401, `bad_refresh_token`) | Stops all GitHub actions, clears revoked OAuth tokens, and says to reconnect with `/login github` |
 | A permission is missing (403 "Resource not accessible by personal access token") | Says which permission to add to the token (e.g. Commit statuses: read); nothing stops |
+| This copy of Enzo can't renew the sign-in (it has no client secret, or GitHub replaced it) | Keeps the sign-in and says to run `enzo update`, or to sign in with a code |
 | Rate limited | Stops all GitHub actions for 15 minutes. Nothing is retried; it reports what was done |
 | GitHub's MCP server unreachable at startup | The gateway starts without GitHub tools and logs `connector unavailable` |
 | A merge or branch delete cannot be checked | Nothing is asked and nothing runs; the brain is told why |

@@ -269,3 +269,39 @@ async def test_a_step_that_keeps_going_leaves_the_chat_in_the_trash_until_it_end
         assert (await c.delete(f"/conversations/trash/{chat}")).status_code == 200
     assert finished == ["slow_step"]
     assert await _says(store, "zircon-42") == []
+
+
+async def test_only_the_chats_in_the_trash_at_the_press_go_and_only_if_still_there(
+    store: Store,
+) -> None:
+    """While Empty trash waits for a helper's step, one chat is moved to the trash and one is
+    taken back out: nobody said yes to deleting either."""
+    gate, began = _fresh()
+    r = rig(
+        store,
+        {
+            WORK: [calls(call("slow_step", "s1")), Message.assistant("Report.")],
+            "compare": [
+                delegate("d1", "Read pages", f"{WORK} {BRIEF}"),
+                Message.assistant("On it."),
+            ],
+        },
+    )
+    r.service.registry.register(slow_step)
+    chat, late, back = [await store.create_conversation() for _ in range(3)]
+    await drain(await r.service.send(chat, "Read and compare"))
+    await asyncio.wait_for(began.wait(), 5)
+    await store.move_to_trash(chat)
+    await store.move_to_trash(back)
+    async with client(r) as c:
+        emptying = asyncio.create_task(c.delete("/conversations/trash"))
+        await asyncio.sleep(0.3)
+        assert not emptying.done()
+        await store.move_to_trash(late)
+        await store.restore(back)
+        gate.set()
+        done = await asyncio.wait_for(emptying, 10)
+    assert done.json() == {"chats": 1}
+    assert await store.conversation(chat) is None
+    assert await store.trashed_ids() == [late]
+    assert await store.conversation(back) is not None

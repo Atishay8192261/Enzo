@@ -44,7 +44,7 @@ from enzo.brain.toolcall import ValidatedCall
 from enzo.compaction import Compacted, ContextOverflowError, ContextWindow, Fit
 from enzo.context import brain_var, outside_var
 from enzo.privacy.check import Verdict
-from enzo.spending_limit import GO_ON, STOPPED, SpendingLimit, said_no
+from enzo.spending_limit import STOPPED, SpendingLimit
 from enzo.steer import last_turn
 from enzo.tools.focus import focused, loaded_toolboxes, offered_specs, with_references
 from enzo.tools.registry import (
@@ -330,7 +330,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - one turn from its ask to its end
 async def _at_limit(limit: SpendingLimit, turn: _Turn) -> TurnDone | bool:
     """Past today's spending limit (ADR 0125): the turn's end after the user's no; True when the
     question to them was put as the next call; False while the limit holds."""
-    if said_no(turn.messages[-1]):
+    if limit.said_no(turn.messages[-1]):
         turn.messages.append(Message.assistant(STOPPED))
         return turn.done("final_answer", STOPPED)
     question = await limit.ask()
@@ -342,7 +342,8 @@ async def _at_limit(limit: SpendingLimit, turn: _Turn) -> TurnDone | bool:
 def _with_question(
     offered: ToolRegistry, limit: SpendingLimit | None, unanswered: Sequence[ToolCall]
 ) -> ToolRegistry:
-    if limit is None or all(c.name != GO_ON for c in unanswered):
+    # Only for a question Enzo put, which is always alone: a model's own call never gets the tool.
+    if limit is None or not all(limit.put(c) for c in unanswered):
         return offered
     return offered.offering([*offered.all(), limit.tool])
 

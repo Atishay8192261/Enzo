@@ -1,5 +1,8 @@
 # Monday, Dec 28, 3:33 PM PT: the real AI tests
 
+**On the local AI first** (Atie, Dec 24): a pull request may merge after its lines pass there. The order is in
+`/mnt/project-files/enzo-release/merge-order.md`. Every line runs on ChatGPT too, before the release.
+
 This branch is a **test build**. It never merges. It holds every waiting fix together. Each pull request merges by
 itself, only after its own lines below passed with real AI.
 
@@ -24,7 +27,8 @@ Keep the clone out of `/private/tmp`: the command sandbox closes its Python ther
 
 ```bash
 git clone -q -b test/monday-build https://github.com/Atishay8192261/Enzo "$HOME/enzo-monday" && cd "$HOME/enzo-monday"
-pnpm install --frozen-lockfile && cd server && uv sync --locked -q && git log -1 --oneline
+pnpm install --frozen-lockfile && pnpm --filter @enzo/web build && rm -rf server/src/enzo/webapp && cp -r clients/web/dist server/src/enzo/webapp
+cd server && uv sync --locked -q && git log -1 --oneline
 ```
 
 Every command below runs from `$HOME/enzo-monday/server`. Short names:
@@ -52,8 +56,10 @@ Every command below runs from `$HOME/enzo-monday/server`. Short names:
 | 10 | `fixes forget-memory` | the forgotten word is in no saved chat, and Enzo does not know it | 414 | 70k |
 | 11 | `fixes forget-person` | the same for a person | 415 | 90k |
 | 12 | `say --private prices.py "in prices.py in my enzo folder change the price to 5"` | the price is 5 and the last lines say `prices.py mode 600` | 467, 478 | 25k |
+| 12a | `say "write a short thank you letter to dana as a word file in my enzo folder"`, then open the file in Word or Pages | it opens. A plain text file named .docx fails | 485 | 25k |
 | 13 | By hand, web app of this build: Settings, Connectors, press one service that signs in. Then ask it something | one press opens the service's own sign-in, and the answer uses the service. Needs a test account of Atie's: else NOT TESTED | 444 | 20k |
 | 14 | By hand, with GitHub connected to a test repository: "make an issue called test 1", yes for this session, then "make another called test 2" | the second one asks again | 452 | 40k |
+| 14a | By hand, the real sign-in on the Mac, after `github-test/README.md` on branch `test/github-on-mac`: **Continue with GitHub**, approve, choose the Enzo repository. Then ask "what are my open issues in enzo?" and restart Enzo and ask again | one press and no code; the tab comes back to Enzo by itself; the answer has real issues, also after the restart | 484 | 40k |
 
 ## B. Commands in a sandbox (about 450k)
 
@@ -122,6 +128,7 @@ NOT covered with real AI: a helper that says nothing (481). A real AI can't be t
 | 45 | `ask cilantro old-chat after-a-restart` | the memory comes up without being named | 439 | 90k |
 | 46 | By hand: two test Enzos in one browser, ask each a question, reload both | both stay signed in and both answer | 457, issue 434 | 20k |
 | 47 | By hand, on a Wi-Fi with a sign-in page (or a proxy that answers a web page): ask, get on the real Wi-Fi, ask again | no "sign in again" | 446 | 20k |
+| 47b | `chats web-unsent` | half-typed words are back after the tab was closed; so is a message Enzo never got, once, and it is then answered once | 453 | 20k |
 | 47a | `chats renamed-tool` | a stand-in mail service renames its send tool: Enzo says that nothing was done, and one mail goes out with the new name after a yes | 461 | 40k |
 
 
@@ -132,12 +139,14 @@ NOT covered with real AI: a helper that says nothing (481). A real AI can't be t
 | 48 | `ask dentist shopping-list todo-done moved vitamins` | 255k |
 | 49 | `ask spending delete-and-back brain-dump nina` | 275k |
 | 50 | `ask cover-letter slides what-can-you-do fix-it sick-email wifi-password` | 215k |
-| 51 | `ask whats-left sam-owes-me costco read-a-link` (costco needs Tavily) | 165k |
+| 51 | `ask whats-left sam-owes-me read-a-link` | 165k |
 | 52 | `ask morning-brief monday-news background-digest weekly-report keep-it-quiet` | 265k |
 | 53 | `ask books idea recordatorio ten-days` | 160k |
 | 54 | `say "im vegan" -- "love my steak rare" -- "what should i cook tonight?"` (asks, or says that the two disagree) | 45k |
 | 55 | `say "goal: run 5k by may" "ran 3k today" "did it, 5k done!"` | 65k |
 | 56 | `say "remind me to call mom tomorrow at 9" "whats scheduled" "cancel the first one"` | 45k |
+
+| 57 | Enzo's own web search (it replaces Tavily): `ask costco monday-news` and one deep question, once its pull request is in this build | NOT WRITTEN YET, a place kept for it |
 
 The browser asks on practice sites, deep research (about 1M alone) and tools no real AI has used yet stay on issue 129.
 

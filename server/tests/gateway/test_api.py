@@ -332,6 +332,7 @@ class Gated(ScriptedBrain):
     def __init__(self) -> None:
         super().__init__([Message.assistant("finally")] * 2)
         self.release = asyncio.Event()
+        self.asked = asyncio.Event()
 
     async def stream(
         self,
@@ -341,6 +342,7 @@ class Gated(ScriptedBrain):
         tool_choice: ToolChoice = "auto",
         max_output_tokens: int,
     ) -> AsyncIterator[StreamEvent]:
+        self.asked.set()
         await self.release.wait()
         async for event in super().stream(
             messages, tools=tools, tool_choice=tool_choice, max_output_tokens=max_output_tokens
@@ -354,6 +356,7 @@ async def test_a_message_sent_while_enzo_replies_waits_its_turn(store: Store) ->
     async with client(svc) as c:
         cid = await new_conversation(c)
         first = await svc.send(uuid.UUID(cid), "one")
+        await brain.asked.wait()  # before that, both would go as one (ADR 0060)
         second = asyncio.create_task(c.post(f"/conversations/{cid}/turns", json={"message": "two"}))
         await asyncio.sleep(0.2)
         assert not second.done()

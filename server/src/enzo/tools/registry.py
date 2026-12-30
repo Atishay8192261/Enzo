@@ -61,10 +61,11 @@ type FailureKind = Literal[
 type Handler[P: BaseModel, R: BaseModel] = Callable[[P], Awaitable[R]]
 
 
+#: Said when a change was sent and its answer got lost. A second go then always asks.
+MAY_BE_DONE = "It may have gone through"
 #: Said of a step cut short that changes something: it may have sent or saved it already.
 MAY_HAVE_HAPPENED = (
-    "It may have gone through all the same: say that it is not known, and do not do it again "
-    "without checking or asking."
+    f"{MAY_BE_DONE}: check before trying again, and do not say that it worked or that it failed."
 )
 
 
