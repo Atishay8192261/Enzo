@@ -238,6 +238,12 @@ def covered_by(nodes: Sequence[Node], node: Node, x: float, y: float) -> Node | 
     return top if top and top.role == "menu item" and top.key != node.key else None
 
 
+def menu_items(nodes: Sequence[Node]) -> list[str]:
+    """What the open menus offer. Part of what a key or typed text is checked against: every step
+    of a reply is checked before the first one runs, and that one may open a menu."""
+    return [n.name for n in nodes if n.role == "menu item"]
+
+
 def menu_key_risk(combo: Combo, nodes: Sequence[Node]) -> str | None:
     """Enter and Space press the marked item of an open menu, and an app does not always say
     which one is marked: they ask when one of the items would."""

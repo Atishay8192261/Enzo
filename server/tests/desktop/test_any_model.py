@@ -330,3 +330,26 @@ async def test_typing_while_a_menu_is_open_asks_as_the_space_key_does(
     await started_task(desktops)
     _, ready = await prepared(desktops, "computer_type", ref="c2", text=text)
     assert ready.ask is asks
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("computer_type", {"ref": "c1", "text": "Dear Ana, hi"}),
+        ("computer_press", {"keys": "enter"}),
+    ],
+)
+async def test_a_menu_that_a_step_before_it_opened_stops_the_typing(
+    fake: FakeDesktop, desktops: Desktops, name: str, args: dict[str, Any]
+) -> None:
+    """The steps of one reply are all checked before the first one runs."""
+    app = fake.front()
+    app.elements = [Shown("text field", "Search mail", Rect(150, 240, 300, 30), search=True)]
+    app.elements[0].editable = name == "computer_type"
+    app.focus = 0
+    await started_task(desktops)
+    tool, ready = await prepared(desktops, name, **args)
+    assert not ready.ask
+    app.elements.append(Shown("menu item", "Delete Message", Rect(600, 20, 200, 40)))
+    with pytest.raises(DesktopError, match="changed"):
+        await tool.handler(ready.args)
