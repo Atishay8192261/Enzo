@@ -160,6 +160,15 @@ async def test_a_chat_on_auto_stays_local_after_its_first_job_went_up(
     assert rig.router.plan("streaming", affinity=copy.routes_as).primary == "mac"
 
 
+def test_a_chat_stays_with_its_company_when_only_the_stronger_model_answered() -> None:
+    firm = {n: one(n, provider="firm") for n in ("blind", "sees")}
+    config = BrainsConfig.model_validate({"brains": {**firm, "gpt": one("gpt")}})
+    router = Router(config, available=lambda _: True)
+    for chat in map(str, range(20)):  # a new chat may start with either
+        plan = router.plan("streaming", affinity=routes_as(chat, "blind", "firm"))
+        assert plan.primary in firm
+
+
 async def test_a_yes_taken_back_holds_for_a_job_that_waits(store: Store, tmp_path: Path) -> None:
     mac = [fails(), fails(), fails(), SAY("I could not.")]
     rig = Rig(store, tmp_path, said=True, mac=mac, gpt=[calls("send_email", value="x")])

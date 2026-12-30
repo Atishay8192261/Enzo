@@ -197,11 +197,6 @@ def companies_of(affinity: str | None) -> list[str]:
     return [c for c in (affinity or "").partition("@")[2].split(",") if c]
 
 
-def _company(affinity: str | None) -> str:
-    """The one that answered last, which Auto goes on with; "" before a reply."""
-    return next(iter(companies_of(affinity)), "")
-
-
 def classify(config: BrainsConfig, messages: Sequence[Message]) -> tuple[TaskKind, str]:
     """The task of a turn, from explicit rules and no model call (spec §1.3.3), with the reason.
 
@@ -327,7 +322,7 @@ class Router:
         else:
             tier: Tier = override if override in TIERS else self._config.tier_of(task)
             first = self._config.routing.made_for.get(task, ()) if override is None else ()
-            company = _company(affinity)
+            company = self._company(affinity)
             among = self._reach(affinity)
             find = partial(self._candidates, tier, order, first=first, stays=company, among=among)
             candidates = find(vision=vision)
@@ -400,9 +395,16 @@ class Router:
     def _leaves(self, sees: str, stays: str, affinity: str | None) -> bool:
         """Going to ``sees`` for an old image would take the chat from the company that has it,
         which can go on with ``stays``."""
-        company = _company(affinity)
+        company = self._company(affinity)
         brains = self._config.brains
         return brains[sees].provider_name != company == brains[stays].provider_name
+
+    def _company(self, affinity: str | None) -> str:
+        """The one that has the chat, which Auto goes on with; "" before a reply. The chat may name
+        a model of it instead: the one that a stronger one stood in for."""
+        name = next(iter(companies_of(affinity)), "")
+        brain = self._config.brains.get(name)
+        return brain.provider_name if brain else name
 
     def _providers(self, affinity: str | None) -> list[str]:
         """Connected providers. A chat that one has answered goes on with it, however many are
@@ -412,7 +414,7 @@ class Router:
         )
         if not names or affinity is None:
             return names
-        chat, company = affinity.partition("@")[0], _company(affinity)
+        chat, company = affinity.partition("@")[0], self._company(affinity)
         return sorted(
             names, key=lambda n: (n != company, hashlib.sha256(f"{chat} {n}".encode()).digest())
         )
