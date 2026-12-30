@@ -70,6 +70,7 @@ _VERBS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"cancel (my |your |the )?(order|subscription|membership|account|booking|plan)|"
             r"close (my |your )?account|deactivate|uninstall|unfollow|revoke|disconnect|wipe|"
             r"block (this |the )?(user|person|contact|number|account|sender)|empty (the )?trash|"
+            r"(move to|put in|empty) (the )?(recycle )?bin|"
             r"(factory )?reset (all|everything|settings|data|account|device|to factory)|"
             r"factory reset|mark as spam|"
             r"leave (the |this )?(group|channel|chat|team|conversation|server|meeting)|"
