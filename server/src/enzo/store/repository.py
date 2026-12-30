@@ -101,7 +101,7 @@ class ConversationInfo:
     @property
     def routes_as(self) -> str:
         """What the router keeps this chat with one provider by (ADR 0010)."""
-        return routes_as(self.affinity or str(self.id), self.company)
+        return routes_as(self.home or str(self.id), self.company)
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,7 +520,7 @@ class Store:
                 kind=old.kind,
                 title=base if base.endswith(FORK_MARK) else f"{base}{FORK_MARK}",
                 brain=old.brain,
-                affinity=(await _home(session, old))[0],
+                affinity=routes_as(*await _home(session, old)),
                 temporary=old.temporary,  # a fork of a temporary chat is temporary too
             )
             session.add(new)
@@ -1467,11 +1467,13 @@ async def _company(session: AsyncSession, chat: uuid.UUID | None) -> str | None:
 
 async def _home(session: AsyncSession, chat: Conversation) -> tuple[str, str | None]:
     """The chat whose company ``chat`` goes on with, and that company: its own once it has a
-    reply, before that the one a fork or a helper's chat was made from."""
+    reply, before that the one a fork or a helper's chat was made from. A fork also has the
+    company's name, for when that chat is deleted."""
     company = await _company(session, chat.id)
     if company is not None or chat.affinity is None:
         return str(chat.id), company
-    return chat.affinity, await _company(session, uuid.UUID(chat.affinity))
+    home, _, then = chat.affinity.partition("@")
+    return home, await _company(session, uuid.UUID(home)) or then or None
 
 
 def _rule(request: ApprovalRequest) -> dict[str, str] | None:
