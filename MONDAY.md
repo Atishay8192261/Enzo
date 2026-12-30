@@ -6,15 +6,16 @@
 This branch is a **test build**. It never merges. It holds every waiting fix together. Each pull request merges by
 itself, only after its own lines below passed with real AI.
 
-**Built new on main `6dcf3707`, Dec 29.** Lines 1 to 4, 6, 10, 11 and 25 to 41 are done: passed and in main. Lines 5, 7, 8 and 9
+**Built new on main `3d927675`, Dec 29 (478 and 504 are in main since).** Lines 1 to 4, 6, 10, 11 and 25 to 41 are done: passed and in main. Lines 5, 7, 8 and 9
 are in main too, after a local AI: each still owes its ChatGPT run before the release.
 
-- **In here, with security's OK:** 453, 479, 481, 478, 485, 504, 452, 440, 444, 446, 474, 480, 482 (as joined on
-  `test/482-on-queue`), 484, 493, 494, 497, 498 (line 43, was 475), 499 (line 47a, was 461), 500, 501.
-- **Missing, still changing:** 437, 502, 505, 506. With 437 goes 469: skip part B, its lines need both.
+- **In here, with security's OK:** 453, 479, 481, 485, 452, 440, 444, 446, 474, 480, 482 (as joined on
+  `test/482-on-queue`), 484, 493, 494, 497, 498 (line 43, was 475), 499 (line 47a, was 461), 500, 501,
+  502, 505, 506.
+- **Missing, still changing:** 437. With it goes 469: skip part B, its lines need both.
 - **Missing, waits for its own test on the Mac:** Enzo's own web search (486, 488, 489, 490) and 495, on `test/own-web`.
 - **Left out, can wait:** 439 (line 45), 456, 457 (line 46).
-- 497, 500, 501 and 504 have no line here: their real AI asks are in their own descriptions.
+- 497, 500, 501, 502, 505 and 506 have no line here: their real AI asks are in their own descriptions.
 
 **State: NOT TESTED with real AI as one build.** Some fixes passed alone on ChatGPT: see issue 129 and each pull request.
 The checks on this branch ran with a scripted AI. They prove nothing about how a real AI uses Enzo.
@@ -164,11 +165,13 @@ The browser asks on practice sites, deep research (about 1M alone) and tools no 
 
 The order that clashes least, and how each clash was settled here:
 
-- **481, 453, 479, 478, 485, 504, 452, 440, 444, 474, 480, 498, 499, 500, 501** go on in this order with no clash.
+- **481, 453, 479, 485, 452, 440, 444, 474, 480, 498, 499, 500, 501** go on in this order with no clash.
 - **482 (`test/482-on-queue`) after 481:** in `tests/subagents/test_helpers.py` keep 481's new test.
 - **446 after 484:** only import lines in `accounts/github.py`: keep both, as security approved.
 - **493 after 453:** in `clients/web/src/App.tsx`, 493's `Accounts` line and 453's `SignedIn` that forgets unsent words.
 - **494, then 497:** no clash.
+- **502 after 481:** two import lines in `tests/subagents/test_helpers.py`: keep both.
+- **505, 506 after 479:** one comment in `agent/loop.py`, on `run_turn`: keep either.
 - **482 and 470:** `finished()` waits for the chat's tasks, not only its running turn, and the helpers' chats go to `deleted()`.
 
 Clean up: `rm -rf "$HOME/enzo-monday"`
