@@ -16,6 +16,7 @@ import contextvars
 import dataclasses
 import logging
 import uuid
+from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
@@ -37,7 +38,7 @@ from enzo.schedule.notify import HELPER_TITLE, WAITING_TITLE, Notify, silent
 from enzo.schedule.tasks import first_line
 from enzo.subagents.store import Closed, Helper, HelperStore, NoticeKind
 from enzo.tools.fence import fence
-from enzo.tools.registry import ASKED_WORDS, LIMITS_WORDS, plain_words
+from enzo.tools.registry import ASKED_WORDS, LIMITS_WORDS, STEP_CAP, plain_words
 
 log = logging.getLogger("enzo.subagents")
 
@@ -72,6 +73,13 @@ READ_NOTE = (
 #: Model replies a reading helper may take, and how long its chat waits for it.
 READ_STEPS = 14
 READ_WAIT_S = 8 * 60.0
+#: What the main model hears when its readers have followed ``STEP_CAP`` links.
+ENOUGH_READ = (
+    "Not run: what you had read followed many links from page to page. Search with web_search for "
+    "what is still missing, or finish with what you have."
+)
+#: Turns whose readers' links are remembered.
+MAX_TURNS = 200
 #: What a workflow step's brain is told about its situation (ADR 0032).
 STEP_NOTE = (
     "This chat is one step of a workflow Enzo runs: do exactly the work above, with only the "
@@ -144,6 +152,8 @@ class Subagents:
         self._starting = asyncio.Lock()
         #: Set when a helper that a turn waits for has closed.
         self._waited: dict[int, asyncio.Event] = {}
+        #: Links that the readers of one turn followed from page to page: they share one limit.
+        self._linked: Counter[str | None] = Counter()
         self._listeners: list[HelperListener] = []
         service.planner = self
         service.add_hook(self)
@@ -252,7 +262,9 @@ class Subagents:
     async def read(self, parent: uuid.UUID, *, title: str, task: str, tools: Sequence[str]) -> Read:
         """A lighter model reads for the turn that calls this, which waits for the report (ADR
         0134). It gets its brief and ``tools``, and nothing else."""
-        name = plain_words(title, 60)
+        name, asks = plain_words(title, 60), turn_var.get()
+        if "read_page" in tools and self._linked[asks] >= STEP_CAP:
+            raise HelperRefusedError(ENOUGH_READ)
         async with self._starting:
             if self._closing or await self.store.working() >= self._max:
                 msg = "No helper is free now: read it yourself."
@@ -288,6 +300,10 @@ class Subagents:
         finally:
             self._waited.pop(helper.id, None)
         closed = await self.store.get(helper.id) or helper
+        read = await self.service.store.history(chat)
+        self._linked[asks] += self.service.registry.links_followed(None, read)
+        while len(self._linked) > MAX_TURNS:
+            del self._linked[next(iter(self._linked))]
         return Read(closed, await self.opened(closed))
 
     async def start_step(  # noqa: PLR0913 - one step's settings, all keyword-only

@@ -633,11 +633,11 @@ class ToolRegistry:
                 ahead += self._acts(earlier.name)
         return ran + ahead
 
-    def links_followed(self, call: ToolCall, messages: Sequence[Message]) -> int:
+    def links_followed(self, call: ToolCall | None, messages: Sequence[Message]) -> int:
         """How many pages Enzo opened before ``call`` that only another page or a mail named: not
         the user, and no search. Which of its links Enzo follows tells a site something, a little.
         Counted since the user last wrote: a helper's report starts no new count. 0 when ``call``
-        opens no such page itself."""
+        opens no such page itself. ``call`` None: all of them (a reader that has ended)."""
         start = max(
             (i for i in turn_starts(messages) if not _reports_back(messages[i])), default=-1
         )
@@ -649,13 +649,13 @@ class ToolRegistry:
                 if isinstance(part, ToolResult) and not _ran(part):
                     left.add(part.call_id)
             for earlier in message.tool_calls:
-                if message is turn[-1] and earlier.id == call.id:
+                if call is not None and message is turn[-1] and earlier.id == call.id:
                     break
                 if earlier.id not in left:
                     opened += self._reads_page(earlier)
             if message.role == "assistant":
                 left.clear()
-        if len(opened) < STEP_CAP:
+        if call is not None and len(opened) < STEP_CAP:
             return 0
         hits = {f for m in messages for p in m.parts if isinstance(p, ToolResult)
                 and p.name == "web_search" for text in self._whole(p)
@@ -666,7 +666,9 @@ class ToolRegistry:
             sent = exact(address)
             return sent not in hits and not any(_named(sent, m) for m in users)
 
-        return sum(map(followed, opened)) if any(map(followed, self._reads_page(call))) else 0
+        if call is not None and not any(map(followed, self._reads_page(call))):
+            return 0
+        return sum(map(followed, opened))
 
     def _reads_page(self, call: ToolCall) -> Sequence[str]:
         """The addresses ``call`` reads, when its tool opens an address only to read it."""
