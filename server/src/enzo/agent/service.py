@@ -17,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from enzo import disk
 from enzo.about import About
 from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.delivery import Delivery
@@ -966,7 +967,9 @@ class ConversationService:
                 queue.put_nowait(event)
         except Exception as exc:  # report, never leave the client hanging
             log.exception("turn.failed", extra={"ms": round((time.perf_counter() - began) * 1000)})
-            queue.put_nowait(TurnFailed(f"{type(exc).__name__}: {exc}"))
+            queue.put_nowait(
+                TurnFailed(disk.FULL if disk.is_full(exc) else f"{type(exc).__name__}: {exc}")
+            )
             await self._settle_failed(info.id)
             raise
         finally:
@@ -1063,6 +1066,7 @@ class ConversationService:
     ) -> None:
         """Save what is new since this turn's last save. ``running``: the turn goes on."""
         marked, used = saved.marked, saved.recalled
+        new = len(messages) - saved.messages
         await self.store.save_turn(
             conversation_id,
             messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
@@ -1079,6 +1083,10 @@ class ConversationService:
         )
         saved.messages, saved.calls, saved.tools = len(messages), len(calls), len(tools)
         saved.compactions, saved.marked, saved.recalled = len(compactions), None, None
+        if self.memory is not None:  # a memory forgotten while this turn ran leaves its save
+            await self.memory.tidy(conversation_id, new)
+        if self.people is not None:  # and so does a person or fact forgotten meanwhile
+            await self.people.tidy(conversation_id, new)
         if self.index is not None and not running:  # searchable once it is whole
             self.index.wake()
 

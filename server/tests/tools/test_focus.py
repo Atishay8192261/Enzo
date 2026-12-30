@@ -96,6 +96,21 @@ async def test_a_connector_not_connected_says_how_to_sign_in() -> None:
     assert "No toolbox called github" not in said
 
 
+def test_the_catalog_names_the_accounts_not_connected_and_how_to_connect_them() -> None:
+    """Unnamed, a real AI asked to email someone opened the computer's own Mail app instead and
+    never said that Gmail was not connected."""
+    (catalog,) = [s.description for s in focused(boxed(), []).specs() if s.name == LOAD_TOOLS]
+    (google,) = [line for line in catalog.splitlines() if line.startswith("- google: ")]
+    assert "Gmail, Google Calendar" in google
+    assert google.endswith("(Google is not connected: run /login google)")
+    assert "(GitHub is not connected: run /login github)" in catalog
+
+    connected = ToolRegistry([*in_toolbox("google", [t.send_email]), t.step])
+    (catalog,) = [s.description for s in focused(connected, []).specs() if s.name == LOAD_TOOLS]
+    assert "Google is not connected" not in catalog
+    assert catalog.count("- google: ") == 1
+
+
 async def test_a_saved_connector_that_cannot_be_used_says_why_issue_233() -> None:
     registry = boxed()
     registry.unusable["github"] = "Saved, but set ENZO_GITHUB_CLIENT_ID: /login github token"
@@ -104,6 +119,7 @@ async def test_a_saved_connector_that_cannot_be_used_says_why_issue_233() -> Non
     (catalog,) = [s.description for s in view.specs() if s.name == LOAD_TOOLS]
     assert "- github: GitHub: repositories, issues" in catalog
     assert "(cannot load now)" in catalog
+    assert catalog.count("- github: ") == 1  # saved: never also "not connected"
     outcome = await view.execute(load("github"))
     assert outcome.status == "failed"
     said = json.loads(outcome.result.content)["message"]
