@@ -27,7 +27,7 @@ import shlex
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from textwrap import shorten
@@ -725,20 +725,12 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
                 del chunks[: len(chunks) - MAX_OUTPUT_CHARS * 4]
 
     reader = asyncio.create_task(read())
-    watching = asyncio.create_task(took_too_much(proc.pid, job["mark"], space.top))
-    # Not proc.wait(): CPython's waits for the end of the output too, which a program that left
-    # the group could hold open (macOS).
-    done = asyncio.create_task(exited.wait())
     try:
-        await asyncio.wait({done, watching}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
-        timed_out = not done.done() and not watching.done()
+        too_much = took_too_much(proc.pid, job["mark"], space.top)
+        timed_out, stopped = await _over(exited, too_much, timeout_s)
     finally:  # also when the turn was stopped: nothing it started keeps running
-        too_much = watching.done() and not done.done()
-        watching.cancel()
-        done.cancel()
         lifeline.close()
         await asyncio.shield(_ended(transport, proc, exited, reader, Path(job["own"])))
-    stopped = watching.result() if too_much else None
     code = proc.returncode
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
@@ -765,6 +757,24 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
         stopped=stopped,
         took_ms=round((time.perf_counter() - started) * 1000, 1),
     )
+
+
+async def _over(
+    exited: asyncio.Event, too_much: Coroutine[Any, Any, str], timeout_s: float
+) -> tuple[bool, str | None]:
+    """Waits until the command ended, or has to: whether its time ran out, or why else."""
+    watching = asyncio.create_task(too_much)
+    # Not proc.wait(): CPython's waits for the end of the output too, which a program that left
+    # the group could hold open (macOS).
+    done = asyncio.create_task(exited.wait())
+    try:
+        await asyncio.wait({done, watching}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+        if done.done():
+            return False, None
+        return (False, watching.result()) if watching.done() else (True, None)
+    finally:
+        watching.cancel()
+        done.cancel()
 
 
 async def _ended(
