@@ -45,7 +45,8 @@ asks for `*.env` by default), and a folder boundary (OpenCode `external_director
      terminal prompt: a repository's config cannot run programs on a read. A commit card shows the
      message, the files' status and the full diff; it commits exactly those files (`add` then
      `commit -- files`), pinned to HEAD and the files' bytes.
-   - **No push**: there is no push step, and `run_in_project` refuses a command that pushes with git.
+   - **No push**: there is no push step, and `run_in_project` refuses a command that pushes with git. (Amended by ADR 0132 #4:
+     the refusal names `run_command`, which asks every time.)
 4. **Playbook** `fix-code` (ADR 0039): look first, reproduce with the tests, smallest change, run the
    tests again; its check section asks for tests seen passing, the diff holding only the intended
    change, and saying what was and was not verified.
