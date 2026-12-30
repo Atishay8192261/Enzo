@@ -27,9 +27,9 @@ from enzo import logs
 from enzo.accounts.chatgpt import host_id
 from enzo.agent.loop import TurnDone, TurnOutcome, run_turn
 from enzo.brain.config import BrainConfig, load_config
+from enzo.brain.errors import ProviderConnectionError
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.fake import ScriptedBrain
-from enzo.brain.errors import ProviderConnectionError
 from enzo.brain.models import (
     Capabilities,
     Message,
