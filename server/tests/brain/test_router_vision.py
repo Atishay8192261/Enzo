@@ -49,9 +49,11 @@ def test_an_image_routes_only_to_brains_that_can_see() -> None:
     assert {r.plan("hard", affinity=c).primary for c in "abcdefgh"} == {"seer", "blind"}
 
 
-def test_a_pinned_brain_that_cannot_see_says_so_and_names_one_that_can() -> None:
+def test_a_pinned_brain_that_cannot_see_says_so_and_what_to_do() -> None:
     r = router({}, cfg())
-    with pytest.raises(CantSeeImagesError, match=r"m-blind can't see images.*/model.*seer"):
+    with pytest.raises(
+        CantSeeImagesError, match=r"^m-blind can't see images\. Pick a model that can"
+    ):
         r.plan("hard", override="blind", vision=True)
 
 

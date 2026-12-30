@@ -2,6 +2,7 @@
 decides whether a company gets it, by picking another model."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -12,8 +13,10 @@ from enzo.brain import Message, ProviderConnectionError, ProviderServerError
 from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.provider import BrainProvider
-from enzo.brain.router import LocalAwayError, Router, routes_as
-from enzo.schedule.bus import Bus
+from enzo.brain.router import CantSeeImagesError, LocalAwayError, Router, routes_as
+from enzo.context import conversation_var
+from enzo.schedule import Bus, FinishedTasks, Schedule
+from enzo.schedule.tasks import TaskRunner
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents
 from tests.agent import tools as t
@@ -155,3 +158,87 @@ async def test_a_company_that_is_down_is_told_as_before(store: Store) -> None:
     chat = await store.create_conversation(brain="gpt")
     text = (await say(svc, chat, "hi")).outcome.text
     assert text.startswith("I could not get an answer: ")
+
+
+def test_a_strength_the_user_picks_is_no_yes_to_a_company() -> None:
+    """The company's stronger model got the whole chat while the local one was there."""
+    brains = {
+        "gpt": one("gpt", tier="powerful"), "grok": one("grok", "https://api.x.ai/v1"),
+        "mac": one("mac", MAC),
+    }  # fmt: skip
+    every = Router(
+        BrainsConfig.model_validate({"brains": brains}), build=never, available=lambda _c: True
+    )
+    assert every.plan("streaming", override="powerful", affinity="c@mac").primary == "mac"
+    assert every.plan("streaming", override="powerful", affinity="c@grok").primary == "gpt"
+
+
+@pytest.mark.parametrize("after", ["gpt", None, "balanced"])
+async def test_the_company_the_user_picks_is_the_only_one_that_gets_the_chat(
+    store: Store, after: str | None
+) -> None:
+    """It did not answer, at once or later in the chat, and another company got the chat."""
+    busy = ProviderServerError("busy", provider="gpt", model="gpt")
+    gpt, grok = ScriptedBrain([busy, Message.assistant("Yes."), busy, busy]), ScriptedBrain([])
+    mac = ScriptedBrain([Message.assistant("Noted."), Message.assistant("Here.")])
+    connected = {"gpt", "grok", "mac"}
+    svc = ConversationService(
+        store, router({"gpt": gpt, "grok": grok, "mac": mac}, connected), t.registry()
+    )
+    chat = await store.create_conversation(brain="mac")
+    await say(svc, chat, "only for you")
+    await store.set_brain(chat, "gpt")
+    assert (await say(svc, chat, "go on")).outcome.text == "Here."  # its own local model may
+    assert (await say(svc, chat, "go on")).outcome.text == "Yes."
+    fork = await store.fork(chat)
+    connected.remove("mac")
+    for each in (chat, fork):
+        await store.set_brain(each, after)
+        assert (await say(svc, each, "go on")).outcome.stop == "brain_failure"
+    assert grok.calls == []
+
+
+def test_a_photo_goes_to_the_local_model_that_sees() -> None:
+    """In one of two chats it was refused, because a company was asked first."""
+    vision = {"v": {"max_edge": 1024, "patch": 32, "max_patches": 1024, "source": "t"}}
+    brains = {"gpt": one("gpt", vision="v"), "mac": one("mac", MAC)}
+    seeing = brains | {"attic": one("attic", ATTIC, vision="v")}
+    for each, primary in ((seeing, "attic"), (brains, None)):
+        config = BrainsConfig.model_validate({"brains": each, "vision": vision})
+        some = Router(config, build=never, available=lambda _c: True)
+        for n in range(20):
+            chat = routes_as(f"c{n}", "mac")
+            if primary:
+                assert some.plan("streaming", affinity=chat, vision=True).primary == primary
+            else:
+                with pytest.raises(CantSeeImagesError, match=r"^mac can't see images\. "):
+                    some.plan("streaming", affinity=chat, vision=True)
+
+
+def test_a_name_that_a_local_model_shares_with_a_company_is_no_yes() -> None:
+    brains = {"gpt": one("gpt", provider="openai"), "mac": one("mac", MAC, provider="openai")}
+    both = Router(
+        BrainsConfig.model_validate({"brains": brains}), build=never, available=lambda _c: True
+    )
+    assert both.plan("streaming", affinity="c@openai").primary == "mac"
+    assert both.plan("streaming", override="gpt", affinity="c@openai").primary == "gpt"
+
+
+async def test_work_that_a_chat_asked_for_starts_with_its_local_model(store: Store) -> None:
+    """A task has a chat of its own, which went to whichever company its id chose."""
+    mac = ScriptedBrain([Message.assistant("Noted.")])
+    svc = ConversationService(store, router({"mac": mac}, {"gpt", "mac"}), t.registry())
+    chat = await store.create_conversation(brain="mac")
+    schedule = Schedule(store.engine)
+    token = conversation_var.set(str(chat))
+    try:
+        job = await schedule.schedule_task(
+            "look at it", at=datetime.now(UTC) + timedelta(days=1), timezone="UTC"
+        )
+    finally:
+        conversation_var.reset(token)
+    await say(svc, chat, "only for you")
+    tasks = TaskRunner(schedule, svc, Bus(), FinishedTasks())
+    task = await store.conversation(await tasks._chat_for(job))
+    assert task is not None
+    assert task.routes_as == routes_as(str(chat), "mac")

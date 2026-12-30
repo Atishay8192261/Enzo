@@ -16,6 +16,7 @@ from typing import Any
 
 from enzo.agent.loop import TurnDone
 from enzo.agent.service import ConversationService, TurnFailed, TurnInProgressError, TurnMeta
+from enzo.context import current_conversation
 from enzo.panels.store import Every, Panel, PanelRefusedError, Panels
 from enzo.schedule.bus import Bus, Event
 from enzo.schedule.recurrence import local_zone
@@ -103,7 +104,9 @@ class PanelRunner:
     async def make(self, title: str, icon: str, prompt: str, every: Every, timezone: str) -> Panel:
         """A new preview, filled once. It is not scheduled: that waits for the user's yes."""
         made = await self.panels.create(title, icon, prompt, every)
-        chat = await self._service.store.create_conversation(title=made.title)
+        chat = await self._service.store.create_conversation(
+            title=made.title, asked_in=current_conversation()
+        )
         await self.panels.set_chat(made.id, chat)
         # In a task of its own: a run sets its chat in the context and must not change the caller's.
         await self._spawn(self.run(made.id, timezone))
