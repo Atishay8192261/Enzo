@@ -559,6 +559,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         timeout_s=30,
         untrusted_output=True,
         activity=lambda _a: "Reading the page",
+        reads=True,
     )
     async def browser_read(args: ReadParams) -> PageView:
         s = session()
@@ -606,6 +607,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         timeout_s=30,
         untrusted_output=True,
         activity=lambda _a: "Looking at the page",
+        reads=True,
     )
     async def browser_screenshot(_args: NoParams) -> Screenshot:
         s = session()
@@ -700,6 +702,7 @@ def _sign_in_steps(session: Callable[[], Session], logins: LoginVault) -> list[T
         timeout_s=30,
         untrusted_output=True,  # a site and a username are the user's words, fenced like a page
         activity=lambda _a: "Looking for saved logins",
+        reads=True,
     )
     async def browser_logins(_args: NoParams) -> SavedLogins:
         found = logins.for_site(origin_of(session().page.url))

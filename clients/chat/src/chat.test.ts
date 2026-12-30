@@ -429,6 +429,15 @@ describe("chat reducer", () => {
     expect(stepLine(s.items[0] as ChatItem)).toBe("Opening shop.example · stopped");
   });
 
+  it("a step a crash cut off reads as stopped, never as failed or done (ADR 0116)", () => {
+    const running = reduce(ready, { type: "event", event: started("c1", "Send email to Sam") });
+    const s = reduce(running, {
+      type: "event",
+      event: finished("c1", "Send email to Sam", "unknown"),
+    });
+    expect(s.items[0]).toMatchObject({ role: "step", status: "stopped" });
+  });
+
   it("shows which app Enzo is using on the computer until the task ends (ADR 0035)", () => {
     let s = reduce(ready, { type: "user_sent", text: "write to Bob" });
     s = reduce(s, { type: "event", event: { type: "computer", app: "Mail" } });
