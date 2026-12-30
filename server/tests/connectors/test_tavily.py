@@ -163,8 +163,7 @@ async def test_one_click_connects_and_web_search_uses_the_account(
     async with running(state) as url:
         accounts = accounts_on(tmp_path, url)
         async with gateway(database_url, accounts) as c:
-            before = await row(c)
-            assert (before["connected"], before["methods"]) == (False, ["tavily", "api_key"])
+            assert "tavily" not in await listed(c)  # no screen offers it any more (ADR 0130)
             started = (await c.post("/connections/tavily/sign-in")).json()
             login = started["login_id"]
             assert started["url"] == f"{BASE}/auth/tavily/{login}"
@@ -200,7 +199,7 @@ async def test_one_click_connects_and_web_search_uses_the_account(
 
             out = (await c.delete("/connections/tavily")).json()
             assert (out["method"], out["remote_sign_out"]) == ("tavily", "not_confirmed")
-            assert (await row(c))["connected"] is False
+            assert "tavily" not in await listed(c)  # signed out: gone from the screens too
             _, plain = await web_search(accounts)
             assert plain == ["keyless"]  # and search still works, without an account
 
@@ -209,6 +208,10 @@ async def test_one_click_connects_and_web_search_uses_the_account(
         t in (tmp_path / "connections.json").read_text()
         for t in (*state.oauth.access, *state.oauth.refresh)
     )
+
+
+async def listed(c: httpx2.AsyncClient) -> list[str]:
+    return [r["provider"] for r in (await c.get("/connections")).json()]
 
 
 async def row(c: httpx2.AsyncClient) -> dict[str, Any]:
@@ -258,7 +261,7 @@ async def test_a_cancelled_or_unknown_return_connects_nothing(
             )
             assert page.status_code == 400
             assert "cancelled" in page.text
-            assert (await row(c))["connected"] is False
+            assert "tavily" not in await listed(c)
             assert (await c.get("/connections/tavily/sign-in/nope")).status_code == 404
 
 
@@ -272,7 +275,7 @@ async def test_cancelling_ends_the_sign_in_in_enzo_too(database_url: str, tmp_pa
             assert (out.status_code, out.json()["status"]) == (200, "failed")
             page = await c.get("/auth/tavily/callback", params=await consent(away))
             assert page.status_code == 400
-            assert (await row(c))["connected"] is False
+            assert "tavily" not in await listed(c)
 
 
 async def test_tavily_out_of_reach_is_said_plainly(database_url: str, tmp_path: Path) -> None:
@@ -309,13 +312,13 @@ async def test_due_tokens_are_renewed_and_the_new_ones_kept(tmp_path: Path) -> N
         assert kept in state.oauth.refresh
 
 
-async def test_an_ended_sign_in_says_how_to_sign_in_again(tmp_path: Path) -> None:
+async def test_an_ended_sign_in_says_how_to_go_on_without_it(tmp_path: Path) -> None:
     state = Tavily(OAuth(refuse_refresh=True))
     async with running(state) as url:
         accounts = accounts_on(tmp_path, url)
         await signed_in(accounts)
         state.oauth.revoke()
-        with pytest.raises(WebToolError, match="sign in again with /login tavily"):
+        with pytest.raises(WebToolError, match="run /logout tavily, and search goes on"):
             await web_search(accounts)
         await signed_in(accounts)  # signing in again starts clean, with no pause left over
         found, _ = await web_search(accounts)

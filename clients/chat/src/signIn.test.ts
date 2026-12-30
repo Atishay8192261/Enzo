@@ -1,11 +1,6 @@
 import { GatewayError, GatewayUnreachableError } from "@enzo/sdk";
 import { describe, expect, it, vi } from "vitest";
-import {
-  signInWithChatGPT,
-  signInWithGitHub,
-  signInWithGoogle,
-  signInWithTavily,
-} from "./accounts.ts";
+import { signInWithChatGPT, signInWithGitHub, signInWithGoogle } from "./accounts.ts";
 import { signInToConnector } from "./chat.ts";
 
 const pending = { status: "pending" as const, message: null };
@@ -47,18 +42,6 @@ const WAYS: Way[] = [
           startGoogleSignIn: async () => ({ ...started, needs_client: false, message: null }),
           googleSignIn: look,
           cancelGoogleSignIn: cancel,
-        },
-        { ...options, open },
-      ),
-  },
-  {
-    name: "Tavily",
-    run: (look, cancel, options, open) =>
-      signInWithTavily(
-        {
-          startTavilySignIn: async () => started,
-          tavilySignIn: look,
-          cancelTavilySignIn: cancel,
         },
         { ...options, open },
       ),
