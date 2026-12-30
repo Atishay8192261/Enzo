@@ -305,3 +305,16 @@ async def test_only_the_chats_in_the_trash_at_the_press_go_and_only_if_still_the
     assert await store.conversation(chat) is None
     assert await store.trashed_ids() == [late]
     assert await store.conversation(back) is not None
+
+
+async def test_a_delete_waits_until_how_the_turn_ended_is_written_down(store: Store) -> None:
+    """The chat is free a moment before its end is saved: a delete in between would find the
+    helper's report still on its way (ADR 0116)."""
+    service = rig(store, {}).helpers.service
+    chat, saved = await store.create_conversation(), asyncio.Event()
+    ending = asyncio.create_task(saved.wait())
+    service._turns[ending] = chat  # type: ignore[index]
+    free, over = not service.running(chat), await service.finished(chat, 0.05)
+    saved.set()
+    assert (free, over) == (True, False)
+    assert await service.finished(chat, 1)
