@@ -264,6 +264,8 @@ class Attempt:
     task: asyncio.Task[None] | None = None
     #: The tokens are being kept (``keep``), or were.
     saving: bool = False
+    #: Added when it ended well, with no Add to press (ADR 0120).
+    added: bool = False
     #: Run once signed in, before the attempt says so (keep the tokens); a CustomError fails it.
     keep: Callable[["Attempt"], Awaitable[None]] | None = None
 

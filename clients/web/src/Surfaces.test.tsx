@@ -30,6 +30,7 @@ import type {
   AgentEvent,
   Card,
   ChatSummary,
+  Connector,
   Conversation,
   FeedItem,
   FoundFile,
@@ -2511,21 +2512,26 @@ describe("Connectors", () => {
       detail: null,
       tools: [],
     };
-    const preview = {
+    const notion = {
+      ...linear,
       name: "notion",
       label: "Notion",
-      tools: [{ name: "search", title: "Search pages.", changes: false }],
+      where: "https://mcp.notion.com/mcp",
+      tools: [
+        { name: "search", title: "Search pages.", changes: false },
+        { name: "create", title: "Create a page.", changes: true },
+      ],
     };
+    let saved: Connector[] = [linear];
     const startConnectorSignIn = vi.fn(async () => ({ login_id: "l1", url: "http://x/auth" }));
-    const connectorSignIn = vi.fn(async () => ({
-      status: "connected" as const,
-      message: null,
-      preview,
-    }));
-    const addConnector = vi.fn(async () => ({ ...linear, name: "notion", label: "Notion" }));
+    const connectorSignIn = vi.fn(async () => {
+      saved = [linear, notion];
+      return { status: "connected" as const, message: null, preview: null, added: notion };
+    });
+    const addConnector = vi.fn();
     const panel = await openSettings(
       client({
-        connectors: vi.fn(async () => [linear]),
+        connectors: vi.fn(async () => saved),
         startConnectorSignIn,
         connectorSignIn,
         addConnector,
@@ -2549,20 +2555,16 @@ describe("Connectors", () => {
     expect(tab.opener).toBeNull();
     await waitFor(() => expect(tab.location.href).toBe("http://x/auth")); // no link to copy
     open.mockRestore();
-    expect(startConnectorSignIn).toHaveBeenCalledWith({
-      name: "notion",
-      url: "https://mcp.notion.com/mcp",
-      sign_in: true,
-    });
-    // The same preview as typing it in: nothing is saved until Add.
-    fireEvent.click(await within(panel).findByRole("button", { name: "Add Notion" }));
-    await waitFor(() =>
-      expect(addConnector).toHaveBeenCalledWith(
-        { name: "notion", url: "https://mcp.notion.com/mcp", sign_in: true, login_id: "l1" },
-        null,
-        ["search"],
-      ),
+    expect(startConnectorSignIn).toHaveBeenCalledWith(
+      { name: "notion", url: "https://mcp.notion.com/mcp", sign_in: true },
+      { add: true },
     );
+    // Nothing more to press: it is there, and says what it may do (ADR 0120).
+    await within(panel).findByText(
+      "Connected Notion: 2 tools. Anything that changes something asks you first.",
+    );
+    expect(await within(panel).findByRole("button", { name: "Remove Notion" })).toBeTruthy();
+    expect(addConnector).not.toHaveBeenCalled();
   });
 
   it("offers one click to sign in again when a sign-in ended", async () => {
