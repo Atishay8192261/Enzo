@@ -60,6 +60,13 @@ by itself. What the code looks like today:
    request: the words run alone, and the note tells the brain the pictures are no longer available. Only ids are kept in
    memory, never image bytes.
 
+8. **On the web, a button in place of the command** (2026-12-30). A reply that needs an account ended on "run /login google" in
+   every app; typed on the web, that went to the brain as a message. The `done` event now names the account (`connect`), and
+   the web shows the command as the words on its button ("Press Connect Google") with that button under the latest reply
+   (`withoutLogin`, `ConnectHere`). The terminal is unchanged. A turn that called no tool may give the hint in its reply:
+   the list of tools already tells the brain which account is missing. After a tool ran, a reply's words still arm nothing:
+   they may be a page's or a mail's.
+
 ## Not built
 
 - **Persisting a request across a restart.** See decision 2.

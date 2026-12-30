@@ -8,6 +8,7 @@ import {
   type ChatClient,
   type ChatItem,
   type ChatsClient,
+  CONNECT_WORDS,
   type ConnectorsClient,
   type ContextClient,
   type ConversationMemory,
@@ -43,6 +44,7 @@ import {
   uncheckedWords,
   useChat,
   userText,
+  withoutLogin,
 } from "@enzo/chat";
 import type {
   DeliveredFile,
@@ -1048,6 +1050,28 @@ export function App({
       onOther={() => openSettings("Accounts")}
     />
   );
+  /** Under the latest reply that could not go on without an account: its button, never a command. */
+  const connectButton = (to: NonNullable<ReturnType<typeof withoutLogin>["connect"]>) => (
+    <div className="chat-welcome-step">
+      {to === "chatgpt" ? (
+        connectModel
+      ) : to === "accounts" ? (
+        <button type="button" className="pill-step needs" onClick={() => openSettings("Accounts")}>
+          Open Accounts
+        </button>
+      ) : (
+        <ConnectHere
+          client={client}
+          to={to}
+          className="pill-step needs"
+          onChange={accountsChanged}
+          onGoogleSetup={openGoogleSetup}
+        >
+          {CONNECT_WORDS[to]}
+        </ConnectHere>
+      )}
+    </div>
+  );
   const lastUser = state.items.findLastIndex((x) => x.role === "user");
   // "Read": Enzo has started on the user's latest message.
   const read =
@@ -1109,23 +1133,29 @@ export function App({
         </li>
       );
     }
+    const said = withoutLogin(item.text);
+    const connect = i === state.items.length - 1 ? (said.connect ?? item.connect) : undefined;
     if (item.role === "assistant")
       return (
         <li key={key} className="assistant" data-side="left">
-          <ReplyBody text={item.text} onMenu={setMenu} onOpen={setReader} />
+          <ReplyBody text={said.text} onMenu={setMenu} onOpen={setReader} />
+          {connect && connectButton(connect)}
           <div className="extras">{extras(item)}</div>
         </li>
       );
     return (
       <li key={key} className={item.role} data-side="left">
-        <Bubble side="left" text={item.text} onMenu={setMenu}>
+        <Bubble side="left" text={said.text} onMenu={setMenu}>
           {item.failure === "not_connected" ? (
             <>
               No model account is connected yet.
               <span className="chat-welcome-step">{connectModel}</span>
             </>
           ) : (
-            item.text
+            <>
+              {said.text}
+              {connect && connectButton(connect)}
+            </>
           )}
           {extras(item)}
         </Bubble>

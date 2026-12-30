@@ -196,6 +196,22 @@ async def test_the_request_runs_again_once_after_the_matching_sign_in(make: Any)
     assert not h.service.running(chat)
 
 
+async def test_a_reply_that_asks_for_the_sign_in_with_no_step_waits_for_it_too(make: Any) -> None:
+    """The list of tools says the account is missing, so a brain may answer without a call."""
+    h: Harness = make(
+        Message.assistant("Google isn't connected: `/login google`, then I can look."),
+        call("gmail_search_threads"),
+        Message.assistant("3 unread"),
+    )
+    chat = await h.chat()
+    await h.say(chat, ASKED)
+    h.account.google = True
+
+    await h.resume.signed_in("google")
+
+    assert await h.users(chat) == [("user", ASKED), ("signin", ASKED)]
+
+
 async def test_a_second_sign_in_does_not_run_it_again(make: Any) -> None:
     h: Harness = make(*hint_turn(), call("gmail_search_threads", "c2"), Message.assistant("ok"))
     chat = await h.chat()

@@ -255,8 +255,7 @@ class Brief:
                 stale.append(
                     (
                         days,
-                        f"{shown(g.title)}: no progress for {days} days "
-                        "(close it with /goals if it is done)",
+                        f"{shown(g.title)}: no progress for {days} days (tell Enzo if it is done)",
                     )
                 )
         lines = [line for _, line in sorted(stale, key=lambda s: -s[0])]  # the longest first

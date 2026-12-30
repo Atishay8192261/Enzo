@@ -61,7 +61,7 @@ def phone_routes(auth: params.Depends) -> APIRouter:
     async def test(request: Request) -> TestOut:
         phone = _phone(request)
         if not phone.state().on:
-            raise HTTPException(409, "Phone pings are off: turn them on first (/phone on).")
+            raise HTTPException(409, "Phone pings are off: turn them on first.")
         return TestOut(sent=await phone.test())
 
     return router

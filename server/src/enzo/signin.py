@@ -56,11 +56,16 @@ class Pending:
 
 def hint_of(outcome: TurnOutcome) -> str | None:
     """The provider a finished turn ended on a sign-in hint for: its last tool call failed with
-    ``/login <provider>`` and it then answered. None for any other end."""
-    if outcome.stop != "final_answer" or not outcome.tool_outcomes:
+    ``/login <provider>`` and it then answered. A turn with no tool call at all may say so itself:
+    the brain is told in its list of tools which account is missing. After a tool ran, words are
+    no hint: they may be a page's or a mail's. None for any other end."""
+    if outcome.stop != "final_answer":
         return None
-    last = outcome.tool_outcomes[-1]
-    found = HINT.search(last.result.content) if last.status != "ok" else None
+    if not outcome.tool_outcomes:
+        found = HINT.search(outcome.text)
+    else:
+        last = outcome.tool_outcomes[-1]
+        found = HINT.search(last.result.content) if last.status != "ok" else None
     return found.group(1) if found else None
 
 

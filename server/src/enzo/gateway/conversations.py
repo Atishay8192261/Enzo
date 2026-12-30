@@ -53,6 +53,7 @@ from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
+from enzo.signin import hint_of
 from enzo.steer import joined
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.store.turns import MAX_WAITING, LineFullError, NotTheSameMessageError
@@ -905,6 +906,8 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 "brain": answered.brain if answered else None,
                 "model": answered.model if answered else None,
                 "failure": o.failure,
+                # The account to sign in to before it can do this: a button on the web (ADR 0088).
+                "connect": hint_of(o),
                 # A ChatGPT plan paid for (part of) this reply: apps say so instead of a price.
                 "plan": any(c.billing == "plan" for c in o.brain_calls),
                 # Tokens, models and time behind the reply (#49).
