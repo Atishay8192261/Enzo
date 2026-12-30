@@ -142,7 +142,7 @@ def load_tool(
     lines += [
         f"- {box}: {TOOLBOXES[box]} ({how})"
         for box, how in NOT_CONNECTED.items()
-        if box not in catalog and box not in why
+        if box not in known and box not in why
     ]
     description = (
         "Load more of Enzo's tools. Only the core ones are offered at first; the rest come in "
