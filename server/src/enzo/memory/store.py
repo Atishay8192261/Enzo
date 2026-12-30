@@ -25,7 +25,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -704,6 +704,13 @@ def gone_memories(
     """Where deleted memories' words can be in a saved chat: their recall lines, the memory
     tools' results and ``remember``'s own arguments (ADR 0007)."""
     starts = tuple(memory_line_start(i) for i in ids)
+    known = {same_key(t) for t in texts}
+
+    def lost(args: dict[str, Any]) -> list[str]:
+        if same_key(str(args.get("text", ""))) not in known:
+            return []
+        return [str(args[k]) for k in ("text", "about") if args.get(k)]
+
     return Gone(
         heading=MEMORY_HEADING,
         marks=[s.removeprefix("- ") for s in starts],
@@ -714,6 +721,7 @@ def gone_memories(
         card=lambda args: args.get("id") in set(ids),
         texts=texts,
         chats=chats,
+        lost=lost if texts else None,
     )
 
 

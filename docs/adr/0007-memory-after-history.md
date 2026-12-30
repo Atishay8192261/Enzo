@@ -47,6 +47,10 @@ for `/forget`, the web's Delete, the brain's `forget` and a line removed from Me
 - The memory tools' results (`remember`, `search_memory`, `forget`), `remember`'s arguments, the
   step ledger's label and the approval card lose the words too: they become `[forgotten]`, and
   every call keeps its result. `forget`'s own result never says the words.
+- A step that kept a memory and lost its answer (Enzo was cut off, or it was too slow, ADR 0116)
+  has a result that names no memory. Such a failed step is matched by its own words, so they go
+  from its arguments, label and card too, and from Enzo's note that it was cut off. For a person,
+  the step has to be about them and hold a deleted detail: a name alone can be someone else's.
 - A turn that runs while a memory is deleted saves after the delete: after each save, Enzo checks
   under the memory lock (held only for that check, never during a model call) whether that save
   names a memory that is gone, and takes it out. Two deletes at once take turns (an advisory
