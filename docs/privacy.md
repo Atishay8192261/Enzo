@@ -1,6 +1,6 @@
 # Enzo privacy policy
 
-Last updated: 23 December 2026.
+Last updated: 30 December 2026.
 
 Enzo is a personal AI agent that runs on your own computer (or on a machine you own and deploy it to). This policy
 says what Enzo does with your information, including the data it reads from your Google Account when you connect
@@ -39,6 +39,14 @@ your own facts "always in mind", and "Not always" there stops it for one.
 
 What you give Enzo (what you type, upload or let it read) is yours to decide. Enzo does not scan your pictures or
 files for private details before using them.
+
+## When Enzo searches the web
+
+Enzo sends the words of a search to the public sites that fit it: Wikipedia and Wikidata, GDELT (world news), Hacker News
+(its search is run by Algolia), Stack Overflow, GitHub and arXiv. For news it also reads Deutsche Welle's news feed, which
+gets none of your words. When the chat runs on ChatGPT or Claude, that company's
+own web search gets the words too. If the words hold a private detail Enzo knows about you, it asks you first. Like any
+site you visit, these sites and the pages Enzo reads see your internet address.
 
 ## Google user data
 

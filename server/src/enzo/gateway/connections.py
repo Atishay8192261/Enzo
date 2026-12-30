@@ -112,7 +112,7 @@ class CheckOut(BaseModel):
 SERVICES = {
     "tavily": Service(
         name="tavily",
-        purpose="optional: raises web search limits (search works without it)",
+        purpose="no longer used: Enzo searches the web itself",
         tools=("web_search",),
         env_var="TAVILY_API_KEY",
         check=check_tavily_key,
