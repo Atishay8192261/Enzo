@@ -89,6 +89,11 @@ ACCOUNTS_NOTE = (
 BEFORE_UPDATES = "before-updates"
 #: How many of those stay: the one just made and the one before it.
 KEEP_BEFORE_UPDATES = 2
+#: Where the daily ones go, and how many stay (ADR 0124).
+AUTOMATIC = "automatic"
+KEEP_AUTOMATIC = 3
+#: Those together may take at most this share of the free room: nobody asked for them.
+AUTOMATIC_SHARE = 0.1
 #: Room left free beyond what the backup needs, so it never fills the drive.
 SPARE = 50 * 1024 * 1024
 
@@ -183,9 +188,16 @@ def before_updates_folder() -> Path:
     return default_folder() / BEFORE_UPDATES
 
 
+def automatic_folder() -> Path:
+    return default_folder() / AUTOMATIC
+
+
 def newest_before_update() -> Path | None:
     """The newest backup Enzo made by itself before an update, or None."""
-    folder = before_updates_folder()
+    return newest_in(before_updates_folder())
+
+
+def newest_in(folder: Path) -> Path | None:
     if not folder.is_dir():
         return None
     found = sorted(
@@ -204,10 +216,8 @@ def before_update(url: str, folders: Folders, *, to: Path | None = None) -> Made
     backup fails: the database must not change without a copy to go back to."""
     if not _behind(url):
         return None
-    if to is None and not default_folder().exists():
-        _folder(default_folder())  # made only as a parent, everyone on the computer could open it
-    target = _folder((to or before_updates_folder()).expanduser().resolve())
-    need = _database_bytes(url) + sum(p.stat().st_size for p, _ in _listing(folders, target)[0])
+    target = _own_folder(to or before_updates_folder())
+    need = _needs(url, folders, target)
     free = shutil.disk_usage(target).free
     if free < need + SPARE:
         msg = (
@@ -224,6 +234,37 @@ def before_update(url: str, folders: Folders, *, to: Path | None = None) -> Made
             f" the backup failed: {e} Nothing was changed."
         )
         raise BackupError(msg) from e
+
+
+def automatic(url: str, folders: Folders, *, to: Path | None = None) -> Made:
+    """The backup Enzo makes by itself each day (``enzo.auto_backup``), keeping the last few.
+    Raises :class:`BackupError` when they would take too much of the drive's free room."""
+    target = _own_folder(to or automatic_folder())
+    for path in target.iterdir():  # only one runs at a time here: these are of one that was killed
+        if PARTIAL.fullmatch(path.name):
+            path.unlink(missing_ok=True)
+    need = KEEP_AUTOMATIC * _needs(url, folders, target)
+    free = shutil.disk_usage(target).free
+    if need > free * AUTOMATIC_SHARE:
+        msg = (
+            f"The last {KEEP_AUTOMATIC} daily backups could take {_size(need)}, and this drive has"
+            f" {_size(free)} free. Run `enzo backup --to` with a folder on a bigger drive."
+        )
+        raise BackupError(msg)
+    return make(url, folders, to=target, keep=KEEP_AUTOMATIC)
+
+
+def _own_folder(folder: Path) -> Path:
+    """A folder inside ``~/Enzo-backups``, both private: made only as a parent, everyone on the
+    computer could open the outer one."""
+    if folder.parent == default_folder() and not default_folder().exists():
+        _folder(default_folder())
+    return _folder(folder.expanduser().resolve())
+
+
+def _needs(url: str, folders: Folders, target: Path) -> int:
+    """The most a backup can take: the database and the files, before they are packed."""
+    return _database_bytes(url) + sum(p.stat().st_size for p, _ in _listing(folders, target)[0])
 
 
 def _behind(url: str) -> bool:
