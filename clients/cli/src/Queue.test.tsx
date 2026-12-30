@@ -1,14 +1,15 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { AboutYou, AgentEvent, Playbook } from "@enzo/sdk";
+import { FakeLine } from "@enzo/chat/testing";
+import type { AboutYou, Playbook } from "@enzo/sdk";
 import { act } from "react";
 import {
   arrow,
-  done,
   enter,
   fakeClient,
   gone,
   paste,
   press,
+  type Screen,
   screen,
   sender,
   settle,
@@ -16,186 +17,217 @@ import {
   until,
 } from "./testing.tsx";
 
-/** A reply that streams a first word, then waits until `finish` (with its last events). */
-function held() {
-  let finish: (...last: AgentEvent[]) => void = () => {};
-  let calls = 0;
-  const send = sender(() => {
-    calls += 1;
-    if (calls > 1)
-      return (async function* () {
-        yield done({ text: "Next one done." });
-      })();
-    return (async function* () {
-      yield { type: "text" as const, text: "Working on it" };
-      const last = await new Promise<AgentEvent[]>((r) => {
-        finish = (...events) => r(events);
-      });
-      yield* last;
-    })();
+/** The app on a chat whose waiting line is the fake gateway's, busy with a first message. */
+async function busy(
+  overrides: Parameters<typeof fakeClient>[0] = {},
+  options: Parameters<typeof screen>[1] = {},
+) {
+  const line = new FakeLine();
+  const client = fakeClient({
+    ...line.client(),
+    events: (signal, opened) => line.events(signal, opened),
+    ...overrides,
   });
-  return { send, finish: (...last: AgentEvent[]) => finish(...last) };
+  const s = await screen(client, { height: 40, ...options });
+  await enter(s, "first");
+  await act(async () => line.say("Working on it"));
+  await until(s, "Working on it");
+  return { s, line, client };
 }
 
-describe("a message sent while Enzo works (ADR 0060)", () => {
-  it("↑ takes the waiting message back to edit; nothing is sent then", async () => {
-    const { send, finish } = held();
-    await using s = await screen(fakeClient({ send }));
-    await enter(s, "first");
-    await until(s, "Working on it");
-    await enter(s, "make it short");
-    await until(s, "Waiting to send: make it short");
-    await arrow(s, "up");
-    const frame = await gone(s, "Waiting to send");
-    expect(frame).toContain("❯ make it short"); // back in the input, to edit
-    finish(done({ text: "Working on it" }));
-    await settle(s, 300);
-    expect(send).toHaveBeenCalledTimes(1);
+/** Wait until the gateway holds these messages, in this order. */
+async function held(s: Screen, line: FakeLine, ...texts: string[]) {
+  for (let n = 0; n < 60; n++) {
+    if (line.waiting.map((w) => w.text).join("|") === texts.join("|")) return;
+    await settle(s);
+  }
+  expect(line.waiting.map((w) => w.text)).toEqual(texts);
+}
+
+describe("what waits while Enzo works (ADR 0117)", () => {
+  it("enter adds it to the job, ctrl+s sends it later, and the chat says when Enzo got it", async () => {
+    const { s, line } = await busy();
+    await using _ = s;
+    expect(s.captureCharFrame()).toContain(
+      "enter adds it to this job · ctrl+s sends it later · esc stops",
+    );
+    await enter(s, "no museums");
+    await type(s, "the same in French");
+    await press(s, "s", { ctrl: true });
+    await held(s, line, "no museums", "the same in French");
+    const frame = await until(s, "↳ Waiting (2)");
+    expect(frame).toMatch(/1 {2}no museums {11}joins this job after its current step/);
+    expect(frame).toMatch(/2 {2}the same in French {3}goes when Enzo is done/);
+    await act(async () => {
+      line.step("Reading");
+      line.stepDone("Reading");
+    });
+    await until(s, "Enzo got this while working");
+    await until(s, "↳ Waiting (1)");
+    await act(async () => line.finish("A weekend."));
+    await gone(s, "↳ Waiting");
+    await act(async () => line.finish("Un week-end."));
+    await until(s, "Un week-end.");
+    expect(line.got).toEqual(["first", "no museums", "the same in French"]);
   });
 
-  it("removing a taken-back @ reference keeps the file out of the resend", async () => {
-    const { send, finish } = held();
+  it("↑ picks one, enter takes it back to edit; nothing is sent then", async () => {
+    const { s, line } = await busy();
+    await using _ = s;
+    await enter(s, "make it short");
+    await held(s, line, "make it short");
+    await arrow(s, "up");
+    await until(s, "› 1  make it short");
+    await press(s, "RETURN");
+    const frame = await gone(s, "↳ Waiting");
+    expect(frame).toContain("❯ make it short"); // back in the input, to edit
+    await act(async () => line.finish("Done."));
+    await settle(s, 100);
+    expect(line.got).toEqual(["first"]);
+  });
+
+  it("shift+↑ and shift+↓ move the picked one, del removes it, ↓ leaves the list", async () => {
+    const { s, line } = await busy();
+    await using _ = s;
+    for (const text of ["one", "two", "three"]) await enter(s, text);
+    await held(s, line, "one", "two", "three");
+    await arrow(s, "up");
+    await until(s, "› 3  three");
+    await arrow(s, "up", { shift: true });
+    await held(s, line, "one", "three", "two");
+    await until(s, "› 2  three");
+    await arrow(s, "down", { shift: true });
+    await held(s, line, "one", "two", "three");
+    await arrow(s, "up");
+    await until(s, "› 2  two");
+    await press(s, "DELETE");
+    await held(s, line, "one", "three");
+    await until(s, "› 2  three");
+    await press(s, "BACKSPACE"); // the delete key of a Mac
+    await held(s, line, "one");
+    await until(s, "› 1  one");
+    await arrow(s, "down");
+    await gone(s, "›");
+    await enter(s, "typed as always");
+    await held(s, line, "one", "typed as always");
+  });
+
+  it("typing goes to the box, whatever is picked", async () => {
+    const { s, line } = await busy();
+    await using _ = s;
+    await enter(s, "one");
+    await held(s, line, "one");
+    await arrow(s, "up");
+    await until(s, "› 1  one");
+    await enter(s, "two");
+    await held(s, line, "one", "two");
+  });
+
+  it("another window's message is edited with its images, and says so when Enzo has it", async () => {
+    const { s, line } = await busy();
+    await using _ = s;
+    await act(async () => {
+      line.other("theirs", "look at this");
+      const [w] = line.waiting;
+      if (w) w.images = ["img_9"];
+    });
+    await until(s, "look at this");
+    await arrow(s, "up");
+    await press(s, "RETURN");
+    await gone(s, "↳ Waiting");
+    expect(await settle(s)).toContain("look at this [Image 1]");
+    await enter(s, "please");
+    await held(s, line, "look at this [Image 1]please");
+    expect(line.waiting[0]?.images).toEqual(["img_9"]);
+  });
+
+  it("a taken-back @ reference that is removed keeps the file out of the message", async () => {
     const path = "notes/plan.md";
-    const findFiles = mock(async () => [{ path, where: "Enzo folder" }]);
-    await using s = await screen(fakeClient({ send, findFiles }), { height: 40 });
-    await enter(s, "first");
-    await until(s, "Working on it");
+    const findFiles = mock(async (query: string) =>
+      query === "pl" ? [{ path, where: "Enzo folder" }] : [],
+    );
+    const { s, line } = await busy({ findFiles });
+    await using _ = s;
     await type(s, "read @pl");
-    await until(s, `@${path}`);
+    await until(s, `@${path}  Enzo folder`);
     await press(s, "TAB");
     await press(s, "RETURN");
-    await until(s, "Waiting to send");
+    await held(s, line, `read @${path}\n\nAttached: ${path}`);
     await arrow(s, "up");
-    const draft = await gone(s, "Waiting to send");
+    await press(s, "RETURN");
+    const draft = await gone(s, "↳ Waiting");
     expect(draft).toContain(`❯ read @${path}`);
     expect(draft).not.toContain("Attached:");
     await act(async () => {
       for (let i = 0; i < ` @${path}`.length; i++) s.mockInput.pressBackspace();
       s.mockInput.pressEnter();
     });
-    finish(done({ text: "First done." }));
-    await until(s, "Next one done.");
-    expect(send.mock.calls[1]?.[1]).toBe("read");
+    await held(s, line, "read");
   });
 
-  it("does not attach an identical hand-typed mention when the picked occurrence is removed", async () => {
-    const { send, finish } = held();
-    const path = "notes/plan.md";
-    const findFiles = mock(async (query: string) =>
-      query === "pl" ? [{ path, where: "Enzo folder" }] : [],
+  it("takes an image and a long paste back as they were written", async () => {
+    const uploadImage = mock(async () => ({
+      id: "img_1",
+      name: "shot1.png",
+      width: 20,
+      height: 10,
+      bytes: 100,
+      media_type: "image/png",
+      stripped: [],
+    }));
+    const { s, line } = await busy(
+      { uploadImage },
+      { readClipboard: async () => ({ bytes: new Uint8Array([1, 2, 3]), type: "image/png" }) },
     );
-    await using s = await screen(fakeClient({ send, findFiles }), { height: 40 });
-    await enter(s, "first");
-    await until(s, "Working on it");
-    await enter(s, `manual @${path}`);
-    await type(s, "picked @pl");
-    await until(s, `@${path}  Enzo folder`);
-    await press(s, "TAB");
-    await press(s, "RETURN");
-    await until(s, "Waiting to send");
-    await arrow(s, "up");
-    await gone(s, "Waiting to send");
-    await act(async () => {
-      for (let i = 0; i < `\n\npicked @${path}`.length; i++) s.mockInput.pressBackspace();
-      s.mockInput.pressEnter();
-    });
-    finish(done({ text: "First done." }));
-    await until(s, "Next one done.");
-    expect(send.mock.calls[1]?.[1]).toBe(`manual @${path}`);
-  });
-
-  it("takes back images from several waiting messages and gives their tags distinct numbers", async () => {
-    const { send, finish } = held();
-    let count = 0;
-    const uploadImage = mock(async () => {
-      const n = ++count;
-      return {
-        id: `img_${n}`,
-        name: `shot${n}.png`,
-        width: 20,
-        height: 10,
-        bytes: 100,
-        media_type: "image/png",
-        stripped: [],
-      };
-    });
-    await using s = await screen(fakeClient({ send, uploadImage }), {
-      readClipboard: async () => ({ bytes: new Uint8Array([1, 2, 3]), type: "image/png" }),
-    });
-    await enter(s, "first");
-    await until(s, "Working on it");
+    await using _ = s;
     await press(s, "v", { ctrl: true });
     await until(s, "▣ [Image 1] shot1.png");
-    await enter(s, "compare");
-    await press(s, "v", { ctrl: true });
-    await until(s, "▣ [Image 1] shot2.png");
-    const literal = "with this: [Image 1]\nline two\nline three";
+    const literal = "with this:\nline two\nline three";
     await paste(s, literal);
     await press(s, "RETURN");
+    await held(s, line, `[Image 1] ${literal}`);
     await arrow(s, "up");
-    const restored = await gone(s, "Waiting to send");
-    expect(restored).toContain("[Image 1] shot1.png");
-    expect(restored).toContain("[Image 2] shot2.png");
+    await press(s, "RETURN");
+    expect(await gone(s, "↳ Waiting")).toContain("[Image 1] shot1.png");
     await enter(s, " too");
-    finish(done({ text: "First done." }));
-    await until(s, "Next one done.");
-    expect(send.mock.calls[1]?.[1]).toBe(`[Image 1] compare\n\n[Image 2] ${literal} too`);
-    expect(send.mock.calls[1]?.[2]).toMatchObject({ images: ["img_1", "img_2"] });
-    expect(uploadImage).toHaveBeenCalledTimes(2);
+    await held(s, line, `[Image 1] ${literal} too`);
+    expect(line.waiting[0]?.images).toEqual(["img_1"]);
+    expect(uploadImage).toHaveBeenCalledTimes(1);
   });
 
-  it("esc stops the reply and sends the waiting message at once", async () => {
-    const { send, finish } = held();
-    const stop = mock(async () => {
-      finish(done({ stop: "cancelled", text: "Working on it" }));
-      return true;
-    });
-    await using s = await screen(fakeClient({ send, stop }));
-    await enter(s, "write a long story");
-    await until(s, "Working on it");
+  it("esc stops Enzo and its helpers, and what waits goes next", async () => {
+    const { s, line } = await busy();
+    await using _ = s;
     await enter(s, "no, a haiku instead");
-    await until(s, "Waiting to send");
+    await held(s, line, "no, a haiku instead");
     await press(s, "ESCAPE");
-    await until(s, "your waiting message goes next");
-    await until(s, "Next one done.");
-    expect(stop).toHaveBeenCalledWith("c1");
-    expect(send.mock.calls[1]?.[1]).toBe("no, a haiku instead");
+    await until(s, "what waits goes next");
+    await act(async () => line.finish("A haiku."));
+    await until(s, "A haiku.");
+    expect(line.stops[0]?.replyOnly).toBeUndefined(); // helpers stop too
+    expect(line.got).toEqual(["first", "no, a haiku instead"]);
   });
 
-  it("waits for an approval card to be answered first", async () => {
-    const { send, finish } = held();
-    const decide = mock(async () => {});
-    const resume = () =>
-      (async function* () {
-        yield done({ text: "Deleted it." });
-      })();
-    await using s = await screen(fakeClient({ send, decide, resume }), { height: 40 });
-    await enter(s, "clean up");
-    await until(s, "Working on it");
-    await enter(s, "then list what is left");
-    await until(s, "Waiting to send");
-    finish(
-      {
-        type: "approval_needed",
-        id: "a1",
-        tool: "delete_file",
-        summary: "Delete plan.md",
-        detail: null,
-        arguments: { path: "plan.md" },
-        privacy: [],
-        session: null,
-        always_asks: null,
-      },
-      done({ stop: "approval_pending", text: "Waiting" }),
-    );
-    await until(s, "Approve this action?");
-    await settle(s, 100);
-    expect(send).toHaveBeenCalledTimes(1); // the card first
-    expect(s.captureCharFrame()).toContain("Waiting to send");
-    await enter(s, "y");
-    await until(s, "Next one done.");
-    expect(decide).toHaveBeenCalledWith("c1", "a1", true, false);
-    expect(send.mock.calls[1]?.[1]).toBe("then list what is left");
+  it("out of reach: the message stays with the reason, and goes when Enzo is back", async () => {
+    const { s, line } = await busy({}, { healthEveryMs: 40 });
+    await using _ = s;
+    line.down = true;
+    await enter(s, "and tea");
+    await until(s, "not sent: Enzo can't be reached right now.");
+    line.down = false;
+    await held(s, line, "and tea");
+    await until(s, "joins this job after its current step");
+  });
+
+  it("a narrow terminal cuts the words, never the list", async () => {
+    const { s, line } = await busy({}, { width: 60 });
+    await using _ = s;
+    await enter(s, "a rather long message that has no room on one line of this terminal");
+    await held(s, line, "a rather long message that has no room on one line of this terminal");
+    const frame = await until(s, "↳ Waiting (1)");
+    expect(frame).toMatch(/1 {2}a rather long message that.*… {3}joins this job/);
+    expect(frame).toContain("↑ pick · enter edit · shift+↑↓ move · del remove");
+    expect(frame).toContain("enter adds it to this job · ctrl+s later · esc stops");
   });
 });
 

@@ -113,7 +113,7 @@ async def test_stop_ends_a_stuck_reply_and_frees_the_chat(store: Store) -> None:
         )
         await asyncio.wait_for(stuck.started.wait(), 5)
 
-        busy = await c.post(f"/conversations/{cid}/turns", json={"message": "are you back?"})
+        busy = await c.post(f"/conversations/{cid}/resume")
         assert busy.status_code == 409
         assert busy.json()["detail"] == (
             "Enzo is still finishing the last reply in this chat. Stop it, or wait."

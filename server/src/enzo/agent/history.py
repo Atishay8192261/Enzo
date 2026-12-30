@@ -14,6 +14,7 @@ import json
 from collections.abc import Callable, Collection, Sequence
 
 from enzo.brain.models import Message, ToolCall, ToolResult
+from enzo.steer import last_turn
 from enzo.tools.registry import ToolError
 
 MOVED_ON = (
@@ -99,7 +100,7 @@ def unknown_before(call: ToolCall, messages: Sequence[Message]) -> bool:
 
 def _this_turn(messages: Sequence[Message]) -> Sequence[Message]:
     """The messages after the user's last one."""
-    start = max((i for i, m in enumerate(messages) if m.role == "user"), default=-1)
+    start = last_turn(messages, -1)
     return messages[start + 1 :]
 
 
