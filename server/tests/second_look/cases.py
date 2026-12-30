@@ -1,4 +1,4 @@
-"""Replies for the second look (ADR 0137): normal ones, which must change nothing, and claims of a
+"""Replies for the second look (ADR 0138): normal ones, which must change nothing, and claims of a
 job that no step did. ``says`` and ``plays`` are the chat: what the user writes, and what the model
 answers to each message; its last reply is the one looked at."""
 # ruff: noqa: RUF001 - other languages' own punctuation

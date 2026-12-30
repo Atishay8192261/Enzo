@@ -1,5 +1,5 @@
 """The replies in cases.py through Enzo's real service, tools and database, with a scripted AI: how
-often it looks, and that no answer but a step or "not done" ever shows (ADR 0137)."""
+often it looks, and that no answer but a step or "not done" ever shows (ADR 0138)."""
 
 from collections.abc import Callable
 

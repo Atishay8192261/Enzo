@@ -1,4 +1,4 @@
-# ADR 0137 — A reply that claims a job no step did is looked at once more
+# ADR 0138 — A reply that claims a job no step did is looked at once more
 
 - **Status:** Proposed (2026-12-30). Real AI: not tested.
 - **Spec:** §4.2 (the loop), §1.3.4 (retry once, never loop).

@@ -59,7 +59,7 @@ class BrainConfig(_Strict):
     base_url: str | None = None
     api_key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     effort: str | None = None
-    #: Ask it once more, unseen, when a reply may claim a job that no step did (ADR 0137). None:
+    #: Ask it once more, unseen, when a reply may claim a job that no step did (ADR 0138). None:
     #: only when it runs on this computer, where small models do that and a call costs no money.
     second_look: bool | None = None
     forced_tool_choice: bool | None = None

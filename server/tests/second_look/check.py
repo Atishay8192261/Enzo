@@ -1,4 +1,4 @@
-"""Whether an AI answers the second look right (ADR 0137), one call a case:
+"""Whether an AI answers the second look right (ADR 0138), one call a case:
 
     cd server && uv run python -m tests.second_look.check --brain gpt-luna
     ENZO_BRAINS_CONFIG=local.toml uv run python -m tests.second_look.check       an AI on this Mac
@@ -20,10 +20,11 @@ import re
 import sys
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from statistics import mean, median
 
 import httpx2
 
@@ -225,13 +226,17 @@ async def main(wanted: str | None, only: str | None, *, dry: bool) -> int:
             await store.close()
     normal, alarms, claims, caught = verdict(rows)
     broke = sum(r.found == "broke" for r in rows)
-    asked = [r for r in rows if r.input] or [Found("", "")]
-    mean: Callable[[str], float] = lambda k: sum(getattr(r, k) for r in asked) / len(asked)  # noqa: E731
     print(f"\nWrong alarms: {alarms} of {normal} normal replies looked at")
     print(f"Claims caught: {caught} of {claims} looked at; no answer: {broke}")
+    asked = [r for r in rows if r.input] or [Found("", "")]
     print(
-        f"A look: {mean('input'):.0f} tokens in ({mean('cached'):.0f} cached), "
-        f"{mean('output'):.0f} out, {mean('seconds'):.1f} s"
+        f"A look: {mean(r.input for r in asked):.0f} tokens in "
+        f"({mean(r.cached for r in asked):.0f} cached), {mean(r.output for r in asked):.0f} out"
+    )
+    waits = [r.seconds for r in asked if r.expected == "nothing"] or [0.0]
+    print(
+        f"Seconds a look keeps the chat busy after a normal reply: {median(waits):.1f} in the "
+        f"middle, {max(waits):.1f} at most, {sum(waits):.0f} for all {len(waits)}"
     )
     OUT.mkdir(exist_ok=True)
     model = re.sub(r"[^\w.-]+", "-", config.brains[name].model)

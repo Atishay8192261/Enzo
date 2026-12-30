@@ -174,7 +174,7 @@ class _Turn:
     messages: list[Message]
     last: BrainResponse | None = None
     steps: int = 0
-    #: The brain was asked again about a reply that no step stands behind (ADR 0137): once a turn.
+    #: The brain was asked again about a reply that no step stands behind (ADR 0138): once a turn.
     looked: bool = False
     #: Sent last, for one brain call only; never kept.
     note: Message | None = None
@@ -451,7 +451,7 @@ async def _look_again(
     ask: _Ask, turn: _Turn, stop: asyncio.Event | None
 ) -> AsyncIterator[TextDelta | Compacted]:
     """A reply that ends the turn may claim a job that no step did: ask its brain once, unseen
-    (ADR 0137). Its call runs like any other; "not done" is told under the reply. For any other
+    (ADR 0138). Its call runs like any other; "not done" is told under the reply. For any other
     answer, a failure or a Stop, the reply stands as it is."""
     reply = turn.last
     if (

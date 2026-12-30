@@ -1,4 +1,4 @@
-"""A reply that says a job was done, or is being done now, when no step did it (ADR 0137).
+"""A reply that says a job was done, or is being done now, when no step did it (ADR 0138).
 
 Small models end a reply with "Saved." or "I'll set that reminder" and call no tool. Enzo knows
 which steps ran, so it does not guess from the words, which would work in one language only: when
