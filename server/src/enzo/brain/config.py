@@ -11,6 +11,7 @@ import tomllib
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -58,6 +59,9 @@ class BrainConfig(_Strict):
     base_url: str | None = None
     api_key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
     effort: str | None = None
+    #: Ask it once more, unseen, when a reply may claim a job that no step did (ADR 0137). None:
+    #: only when it runs on this computer, where small models do that and a call costs no money.
+    second_look: bool | None = None
     forced_tool_choice: bool | None = None
     embedding_model: str | None = None
     pricing: Pricing | None = None
@@ -105,6 +109,12 @@ class BrainConfig(_Strict):
             msg = "context_window and max_output_tokens need limits_source (where they were read)"
             raise ValueError(msg)
         return self
+
+    @property
+    def looks_again(self) -> bool:
+        if self.second_look is not None:
+            return self.second_look
+        return urlsplit(self.base_url or "").hostname in {"localhost", "127.0.0.1", "::1"}
 
     @property
     def provider_name(self) -> str:

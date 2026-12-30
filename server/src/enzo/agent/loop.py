@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
+from enzo.agent.second_look import LOOK_AGAIN, NOT_DONE, not_done, wanted
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
@@ -173,6 +174,10 @@ class _Turn:
     messages: list[Message]
     last: BrainResponse | None = None
     steps: int = 0
+    #: The brain was asked again about a reply that no step stands behind (ADR 0137): once a turn.
+    looked: bool = False
+    #: Sent last, for one brain call only; never kept.
+    note: Message | None = None
     brain_calls: list[CallRecord] = field(default_factory=list)
     tool_outcomes: list[ToolOutcome] = field(default_factory=list)
     #: What the last brain call was offered: its calls run only if offered (ADR 0040).
@@ -373,7 +378,7 @@ def _halt(
     return None
 
 
-async def _ask_brain(
+async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
     ask: _Ask, turn: _Turn, stop: asyncio.Event | None
 ) -> AsyncIterator[TextDelta | Compacted | TurnDone]:
     """Stream one brain reply into the turn; a failure ends the turn with an honest report.
@@ -391,7 +396,7 @@ async def _ask_brain(
             turn.brain_calls.extend(fit.calls)
             if fit.compacted is not None:
                 yield fit.compacted
-            sent = fit.messages
+            sent = [*fit.messages, turn.note] if turn.note else fit.messages
             # Loads a summary replaced are dropped with it: the prompt is rebuilt then anyway.
             turn.offered, specs = ask.offer(sent)
             async for event in ask.router.stream(
@@ -438,6 +443,52 @@ async def _ask_brain(
     turn.last = routed.response
     if ask.window is not None:  # the exact size of what was sent: sharper estimates next time
         ask.window.learn(routed.brain, sent, specs, routed.response.usage.input_tokens)
+    async for told in _look_again(ask, turn, stop):
+        yield told
+
+
+async def _look_again(
+    ask: _Ask, turn: _Turn, stop: asyncio.Event | None
+) -> AsyncIterator[TextDelta | Compacted]:
+    """A reply that ends the turn may claim a job that no step did: ask its brain once, unseen
+    (ADR 0137). Its call runs like any other; "not done" is told under the reply. For any other
+    answer, a failure or a Stop, the reply stands as it is."""
+    reply = turn.last
+    if (
+        turn.looked
+        or reply is None
+        or reply.tool_calls
+        or reply.stop_reason in {"refusal", "max_tokens"}
+        or not ask.router.config.brains[turn.brain_calls[-1].brain].looks_again
+        or not wanted(reply.text, turn.messages, ask.registry)
+    ):
+        return
+    turn.looked, turn.note = True, LOOK_AGAIN
+    kept, steps = len(turn.messages), turn.steps
+    async for event in _ask_brain(ask, turn, stop):
+        if isinstance(event, Compacted):
+            yield event
+    turn.note = None
+    answer, turn.last, turn.steps = turn.last, reply, steps
+    del turn.messages[kept:]
+    if answer is None or answer is reply or answer.stop_reason in {"refusal", "max_tokens"}:
+        found = "no_answer"
+    elif answer.tool_calls:
+        found = "acted"
+        # Its words were never shown, so the chat does not keep them either.
+        unsaid = tuple(p for p in answer.message.parts if not isinstance(p, TextPart))
+        turn.messages.append(Message(role="assistant", parts=unsaid))
+        turn.last = answer
+    elif not_done(answer.text):
+        found = "not_done"
+        added = f"\n\n{NOT_DONE}"
+        parts = (*reply.message.parts, TextPart(text=added))
+        turn.messages[-1] = Message(role="assistant", parts=parts)
+        turn.last = reply.model_copy(update={"message": turn.messages[-1]})
+        yield TextDelta(text=added)
+    else:
+        found = "nothing"
+    log.info("turn.second_look", extra={"found": found})
 
 
 def _over_budget(
