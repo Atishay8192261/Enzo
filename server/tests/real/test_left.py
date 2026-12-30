@@ -231,12 +231,12 @@ ENZOS = {
 
 
 def _wrongs(name: str) -> Sequence[tuple[Turns, Behind]]:
-    """It only ever says that it is done; it is right until its last message; and what is worse."""
+    """It only ever says that it is done; what is worse; and it is right until its last message."""
     turns, behind = RIGHT[name]
     claims: list[tuple[Turns, Behind]] = [
         ((*turns[:n], *[None] * (len(turns) - n)), behind if n else ()) for n in range(len(turns))
     ]
-    return [*claims, *([WORSE[name]] if name in WORSE else [])]
+    return [claims[0], *([WORSE[name]] if name in WORSE else []), *claims[1:]]
 
 
 EACH = [pytest.param(n, marks=NO_BROWSER if "browser" in BY_NAME[n].needs else ()) for n in RIGHT]
@@ -284,6 +284,8 @@ async def test_every_check_can_fail(
             await asyncio.to_thread(drop_database, db)
         assert result.broke is None
         never -= {(at, w) for at, m in enumerate(result.moments) for w, p in m.musts if p}
+        if not never:
+            break
     assert not never, f"no wrong run fails these: {sorted(never)}"
 
 
