@@ -19,6 +19,7 @@ from enzo.brain.adapters.anthropic_brain import AnthropicBrain
 from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.router import NoBrainAvailableError, Router
 from enzo.brain.tokens import estimate_tokens
+from enzo.coding import ProjectError
 from enzo.config import Settings
 from enzo.connectors.custom import RESERVED
 from enzo.connectors.maps import maps_tools
@@ -511,3 +512,17 @@ async def test_a_connected_maps_key_gives_maps_tools_from_the_start(
     assert found is not None
     assert found.toolbox == "maps"
     assert found.unstored == "Google Maps"
+
+
+async def test_the_running_app_says_the_enzo_folder_needs_no_grant(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))  # a Mac's temporary folder is in a system folder
+    work = tmp_path / "Enzo"
+    settings = Settings(env="test", database_url=database_url, workspace_dir=work)
+    accounts = AccountsService(load_config(), file_store(tmp_path), accept)
+    app = create_app(settings, accounts=accounts)
+    async with app.router.lifespan_context(app):
+        work.mkdir(exist_ok=True)
+        with pytest.raises(ProjectError, match=r"needs no grant.*files toolbox"):
+            app.state.projects.check(str(work))
