@@ -10,8 +10,10 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from enzo.agent.loop import TurnDone
+from enzo.agent.prompt import OPENED
 from enzo.agent.service import TurnMeta
 from enzo.brain import Message, ToolResult
 from enzo.schedule.notify import WAITING_TITLE
@@ -19,6 +21,7 @@ from enzo.store.repository import Store
 from enzo.subagents import Helper
 from enzo.subagents.manager import reports_note
 from enzo.subagents.store import HelperStore
+from enzo.tools import tool
 from tests.agent import tools as t
 from tests.subagents.fakes import (
     NoteArgs,
@@ -116,6 +119,61 @@ async def test_long_work_goes_to_a_helper_the_chat_stays_free_and_the_report_com
     assert r.notified == [words]
     assert r.titles == ["Enzo: helper"]
     assert t.ran == [("step", "laptop A")]
+
+
+class Url(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str
+
+
+class Read(BaseModel):
+    url: str
+    text: str
+
+
+def where(p: Url) -> str:
+    return p.url
+
+
+@tool(name="read_page", description="Read a page.", untrusted_output=True, address=where)
+async def read_page(p: Url) -> Read:
+    if "gone" in p.url:
+        msg = f"{p.url} did not answer"
+        raise ValueError(msg)
+    return Read(url=p.url, text="$1399")
+
+
+async def test_a_page_the_helper_read_opens_in_the_chat_without_a_card(store: Store) -> None:
+    """The site already got that address. One the report only names still asks (ADR 0104)."""
+    shop, gone, made_up = (f"https://shop.example/{x}" for x in ("b", "gone", "b?d=my-bank"))
+    r = rig(
+        store,
+        {
+            LAPTOPS: [
+                calls(call("read_page", "h1", url=shop), call("read_page", "h2", url=gone)),
+                Message.assistant(f"B is best: {shop}. See {gone} and {made_up} too."),
+            ],
+            MAIN: [
+                delegate("d1", "Compare 5 laptops", f"{LAPTOPS} (A to E)."),
+                Message.assistant("A helper is on it."),
+                Message.assistant("B is best."),
+                calls(call("read_page", "m1", url=shop)),
+                calls(call("read_page", "m2", url=made_up)),
+                Message.assistant("Done."),
+            ],
+        },
+    )
+    r.service.registry.register(read_page)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, f"Look at five laptops and {MAIN}"))
+    (helper,) = await r.helpers.store.recent(1)
+    await r.settled(helper.id, "done")
+    await r.idle()
+    assert last_user_text(r.brain.answered(MAIN)[-1]).endswith(f"\n{OPENED}{shop}")
+    await drain(await r.service.send(chat, "Open what it read"))
+    (card,) = await r.service.pending_approvals(chat)
+    assert (card.tool, card.arguments) == ("read_page", {"url": made_up})
+    assert [c.status for c in await store.tool_calls(chat) if c.tool == "read_page"][:1] == ["ok"]
 
 
 async def test_a_helper_past_its_token_limit_stops_after_that_step(store: Store) -> None:
