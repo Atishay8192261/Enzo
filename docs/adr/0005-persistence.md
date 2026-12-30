@@ -9,7 +9,7 @@
 |---|---|---|
 | 1 | Postgres 16 + pgvector is the one durable store (records now, vectors next). | §11.2 structured records, §6.3 vector memory, and later the job queue, in one transactional store. |
 | 2 | SQLAlchemy 2.1 (async, asyncpg) with typed declarative models; Alembic migrations generated from them, reviewed, and auto-formatted by a post-write hook. | Typed, standard tooling. A test proves models and migrations describe the same schema; another proves upgrade → downgrade → upgrade. |
-| 3 | A turn is saved in one transaction, with the conversation row locked (`FOR UPDATE`). | All-or-nothing turns; concurrent turns cannot collide on message order (tested with 10 concurrent saves). |
+| 3 | A turn is saved in one transaction, with the conversation row locked (`FOR UPDATE`). Since ADR 0116: each part of it, as it goes. | All-or-nothing turns; concurrent turns cannot collide on message order (tested with 10 concurrent saves). |
 | 4 | Messages are stored as canonical `Message` JSON (JSONB), including native replay data. | Exact round-trip, so a stored conversation resumes on any brain (§6.1). |
 | 5 | Approvals are records keyed by (conversation, approval id); a decision is set once and never overwritten; only decided records count. | §12.2: the approval record is what matters; a claim of past consent is not consent. |
 | 6 | Unknown cost is `NULL`, never 0. | §1.3.5. |
