@@ -49,6 +49,10 @@
    - When the last app closes and reminders are still to come, the launcher leaves the gateway on
      and says so ("Enzo stays on in the background for your 2 reminders (next: …). `enzo stop`
      turns it off.").
+   - **Update (2026-12-23):** also while it works on something (a reply, a helper, a workflow, a scheduled run): closing
+     the last window stopped the gateway at once and lost the reply with the user's message. The launcher asks
+     `GET /working` and says "Enzo stays on in the background to finish 2 jobs". An open approval card is saved and does
+     not keep it on.
    - The gateway stops itself once none are left and no app is open. It does this only if it was
      left on for reminders: a background marker that the next app removes.
    - An app that opens while a gateway is still stopping waits for it, so two gateways never
