@@ -57,8 +57,10 @@ def a_repository(at: Path) -> None:
 
 
 async def ran(computer: Path, command: str) -> dict[str, Any]:
+    """Outside the sandbox. What git gets in it: ``tests/boxes/test_github.py``."""
     registry = ToolRegistry(shell_tools(computer / "home/Enzo"))
-    call = ToolCall(id="c1", name="run_command", arguments_json=json.dumps({"command": command}))
+    asked = json.dumps({"command": command, "outside_sandbox": True})
+    call = ToolCall(id="c1", name="run_command", arguments_json=asked)
     done = (await registry.execute(call)).result
     assert not done.is_error, done.content
     body: dict[str, Any] = json.loads(done.content.split("\n", 1)[1].rsplit("\n", 1)[0])
@@ -145,7 +147,7 @@ async def test_gh_is_found_where_installers_put_it(
     """Enzo started at login does not get the user's own PATH."""
     plain = computer / "plain"  # not /usr/bin: GitHub's own test computers have a gh there
     plain.mkdir()
-    for name in ("sh", "git"):
+    for name in ("sh", "git", "find"):
         (plain / name).symlink_to(shutil.which(name) or name)
     monkeypatch.setenv("PATH", str(plain))
     monkeypatch.setattr(gh_git, "USUAL", (str(computer / "bin/gh"),))
@@ -180,7 +182,7 @@ async def test_a_clone_by_name_alone_is_refused_with_the_command_that_works(
     (home / "sandbox").mkdir(parents=True)  # a folder here can be cloned by its name
     await tool.prepare(tool.params(command=command))
     for whole in ("git clone o/r.git x", "git clone git@github.com:o/r.git", "gh repo clone r"):
-        await tool.prepare(tool.params(command=whole))
+        gh_git.refuse_bare_clone(whole, home)
 
 
 def test_a_command_with_many_flags_is_read_at_once() -> None:

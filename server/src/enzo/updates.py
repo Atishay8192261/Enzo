@@ -11,8 +11,6 @@ always-on machine) says how to update instead.
 import json
 import logging
 import os
-import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -22,7 +20,7 @@ from pathlib import Path
 import httpx2
 from packaging.version import InvalidVersion, Version
 
-from enzo import __version__, rosetta
+from enzo import __version__, programs, rosetta
 from enzo.paths import private_dir
 
 log = logging.getLogger("enzo.updates")
@@ -66,7 +64,7 @@ def newer(latest: str | None, current: str = __version__) -> bool:
 def upgrade_argv() -> list[str] | None:
     """The command that installs the newest release, or None for a copy not installed by the
     install script (a `uv tool` environment, which `uv tool upgrade` updates)."""
-    uv = shutil.which("uv")
+    uv = programs.find("uv")
     if uv is None or "uv" not in sys.prefix.split(os.sep):
         return None
     if rosetta.under_rosetta():
@@ -145,7 +143,7 @@ def upgrade(version: str, *, move_to_arm64: bool = False) -> Upgraded:
         ]
         said: list[str] = []
         for step in steps:
-            done = subprocess.run(step, capture_output=True, text=True, check=False)  # noqa: S603 - uv
+            done = programs.run(step, capture_output=True, text=True, check=False)
             said.append((done.stdout + done.stderr).strip())
             if done.returncode != 0:
                 log.info("update.ran", extra={"code": done.returncode, "step": step[1]})
@@ -186,7 +184,7 @@ def newest_release(http: httpx2.Client) -> str | None:
 
 def installed_version() -> str | None:
     """The version on disk now (this process still runs the one it started with)."""
-    found = subprocess.run(
+    found = programs.run(
         [
             sys.executable,
             "-I",

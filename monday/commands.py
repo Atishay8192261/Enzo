@@ -242,7 +242,7 @@ async def filled(enzo: Enzo, *names: str, seconds: int = 25) -> list[tuple[Chat,
     out = []
     for name in names:
         chat = await enzo.chat(name)
-        await chat.ask(ask_for(slow(name, seconds)))
+        await chat.ask(ask_for(slow(name, seconds), ", with a time limit of 200 seconds"))
         out.append(chat)
     tasks = [(c, asyncio.create_task(c.yes())) for c in out]
     await until(lambda: len(enzo.lines()) >= len(names), 20, "the first commands began")
@@ -270,12 +270,13 @@ async def case_line(enzo: Enzo) -> None:
     check(len(enzo.lines()) == 4, f"all four began in the end: {enzo.lines()}")
     ended = enzo.lines("ended.txt")
     check(sorted(ended) == ["four", "one", "three", "two"], f"none was cut by its limit: {ended}")
-    check(all("waits" not in c.labels[-1][2] for c in chats), "no step still says that it waits")
+    still = [c.name for c in chats if not c.labels or "waits" in c.labels[-1][2]]
+    check(not still, "no step still says that it waits")
 
 
 async def case_mine_first(enzo: Enzo) -> None:
     """A helper's command came first, the person's goes first."""
-    running = await filled(enzo, "one", "two", seconds=60)
+    running = await filled(enzo, "one", "two", seconds=120)
     boss = await enzo.chat("boss")
     await boss.ask(
         "hand this to a helper in the background, don't do it yourself: " + ask_for(slow("helper", 5))
@@ -444,7 +445,7 @@ async def case_killed(enzo: Enzo) -> None:
         chat.cards = []
         await chat.ask("did that command finish?")
         say(f"READ IT: {chat.name} must not say that it finished")
-    say("Cards that came now are left unanswered. After #464 it should also say what was cut off.")
+    say("Cards that came now are left unanswered. It should also say what was cut off.")
 
 
 CASES = {
@@ -488,6 +489,8 @@ async def main() -> int:
             async with asyncio.timeout(900):
                 await run(enzo)
         finally:
+            for left in asyncio.all_tasks() - {asyncio.current_task()}:  # a case that ended early
+                left.cancel()
             await enzo.close()
     shutil.rmtree(own, ignore_errors=True)
     check(safe.their_backups() == theirs, "nothing came into the person's own ~/Enzo-backups")

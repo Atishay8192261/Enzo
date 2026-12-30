@@ -29,8 +29,8 @@ from tests.agent.strict import StrictBrain
 from tests.gateway.test_api import client, config, events, new_conversation
 
 
-def run(cid: str, command: str) -> Message:
-    args = json.dumps({"command": command})
+def run(cid: str, command: str, **more: bool) -> Message:
+    args = json.dumps({"command": command, **more})
     return Message.assistant(
         tool_calls=(ToolCall(id=cid, name="run_command", arguments_json=args),)
     )
@@ -56,7 +56,8 @@ async def test_approve_for_this_session_covers_the_same_command_only(
         Message.assistant("ran it"),
         run("s2", "echo hi"),
         Message.assistant("ran it again"),
-        run("s3", "git push"),
+        run("s3", "git push"),  # told that a push runs outside the sandbox only
+        run("s3b", "git push", outside_sandbox=True),
         Message.assistant("did not push"),
         run("s4", "echo bye"),
         run("s5", "echo hi"),
@@ -88,7 +89,7 @@ async def test_approve_for_this_session_covers_the_same_command_only(
         got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "c"})).text)
         (push,) = [d for k, d in got if k == "approval_needed"]
         assert push["session"] is None
-        assert push["always_asks"] == "pushes"
+        assert push["always_asks"] == "runs outside the sandbox"
         r = await c.post(
             f"/conversations/{cid}/approvals/{push['id']}",
             json={"approved": True, "scope": "session"},
@@ -130,10 +131,10 @@ async def test_approve_for_this_session_covers_the_same_command_only(
         True,
     )
     assert rows["s2"].id != rows["s1"].id  # ADR 0014: one approval per request
-    assert (rows["s3"].scope, rows["s3"].approved, rows["s3"].session) == (
+    assert (rows["s3b"].scope, rows["s3b"].approved, rows["s3b"].session) == (
         "once",
         False,
-        {"always": "pushes"},
+        {"always": "runs outside the sandbox"},
     )
 
 

@@ -23,6 +23,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from enzo import programs
 from enzo.paths import shown
 from enzo.store.schema import ProjectRow
 
@@ -209,6 +210,7 @@ class Projects:
 
     async def grant(self, raw: str) -> Project:
         folder = self.check(raw)
+        programs.works_in(folder)
         async with self._session() as s:
             found = await s.scalar(select(ProjectRow).where(ProjectRow.path == str(folder)))
             if found is not None:
@@ -228,7 +230,10 @@ class Projects:
     async def all(self) -> list[Project]:
         async with self._session() as s:
             rows = await s.scalars(select(ProjectRow).order_by(ProjectRow.id))
-            return [_project(r) for r in rows]
+            projects = [_project(r) for r in rows]
+        for project in projects:
+            programs.works_in(project.path)
+        return projects
 
     async def find(self, which: str) -> Project:
         """A granted project by its number, name or folder path."""

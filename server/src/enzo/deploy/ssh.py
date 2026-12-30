@@ -10,6 +10,8 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
+from enzo import programs
+
 #: Keys or the agent only; give up on a machine that does not answer; notice a dead connection.
 OPTIONS = (
     "-o",
@@ -80,16 +82,14 @@ class Remote:
 
     def attach(self, words: list[str], *, tty: bool) -> int:
         """Run a command there with this terminal (`enzo deploy logs -f`): its exit code."""
-        done = subprocess.run(self.argv(command=remote_words(words), tty=tty), check=False)  # noqa: S603
+        done = programs.run(self.argv(command=remote_words(words), tty=tty), check=False)
         if done.returncode == SSH_FAILED:
             raise SshError(f"Lost the SSH connection to {self.destination}.")
         return done.returncode
 
     def _run(self, argv: list[str], data: bytes, timeout: float) -> Result:
         try:
-            done = subprocess.run(  # noqa: S603 - the user's own ssh
-                argv, input=data, capture_output=True, timeout=timeout, check=False
-            )
+            done = programs.run(argv, input=data, capture_output=True, timeout=timeout, check=False)
         except FileNotFoundError:
             msg = "Enzo needs the ssh command, which isn't installed on this computer."
             raise SshError(msg) from None

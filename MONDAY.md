@@ -11,11 +11,12 @@ are in main too, after a local AI: each still owes its ChatGPT run before the re
 
 - **In here, with security's OK:** 453, 479, 481, 485, 452, 440, 444, 446, 474, 480, 482 (as joined on
   `test/482-on-queue`), 484, 493, 494, 497, 498 (line 43, was 475), 499 (line 47a, was 461), 500, 501,
-  502, 505, 506.
-- **Missing, still changing:** 437. With it goes 469: skip part B, its lines need both.
+  502, 505, 506, 437 (`1a527100`), and 469 joined with it (`ffe59546`): part B can run now.
+- **437 and 480, 498:** 437 lets Enzo start programs from one place only (`enzo/programs.py`). The daily backup (498) and
+  staying awake (480) start one each, so whichever merges second changes `asyncio.create_subprocess_exec` to `programs.start`.
 - **Missing, waits for its own test on the Mac:** Enzo's own web search (486, 488, 489, 490) and 495, on `test/own-web`.
 - **Left out, can wait:** 439 (line 45), 456, 457 (line 46).
-- 497, 500, 501, 502, 505 and 506 have no line here: their real AI asks are in their own descriptions.
+- 437 (11 asks), 497, 500, 501, 502, 505 and 506 have no line here: their real AI asks are in their own descriptions.
 
 **State: NOT TESTED with real AI as one build.** Some fixes passed alone on ChatGPT: see issue 129 and each pull request.
 The checks on this branch ran with a scripted AI. They prove nothing about how a real AI uses Enzo.

@@ -23,7 +23,6 @@ import functools
 import io
 import logging
 import os
-import subprocess
 import tempfile
 import threading
 import time
@@ -38,6 +37,7 @@ import psutil
 import Quartz
 from PIL import Image
 
+from enzo import programs
 from enzo.desktop.base import (
     App,
     Button,
@@ -254,7 +254,7 @@ class MacBackend:
         screen = self.screen()
         with tempfile.TemporaryDirectory(prefix="enzo-shot-") as folder:
             path = Path(folder) / "screen.png"
-            done = subprocess.run(  # noqa: S603 - Apple's own tool, fixed arguments
+            done = programs.run(
                 ["/usr/sbin/screencapture", "-x", "-m", "-t", "png", str(path)],
                 capture_output=True,
                 timeout=15,
@@ -316,7 +316,7 @@ class MacBackend:
                 return
             time.sleep(0.05)
         target = ["-b", app.bundle] if app.bundle else ["-a", app.name]
-        subprocess.run(["/usr/bin/open", *target], capture_output=True, timeout=15, check=False)  # noqa: S603
+        programs.run(["/usr/bin/open", *target], capture_output=True, timeout=15, check=False)
 
     # -- apps that are not running --------------------------------------------------------------
 
@@ -340,7 +340,7 @@ class MacBackend:
         found = self.installed(name)
         if found is None:
             return False
-        done = subprocess.run(  # noqa: S603 - Apple's own tool
+        done = programs.run(
             ["/usr/bin/open", "-a", found], capture_output=True, timeout=15, check=False
         )
         return done.returncode == 0

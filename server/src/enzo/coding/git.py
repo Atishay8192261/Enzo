@@ -11,6 +11,7 @@ import os
 import signal
 from pathlib import Path
 
+from enzo import programs
 from enzo.tools.shell import _env
 
 SAFE = ("-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "color.ui=false")
@@ -31,7 +32,7 @@ def env() -> dict[str, str]:
 
 async def git(root: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
     """``git args`` in ``root``; its output, or a ``GitError`` with what it printed."""
-    proc = await asyncio.create_subprocess_exec(
+    proc = await programs.start(
         "git",
         *SAFE,
         *args,

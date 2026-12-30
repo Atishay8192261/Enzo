@@ -60,6 +60,7 @@ from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
     BrowserInUse,
     ComputerInUse,
+    StepSays,
     conversation_var,
     notice_var,
     origin_var,
@@ -222,6 +223,7 @@ type ServiceEvent = (
     | TakenBack
     | BrowserInUse
     | ComputerInUse
+    | StepSays
 )
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the

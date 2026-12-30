@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from enzo import programs
 from enzo.schedule.notify import Notify
 from enzo.store.schema import MessageRow
 from enzo.tools.registry import plain_words
@@ -84,7 +85,7 @@ class AutoBackup:
         return said is not None and (last is None or said > last)
 
     async def _run(self) -> None:
-        process = await asyncio.create_subprocess_exec(
+        process = await programs.start(
             *self._command,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,

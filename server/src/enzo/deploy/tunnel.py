@@ -21,7 +21,7 @@ from pathlib import Path
 
 import psutil
 
-from enzo import launcher
+from enzo import launcher, programs
 from enzo.deploy.record import Deployment
 from enzo.deploy.ssh import Remote, SshError, explain
 from enzo.paths import private_dir
@@ -160,7 +160,7 @@ def _spawn(here: Path, dep: Deployment, ssh: str) -> None:
         forward,
     )
     with (here / LOG).open("wb") as log:
-        process = subprocess.Popen(  # noqa: S603 - the user's own ssh
+        process = programs.popen(
             argv,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

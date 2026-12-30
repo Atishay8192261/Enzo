@@ -285,7 +285,7 @@ def uv_steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[list[str]]
         updates, "upgrade_argv", lambda: ["/bin/uv", "tool", "upgrade", "enzo-agent"]
     )
     monkeypatch.setattr(rosetta, "under_rosetta", lambda: False)
-    monkeypatch.setattr("enzo.updates.subprocess.run", run)
+    monkeypatch.setattr("enzo.updates.programs.run", run)
     monkeypatch.setattr(updates, "_release_files", files)
     monkeypatch.setattr(updates, "installed_version", lambda: "0.3.0")
     return ran
@@ -318,7 +318,7 @@ def test_a_download_that_does_not_match_installs_nothing(
         code = 1 if argv[1] == "pip" else 0
         return subprocess.CompletedProcess(argv, code, "", "Hash mismatch for `anyio==4.0.0`")
 
-    monkeypatch.setattr("enzo.updates.subprocess.run", run)
+    monkeypatch.setattr("enzo.updates.programs.run", run)
     done = updates.upgrade("0.3.0")
     assert done.ok is False
     assert "did not match the SHA-256" in done.output
@@ -427,7 +427,7 @@ async def test_the_update_routes_need_the_token(tmp_path: Path, installed: None)
 
 
 def test_the_upgrade_command_is_uv_tool_in_a_uv_install(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("enzo.updates.shutil.which", lambda _: "/home/me/.local/bin/uv")
+    monkeypatch.setattr("enzo.updates.programs.find", lambda _: "/home/me/.local/bin/uv")
     monkeypatch.setattr("enzo.updates.sys.prefix", "/home/me/.local/share/uv/tools/enzo-agent")
     monkeypatch.setattr(rosetta, "under_rosetta", lambda: False)
     assert updates.upgrade_argv() == ["/home/me/.local/bin/uv", "tool", "upgrade", "enzo-agent"]
@@ -444,5 +444,5 @@ def test_the_upgrade_command_is_uv_tool_in_a_uv_install(monkeypatch: pytest.Monk
     monkeypatch.setattr("enzo.updates.sys.prefix", "/home/me/enzo/server/.venv")  # a clone
     assert updates.upgrade_argv() is None
     monkeypatch.setattr("enzo.updates.sys.prefix", "/home/me/.local/share/uv/tools/enzo-agent")
-    monkeypatch.setattr("enzo.updates.shutil.which", lambda _: None)
+    monkeypatch.setattr("enzo.updates.programs.find", lambda _: None)
     assert updates.upgrade_argv() is None
