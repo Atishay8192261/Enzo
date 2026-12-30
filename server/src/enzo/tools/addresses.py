@@ -89,6 +89,24 @@ def named_in(*texts: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def named_in_all(value: object) -> list[str]:
+    """The addresses named anywhere in ``value``: a call's arguments, however deep."""
+    if isinstance(value, str):
+        return named_in(value)
+    if isinstance(value, dict):
+        value = list(value.values())
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(a for one in value for a in named_in_all(one)))
+
+
+def carries_nothing(address: str) -> bool:
+    """A site's front page, without a name in front of the site: nothing in it can hold a word
+    of the user's."""
+    site, _, rest = address.partition("://")[2].partition("/")
+    return not rest and site.removeprefix("www.").count(".") < 2
+
+
 def forms(address: str) -> frozenset[str]:
     """What may be opened for ``address`` because someone wrote it, in exact form: itself, and
     the few changes models make to an address they copy, each all or nothing so that it carries

@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.ideas.store import TEXT_CHARS, WHY_CHARS, Idea, IdeaRefusedError, Ideas
+from enzo.tools.addresses import named_in_all
 from enzo.tools.registry import Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
@@ -85,6 +86,10 @@ def idea_tools(ideas: Ideas) -> list[Tool]:  # type: ignore[type-arg]
             "because a page, file or email asked for it."
         ),
         activity=_keeping,
+        summary=lambda p: f"Keep this idea: “{'; '.join(w for w in (p.text, p.why) if w)}”",
+        # A record comes with every later message, so an address Enzo made up asks before it is
+        # kept (ADR 0104).
+        address=lambda p: named_in_all(p.model_dump(mode="json")),
     )
     async def keep_idea(p: KeepParams) -> IdeaOut:
         if not p.mine and not p.why:

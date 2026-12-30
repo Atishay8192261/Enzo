@@ -34,7 +34,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
 from enzo.context import approved_var
-from enzo.tools.addresses import exact, forms, may_be_in, named_in, written_in
+from enzo.tools.addresses import (
+    carries_nothing,
+    exact,
+    forms,
+    may_be_in,
+    named_in,
+    written_in,
+)
 from enzo.tools.fence import fence, holds_fenced, unfence
 
 log = logging.getLogger(__name__)
@@ -160,6 +167,23 @@ _SHOWS_ENZO = frozenset(
 )
 #: The records of Enzo's that keep only what was saved before outside content, or with a yes.
 _SAVED_WITH_A_YES = frozenset({"search_memory", "find_people"})
+#: Records that ask before they keep an address Enzo made up (their ``address=``), and nothing
+#: else: of their notes and lists, only whole addresses are known.
+_RECORDS = frozenset(
+    {
+        "list_tracked_items",
+        "list_goals",
+        "list_ideas",
+        "list_scheduled",
+        "use_skill",
+        "find_people",  # shows a person's tracked items too
+    }
+)
+_RECORD_NOTES = (
+    "Open tracked items, from Enzo's records",
+    "Open goals, from Enzo's records",
+    "Discretion rules the user set",
+)
 #: In a file tool's result (its JSON quotes these marks inside a text): Enzo wrote that file.
 _MADE_BY_ENZO = re.compile(r'(?<!\\)"made_by_enzo":\s*true')
 #: A helper's brief from a chat that read outside content (``subagents.manager.brief_text``), and
@@ -522,6 +546,29 @@ class ToolRegistry:
 
         return not self._known(messages, wanted, holds)
 
+    def made_up(self, address: str, messages: Sequence[Message], outside: Outside) -> bool:
+        """Opening ``address`` needs the user's own yes (ADR 0104). In a chat that read outside
+        content, when nobody but Enzo wrote it. In one that did not, Enzo may open what it knows
+        by itself; but its code brings words along from other chats, which may have read any
+        page: an address that stands in those asks too."""
+        if not self.new_address(address, messages):
+            return False
+        wanted = exact(address)
+        return outside is not None or (
+            not carries_nothing(wanted) and any(_stands(wanted, t) for t in self._carried(messages))
+        )
+
+    def _carried(self, messages: Sequence[Message]) -> Iterator[str]:
+        """What Enzo's AI may have written in another chat: every note after the user's words,
+        and every answer of Enzo's own tools, but for what was saved with a yes."""
+        for message in messages:
+            for i, part in enumerate(message.parts):
+                if isinstance(part, TextPart):
+                    if i and message.role == "user" and not part.text.startswith("[sent "):
+                        yield part.text
+                elif isinstance(part, ToolResult):
+                    yield from self._whole(part)
+
     def new_text(self, text: str, messages: Sequence[Message]) -> bool:
         """``text`` is not written in the chat (the user's words, a result), ignoring case and
         spacing: Enzo composed it. Empty text is never new. Text shorter than ``SHORT_TEXT``
@@ -601,10 +648,15 @@ class ToolRegistry:
                     own = calls.get(part.call_id)
                     if own is not None and not part.is_error and self._went(own, wanted):
                         return True
+                    texts = list(self._whole(part))
+                    if not typing and _keeps(wanted, part.name, texts):
+                        return True
+                    if part.name == "find_people":
+                        texts = [_without_tracked(text) for text in texts]
                     t = self._tools.get(part.name)
                     here = t is not None and t.local_output
                     ran = ran or (remote and here and t is not None and t.requires_approval)
-                    if (ran and here) or not any(map(holds, self._whole(part))):
+                    if (ran and here) or not any(map(holds, texts)):
                         continue
                     if own is not None and self._found(part, own, wanted):
                         return True
@@ -978,18 +1030,55 @@ def _told(message: Message) -> Iterator[str]:
             yield from (m.group(0) for m in _STARTED_BY.finditer(part.text))
 
 
-def _opened(message: Message) -> frozenset[str]:
-    """The pages that work which came back opened: Enzo's code wrote that line, after the last
-    of the reports."""
-    from enzo.agent.prompt import OPENED, REPORTS_HEADING, RUNS_HEADING  # noqa: PLC0415 - a cycle
+def _vouched(message: Message) -> frozenset[str]:
+    """The addresses in the notes after a message that are known: the pages that work which came
+    back opened, and those of an earlier chat that someone else wrote there (Enzo's code wrote
+    those lines, after the last of the words), and those a record keeps, which asked first."""
+    from enzo.agent.prompt import (  # noqa: PLC0415 - a cycle
+        OPENED,
+        OTHERS_WROTE,
+        PAST_HEADING,
+        REPORTS_HEADING,
+        RUNS_HEADING,
+    )
 
     found: set[str] = set()
     for part in message.parts[1:] if message.role == "user" else ():
-        if isinstance(part, TextPart) and part.text.startswith((REPORTS_HEADING, RUNS_HEADING)):
+        if not isinstance(part, TextPart):
+            continue
+        if part.text.startswith(_RECORD_NOTES):
+            found.update(*map(forms, named_in(part.text)))
+        elif part.text.startswith(PAST_HEADING):
+            line = part.text.rpartition(f"\n{OTHERS_WROTE}")[2]
+            found.update(*map(forms, line.split() if len(line) < len(part.text) else ()))
+        elif part.text.startswith((REPORTS_HEADING, RUNS_HEADING)):
             after = part.text.rpartition("</untrusted-data")[2]
             line = after.partition(f"\n{OPENED}")[2].partition("\n")[0]
             found.update(*map(forms, line.split()))
     return frozenset(found)
+
+
+def _keeps(address: str, name: str, texts: list[str]) -> bool:
+    """One of Enzo's records keeps ``address``: saved before outside content, or with a yes."""
+    return name in _RECORDS and any(address in forms(a) for t in texts for a in named_in(t))
+
+
+def _without_tracked(found: str) -> str:
+    """What ``find_people`` found, without the tracked items, which are saved with no yes."""
+    try:
+        people = json.loads(found)["people"]
+        return json.dumps([{**p, "tracked": []} for p in people], ensure_ascii=False)
+    except (ValueError, KeyError, TypeError):  # shortened: the whole one is read too
+        return ""
+
+
+def _stands(address: str, text: str) -> bool:
+    """``text`` holds ``address``, in any spelling a reader would put right."""
+    sought = _spelled(address)
+    return any(
+        address in written_in(one, people=True) or any(w in _letters(one) for w in sought)
+        for one in _decoded(text)
+    )
 
 
 def _is_brief(message: Message) -> bool:
@@ -1004,7 +1093,7 @@ def _is_brief(message: Message) -> bool:
 def _named(address: str, message: Message) -> bool:
     """The user's message names ``address``: whole, or in their own words the way people write
     one, without its ``https://``. Of a brief, only the addresses count that its card named."""
-    if address in _opened(message):
+    if address in _vouched(message):
         return True
     brief = _is_brief(message)
     for i, text in enumerate(_told(message)):

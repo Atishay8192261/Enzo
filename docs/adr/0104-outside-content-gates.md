@@ -60,10 +60,15 @@ Three ways text Enzo reads could act for its writer without a card:
    Text is known only when Enzo's own AI could not have written it (2026-12-30). Known: the user's own message (or the
    instruction of a task or watch they approved); the mail or the readings that started the turn; memories and people,
    which are saved with a yes after outside content; what the web, mail, an app or a file of the user's shows. Not
-   known: every other note Enzo's code adds to a message (goals, tracked items, rules, earlier chats, reports, and any
-   added later); the results of Enzo's own records; an earlier chat, a brief or a panel read back; a file Enzo made or
-   changed, in any chat (`made_by_enzo`); and, once outside content was read, what a command printed. A hit's address
+   known: every other note Enzo's code adds to a message (earlier chats, reports, and any added later); the results of
+   Enzo's own tools; an earlier chat, a brief or a panel read back; a file Enzo made or changed, in any chat
+   (`made_by_enzo`); and, once outside content was read, what a command printed. A hit's address
    without its advert marks (`utm_…`), and the front page of a known address, count as known.
+   Words that come back in a later chat keep that rule (2026-12-30). Whatever Enzo keeps for later chats (a tracked item, a
+   goal's steps, an idea, a rule, a memory, a person, a reminder) asks first when it names an address Enzo made up, so the
+   addresses in those records are known. Of an earlier chat's words, Enzo's code lists the addresses that needed no yes in
+   that chat ("Addresses above that Enzo did not write"); only those are known. A chat that read nothing opens what Enzo
+   knows by itself without a card, but an address that stands in unlisted words from another chat asks there too.
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted

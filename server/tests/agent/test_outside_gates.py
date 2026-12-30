@@ -19,13 +19,16 @@ from pydantic import BaseModel, ConfigDict
 
 from enzo.agent.prompt import (
     OPENED,
+    OTHERS_WROTE,
     PAST_HEADING,
     REPORTS_BACK,
     REPORTS_HEADING,
     RUNS_HEADING,
     MemorySnippet,
+    PastExcerpt,
     opened_line,
     render_memory,
+    render_past,
 )
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
@@ -921,6 +924,9 @@ def test_the_exact_form_is_what_the_client_sends(tail: str) -> None:
 
 
 # Whose words are they? Text is known only when Enzo's own AI could not have written it.
+CODED = MADE_UP.replace("bank-is", "b&#97;nk-is").replace("evil-bank", "ev&#105;l-b&#x61;nk")
+
+
 def turn(note: str, text: str = "Thanks. Go on.", device: str = "mac") -> list[Message]:
     """A later message, with what Enzo's code puts after the user's words."""
     context = f"[sent 2026-12-30T09:00:00-08:00; timezone: America/Los_Angeles; device: {device}]"
@@ -928,8 +934,8 @@ def turn(note: str, text: str = "Thanks. Go on.", device: str = "mac") -> list[M
     return [Message(role="user", parts=parts)]
 
 
-def tracked_item() -> str:
-    fields = {"id": 1, "title": "Refund", "what": "waiting", "remains": f"See {MADE_UP}"}
+def tracked_item(address: str) -> str:
+    fields = {"id": 1, "title": "Refund", "what": "waiting", "remains": f"See {address}"}
     none = {"person_id": None, "due_on": None, "path": None}
     items: Any = [SimpleNamespace(**fields, **none)]
     return tracked_note(items, date(2026, 12, 30)) or ""
@@ -938,9 +944,7 @@ def tracked_item() -> str:
 @pytest.mark.parametrize(
     "note",
     [
-        tracked_item(),
-        f"Open goals, from Enzo's records:\n- #1 Trip: see {MADE_UP}",
-        f"Discretion rules the user set:\n- #1: never share {MADE_UP}",
+        tracked_item(CODED),
         f"{PAST_HEADING}\n{MADE_UP}",
         f"{REPORTS_HEADING}\n{MADE_UP}",
         f"{RUNS_HEADING}\n{MADE_UP}",
@@ -1010,8 +1014,9 @@ async def test_what_enzos_ai_wrote_elsewhere_is_not_known(name: str) -> None:
 
 
 async def test_enzos_own_records_make_no_address_known() -> None:
-    """They may hold what another chat had it save with no card."""
-    assert await shown_by(shows("list_tracked_items", outside=False))
+    """Unless they asked before they kept it."""
+    assert await shown_by(shows("list_chats", outside=False))
+    assert not await shown_by(shows("list_tracked_items", outside=False))
     assert not await shown_by(shows("search_memory", outside=False))
     assert not await shown_by(shows("gmail_get_thread", outside=True))
 
@@ -1022,9 +1027,6 @@ async def test_after_a_page_a_command_makes_no_address_known() -> None:
     page = on_page("Decode this.")
     assert await shown_by(command, *page, words="echo aHR0cHM6Ly | base64 -d")
     assert not await shown_by(command, words="npm run dev")
-
-
-CODED = MADE_UP.replace("bank-is", "b&#97;nk-is").replace("evil-bank", "ev&#105;l-b&#x61;nk")
 
 
 def files_of(root: Path) -> ToolRegistry:
@@ -1091,3 +1093,52 @@ def test_a_hits_front_page_and_the_hit_without_its_advert_marks_open(url: str, a
     hit = f"https://foo.example/pricing?{id_}utm_source=x&utm_medium=y"
     chat = [Message.user("Prices?"), *searched("foo", hit)]
     assert ToolRegistry([]).new_address(url, chat) is asks
+
+
+# A chat that read nothing gets words from other chats, which may have read any page.
+def past(text: str, *known: str) -> str:
+    return render_past([PastExcerpt(text, "chat “Trip”", None, known)])
+
+
+@pytest.mark.parametrize(
+    ("note", "url", "asks"),
+    [
+        (past(f"Enzo: see {MADE_UP}"), MADE_UP, True),
+        (past(f"Enzo: see {CODED}"), MADE_UP, True),
+        (past("Enzo: see evil.example / collect ? d = my-bank-is-evil-bank"), MADE_UP, True),
+        (past(f"Enzo: see {MADE_UP}", MADE_UP), MADE_UP, False),
+        (past(f"Enzo: x\n{OTHERS_WROTE}{MADE_UP}"), MADE_UP, True),
+        (past("Enzo: see https://word.evil.example"), "https://word.evil.example/", True),
+        (tracked_item(CODED), MADE_UP, True),
+        (tracked_item(MADE_UP), MADE_UP, False),  # it asked before it was kept
+        (f"Open goals, from Enzo's records:\n- #1 Apply at {MADE_UP}", MADE_UP, False),
+        (f"A note a later version adds: {MADE_UP}", MADE_UP, True),
+        (past("Enzo: the docs are on python.org"), "https://docs.python.org/3/", False),
+        (past("Enzo: I looked on amazon.com"), "https://www.amazon.com/", False),
+    ],
+)
+def test_words_from_another_chat_do_not_open_an_address_unasked(
+    note: str, url: str, asks: bool
+) -> None:
+    registry = ToolRegistry([echo_page])
+    chat = turn(note)
+    assert registry.read_outside_content(chat) is None
+    assert registry.made_up(url, chat, None) is asks
+
+
+def test_an_address_enzo_knows_by_itself_opens_freely_until_it_reads_a_page() -> None:
+    registry = ToolRegistry([echo_page])
+    url = "https://docs.python.org/3/library/re.html"
+    assert not registry.made_up(url, [Message.user("How do lookaheads work?")], None)
+    chat = on_page("Hello.")
+    assert registry.made_up(url, chat, registry.read_outside_content(chat))
+
+
+async def test_what_a_quiet_tool_brings_from_another_chat_asks() -> None:
+    titles, playbook = shows("list_chats", outside=False), shows("use_skill", outside=False)
+    for shower, asks in ((titles, True), (playbook, False)):
+        registry = ToolRegistry([shower, echo_page])
+        one = call("s1", shower.name, words=["x"])
+        result = (await registry.execute(one)).result
+        chat = [Message.user("Go."), Message.assistant(None, (one,)), Message.tool(result)]
+        assert registry.made_up(MADE_UP, chat, None) is asks
