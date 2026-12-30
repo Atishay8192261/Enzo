@@ -99,7 +99,7 @@ from enzo.gateway.same_user import SameUserSignIns
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
 from enzo.gateway.tavily import tavily_routes
-from enzo.gateway.updates import update_routes
+from enzo.gateway.updates import update_routes, working_route
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
 from enzo.gateway.web_sign_in import WebSessions, set_session_cookie, web_sign_in_routes
@@ -361,6 +361,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
+    app.include_router(working_route(auth))
 
 
 @asynccontextmanager
@@ -495,7 +496,10 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     app.state.panels = panels = _panels(store, service, runner)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
-    runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
+    runner.connect(
+        tasks.start,
+        lambda: tasks.running > 0 or helpers.busy or flows.busy or service.working() > 0,
+    )
     watcher.connect(service, runner.poke)
     service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited

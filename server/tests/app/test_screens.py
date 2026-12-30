@@ -145,16 +145,23 @@ def test_a_step_shows_its_letters_whole(open_enzo: Open, chats: dict[str, str]) 
     assert step.evaluate("e => e.scrollHeight <= e.clientHeight")
 
 
-def test_the_button_that_ends_arranging_can_be_read(open_enzo: Open, chats: dict[str, str]) -> None:
-    """The mouse is still on it after Arrange: the hover's look hid the word Done."""
+@pytest.mark.parametrize(
+    ("mode", "colors"),
+    [
+        ("light", ["rgb(249, 249, 250)", "rgb(29, 29, 31)"]),
+        ("dark", ["rgb(29, 29, 31)", "rgb(245, 245, 247)"]),
+    ],
+)
+def test_the_button_that_ends_arranging_can_be_read(
+    open_enzo: Open, chats: dict[str, str], mode: str, colors: list[str]
+) -> None:
+    """The mouse is still on it after Arrange: the hover's look hid the word Done. The look is
+    chosen here: on Auto it follows the clock, and this passed only at night."""
     page = open_enzo(DESKTOP)
+    page.evaluate("m => localStorage.setItem('enzo.appearance', JSON.stringify({mode: m}))", mode)
+    page.reload()
     page.get_by_role("button", name="Home full window").click()
     page.get_by_role("button", name="Arrange").click()
     done = page.get_by_role("button", name="Done", exact=True)
-    text, ground = done.evaluate(
-        "e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]"
-    )
-    # The look follows the hour: dark at night, light by day. This passed only at night.
-    night = ("rgb(29, 29, 31)", "rgb(245, 245, 247)")
-    day = ("rgb(249, 249, 250)", "rgb(29, 29, 31)")
-    assert (text, ground) in (night, day)
+    shown = done.evaluate("e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]")
+    assert shown == colors

@@ -1028,9 +1028,11 @@ class ConversationService:
     def running(self, conversation_id: uuid.UUID) -> bool:
         return conversation_id in self._running
 
-    def working(self) -> bool:
-        """A turn runs in any chat (a reply, a scheduled run, a helper): not a time to restart."""
-        return bool(self._running)
+    def working(self) -> int:
+        """In how many chats a turn runs (a reply, a scheduled run, a helper) or how it ended is
+        still being written down: while any does, it is not a time to stop. What waits behind an
+        open card is not work: it is in the saved line, and goes on at the next start."""
+        return len(self._running.keys() | set(self._tasks.values()))
 
     def busy(self, conversation_id: uuid.UUID) -> bool:
         """A turn runs, or one waits to start: Enzo starts nothing of its own here."""
