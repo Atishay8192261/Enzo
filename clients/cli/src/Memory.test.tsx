@@ -172,3 +172,31 @@ describe("/memory quiet and unquiet (ADR 0094)", () => {
     expect(setMemoryQuiet).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("/memory always (ADR 0121)", () => {
+  it("marks what is always in mind in the list, and says how to stop it", async () => {
+    const nuts = { ...SEATS, text: "Is allergic to nuts.", always: "safety" as const };
+    await using s = await screen(
+      fakeClient({ memories: async () => ({ ...KNOWN, memories: [nuts, SISTER] }) }),
+      { height: 40 },
+    );
+    await enter(s, "/memory");
+    const card = await until(s, "Is allergic to nuts.");
+    expect(card).toContain("in “Trip to NYC” · always in mind · #2");
+    expect(card).toContain("/memory always <number> off");
+  });
+
+  it("takes one off and puts it back by its number", async () => {
+    const setMemoryAlways = mock(async (id: number, _always: boolean) => ({ ...SISTER, id }));
+    await using s = await screen(fakeClient({ setMemoryAlways }), { height: 40 });
+    await enter(s, "/memory always 3 off");
+    await until(s, "only when you talk about it");
+    expect(setMemoryAlways).toHaveBeenLastCalledWith(3, false);
+    await enter(s, "/memory always 3");
+    await until(s, "Enzo keeps memory #3 in mind in every chat");
+    expect(setMemoryAlways).toHaveBeenLastCalledWith(3, true);
+    await enter(s, "/memory always 3 on");
+    await until(s, "Usage: /memory always <number>");
+    expect(setMemoryAlways).toHaveBeenCalledTimes(2);
+  });
+});

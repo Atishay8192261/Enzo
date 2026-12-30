@@ -1,10 +1,19 @@
 """The prompt is a pure function of the transcript and the latest summary (ADR 0024)."""
 
+import json
 from pathlib import Path
 
+from enzo.agent.service import TurnMeta, _user_message
 from enzo.brain.models import ImagePart, Message, NativePart, TextPart, ToolCall, ToolResult
 from enzo.compaction import Compaction, Summary, build_view
-from enzo.compaction.view import Retire, turn_positions, without_replay
+from enzo.compaction.view import (
+    REPORT_CHARS,
+    REPORTS_CHARS,
+    Retire,
+    turn_positions,
+    without_replay,
+)
+from enzo.tools.focus import loaded_toolboxes
 from enzo.tools.stored import IDS, OutputStore
 
 SYSTEM = Message.system("rules")
@@ -179,3 +188,86 @@ def test_a_screenshot_is_not_repeated_once_replaced(tmp_path: Path) -> None:
     view = build_view(chat, None, retire=retire)
     assert not any(m.images for m in view)
     assert "view_image shows it again" in contents(view)[0]
+
+
+# ---------- a task's or watch's chat (ADR 0123) ----------
+
+
+def a_run(n: int, *, device: str = "schedule", report: str = "") -> list[Message]:
+    """One run of "Check the price": the page read, then what it reported."""
+    asked = _user_message("Check the price", TurnMeta(device=device, note=f"Run {n}."))
+    return [asked, *step(f"c{n}", "read_page", f"page {n}", NATIVE), reply(report or f"${n}.00")]
+
+
+def load(cid: str, *boxes: str) -> list[Message]:
+    call = ToolCall(id=cid, name="load_tools", arguments_json=json.dumps({"toolboxes": boxes}))
+    content = json.dumps({"loaded": boxes, "tools": []})
+    return [
+        Message(role="assistant", parts=(NATIVE, call)),
+        Message.tool(ToolResult(call_id=cid, name="load_tools", content=content)),
+    ]
+
+
+def test_a_tasks_older_runs_are_only_what_they_reported() -> None:
+    first = a_run(1)
+    chat = [SYSTEM, first[0], *load("l1", "files", "google"), *first[1:]]
+    for n in range(2, 7):
+        chat += a_run(n)
+    now = _user_message("Check the price", TurnMeta(device="schedule"))
+    view = build_view([*chat, now], None)
+    # Runs 5 and 6 whole, 1 to 4 as their reports, in order, in Enzo's own voice.
+    assert contents(view)[1:] == ["page 5", "page 6"]
+    assert view[1].text.startswith("[Earlier runs in this chat are not repeated (4 of them). What")
+    record_ = view[4]
+    assert record_.role == "assistant"
+    assert [line.split(": ")[-1] for line in record_.text.splitlines()] == [
+        "$1.00", "$2.00", "$3.00", "$4.00"
+    ]  # fmt: skip
+    # What the first run loaded stays loaded: no run pays to load it again.
+    assert loaded_toolboxes(view) == ["files", "google"]
+    # Every result still follows its call, and no thinking follows what changed.
+    calls = [c.id for m in view for c in m.tool_calls]
+    results = [p.call_id for m in view for p in m.parts if isinstance(p, ToolResult)]
+    assert calls == results
+    assert not any(isinstance(p, NativePart) for m in view for p in m.parts)
+    assert view[-1] == now
+
+
+def test_what_the_user_said_in_a_tasks_chat_is_never_reduced() -> None:
+    said = _user_message("From now on, say it in euros", TurnMeta(device="web"))
+    chat = [SYSTEM, *a_run(1), said, reply("Euros from now on.")]
+    for n in range(2, 40):
+        chat += a_run(n, device="watch")
+    view = build_view([*chat, _user_message("And now?", TurnMeta(device="web"))], None)
+    assert said in view
+    assert view[view.index(said) + 1].text == "Euros from now on."
+    # An ordinary chat is sent as it is, however long.
+    plain = [SYSTEM]
+    for n in range(40):
+        plain += [_user_message(f"q{n}", TurnMeta(device="web")), reply("a")]
+    assert build_view(plain, None) == plain
+
+
+def test_a_tasks_chat_stops_growing() -> None:
+    chat = [SYSTEM]
+    sizes = []
+    for n in range(1, 301):
+        chat += a_run(n, report=f"Run {n}: " + "it fell again, by a little more. " * 40)
+        view = build_view(
+            [*chat, _user_message("Check the price", TurnMeta(device="schedule"))], None
+        )
+        sizes.append(sum(len(m.model_dump_json()) for m in view))
+    assert max(sizes[100:]) < 1.05 * sizes[100]
+    (record_,) = [m for m in view if m.text.startswith("- ")]
+    lines = record_.text.splitlines()
+    assert len(record_.text) <= REPORTS_CHARS + len(lines)
+    assert "Run 298: " in lines[-1]  # the newest are the ones that stay
+    assert all(len(line) < REPORT_CHARS + 40 for line in lines)
+
+
+def test_a_run_that_never_answered_leaves_no_line() -> None:
+    silent = _user_message("Check the price", TurnMeta(device="schedule"))
+    chat = [SYSTEM, silent, silent, silent, silent]
+    view = build_view(chat, None)
+    assert view[1].text == "[Earlier runs in this chat are not repeated (1 of them).]"
+    assert not [m for m in view if m.role == "assistant"]

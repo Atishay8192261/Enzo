@@ -20,21 +20,35 @@ import logging
 import os
 import re
 import tempfile
+import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from enzo.brain.models import Message, TextPart, ToolResult
 from enzo.context import current_conversation, turn_var
-from enzo.memory.facts import HAND_EDIT, KINDS, Fact, Kind, SaidBy, provenance, same_key
+from enzo.memory.always import OFF, Always, always_of, kept, why_sent
+from enzo.memory.facts import (
+    HAND_EDIT,
+    KINDS,
+    MEMORY_HEADING,
+    Fact,
+    Kind,
+    SaidBy,
+    memory_line_start,
+    provenance,
+    same_key,
+)
 from enzo.memory.guard import secret_reason
 from enzo.memory.memory_md import MEMORY_FILE, Line, Parsed, before_ends, parse, render
 from enzo.memory.sensitive import KeepOut, Topic
-from enzo.store.schema import Conversation, MemoryRow
+from enzo.store.recalled import FORGOTTEN, Gone, take_out
+from enzo.store.schema import Conversation, MemoryRow, MessageRow
 
 if TYPE_CHECKING:
     from enzo.semantic import SemanticIndex
@@ -148,10 +162,13 @@ class Memory:
         imported_from: str | None = None,
         topic: Topic | None = None,
         quiet: bool = False,
+        always: Always | None = None,
     ) -> Fact:
         """Keep a fact. ``topic`` is what the brain says it is about, when sensitive: only a
         memory the brain chose to save has one (what the user typed is never checked). A correction
-        keeps the quiet of the memory it replaces (ADR 0094); otherwise ``quiet`` says it."""
+        keeps the quiet of the memory it replaces (ADR 0094); otherwise ``quiet`` says it.
+        ``always`` is why the brain says it must come with every message; its words can say so
+        too, and a correction keeps it (ADR 0121)."""
         text = " ".join(text.split())
         about = " ".join(about.split()) if about else None
         reason = secret_reason(f"{about or ''} {text}")
@@ -166,7 +183,9 @@ class Memory:
                 key = (same_key(text), same_key(about or ""))
                 for known in await self._facts():
                     if (same_key(known.text), same_key(known.about or "")) == key:
-                        return known  # said again: one memory, not two
+                        # Said again: one memory, not two; now with why it always comes, if new.
+                        return await self._mark(known, always)
+            before: str | None = None
             async with self._sessions.begin() as session:
                 if replaces is not None:
                     old = await session.get(MemoryRow, replaces, with_for_update=True)
@@ -175,6 +194,7 @@ class Memory:
                         raise MemoryRefusedError(msg)
                     old.status = "replaced"
                     quiet = quiet or old.quiet
+                    before = old.always
                 row = MemoryRow(
                     text=text,
                     kind=kind,
@@ -186,6 +206,7 @@ class Memory:
                     turn_id=turn_var.get(),
                     imported_from=imported_from,
                     quiet=quiet,
+                    always=kept(always, text, kind, before, guess=said_by == "inferred"),
                 )
                 session.add(row)
                 await session.flush()
@@ -247,6 +268,20 @@ class Memory:
             await self._write_file()
         return found[0]
 
+    async def tidy(self, conversation_id: uuid.UUID, newest: int) -> int:
+        """After a turn's save: a memory forgotten while the turn ran leaves what it just saved
+        (its recall line, a tool's result naming it). The lock is held for this check only,
+        never while the model works, so a forget waits at most for one save's check."""
+        if newest <= 0:
+            return 0
+        async with self._lock, self._sessions.begin() as session:
+            gone = await gone_since(session, conversation_id, newest)
+            if not gone:
+                return 0
+            changed = await take_out(session, gone_memories(gone, chats=[conversation_id]))
+        log.info("memory.tidied", extra={"memories": gone, "messages": changed})
+        return changed
+
     async def set_quiet(self, memory_id: int, quiet: bool) -> Fact:
         """Turn quiet on or off for a current memory, in place (ADR 0094): not a new version."""
         async with self._lock:
@@ -261,6 +296,40 @@ class Memory:
             await self._write_file()
         (fact,) = await self._facts(MemoryRow.id == memory_id)
         return fact
+
+    async def _mark(self, fact: Fact, always: Always | None) -> Fact:
+        """The brain's own mark on a memory that has none: never over the user's "off"."""
+        mark = kept(always, fact.text, fact.kind, None, guess=fact.said_by == "inferred")
+        if always is None or mark is None:
+            return fact
+        async with self._sessions.begin() as session:
+            row = await session.get(MemoryRow, fact.id, with_for_update=True)
+            if row is not None and row.always is None:
+                row.always = mark
+        (found,) = await self._facts(MemoryRow.id == fact.id)
+        return found
+
+    async def set_always(self, memory_id: int, always: bool) -> Fact:
+        """The user's own choice (ADR 0121): this memory comes with every message, or only when a
+        message is about it. Taken off, neither the brain nor its words put it back."""
+        async with self._lock:
+            await self._read_back()
+            async with self._sessions.begin() as session:
+                row = await session.get(MemoryRow, memory_id, with_for_update=True)
+                if row is None or row.status != "active":
+                    msg = f"There is no current memory {memory_id}."
+                    raise MemoryRefusedError(msg)
+                row.always = (always_of(row.text, row.kind) or "self") if always else OFF
+            log.info("memory.always", extra={"memory": memory_id, "always": always})
+        (fact,) = await self._facts(MemoryRow.id == memory_id)
+        return fact
+
+    async def always(self) -> list[Fact]:
+        """What comes with every message, whatever it is about (ADR 0121), oldest first. A quiet
+        one only when leaving it out could hurt the user. The user's name has its own note."""
+        await self._read_for_later()
+        found = await self._facts(MemoryRow.always.is_not(None), MemoryRow.always != OFF)
+        return [f for f in reversed(found) if f.always and (f.kind, f.about) != ("about", NAME)]
 
     async def all(self) -> list[Fact]:
         """Every current memory, newest first."""
@@ -351,6 +420,16 @@ class Memory:
             if waiting is not None:
                 found.notes = waiting.notes + found.notes
             return found
+
+    async def _read_for_later(self) -> None:
+        """Read hand edits where no one hears what they did: it waits for the next message."""
+        if self.file is None:
+            return
+        async with self._lock:
+            found = await self._read_back()
+            if found is not None and self._waiting is not None:
+                found.notes = self._waiting.notes + found.notes
+            self._waiting = found or self._waiting
 
     async def renew_file(self) -> None:
         """At the gateway's start: a copy from before Enzo wrote a last line is written once more
@@ -497,6 +576,7 @@ async def _apply(
                 replaces=old.id if old is not None else None,
                 turn_id=HAND_EDIT,
                 quiet=line.quiet,
+                always=kept(None, line.text, line.kind, old.always if old is not None else None),
             )
         )
     for row in merge.removed(parsed.written_at):
@@ -601,14 +681,93 @@ class _Merge:
 
 
 async def _forget(session: AsyncSession, memory_id: int) -> int:
-    """Delete a memory and every version before it; how many rows went."""
+    """Delete a memory and every version before it; how many rows went. Their words go from
+    every chat they reached, in the same transaction (``enzo.store.recalled``): the one path for
+    /forget, the web's Delete, the brain's ``forget`` and a line removed by hand."""
     chain = [memory_id]
+    texts: list[str] = []
     row = await session.get(MemoryRow, memory_id)
-    while row is not None and row.replaces is not None:
+    while row is not None:
+        texts += [t for t in (row.text, row.about) if t]
+        if row.replaces is None:
+            break
         chain.append(row.replaces)
         row = await session.get(MemoryRow, row.replaces)
     await session.execute(delete(MemoryRow).where(MemoryRow.id.in_(chain)))
+    await take_out(session, gone_memories(chain, texts))
     return len(chain)
+
+
+def gone_memories(
+    ids: Sequence[int], texts: Sequence[str] = (), chats: Sequence[uuid.UUID] | None = None
+) -> Gone:
+    """Where deleted memories' words can be in a saved chat: their recall lines, the memory
+    tools' results and ``remember``'s own arguments (ADR 0007)."""
+    starts = tuple(memory_line_start(i) for i in ids)
+    known = {same_key(t) for t in texts}
+
+    def lost(args: dict[str, Any]) -> list[str]:
+        if same_key(str(args.get("text", ""))) not in known:
+            return []
+        return [str(args[k]) for k in ("text", "about") if args.get(k)]
+
+    return Gone(
+        heading=MEMORY_HEADING,
+        marks=[s.removeprefix("- ") for s in starts],
+        record=lambda line: line.startswith(starts),
+        tools=MEMORY_TOOLS,
+        in_result=lambda shown: _forgotten(shown, set(ids)),
+        arguments_of=("remember",),
+        card=lambda args: args.get("id") in set(ids),
+        texts=texts,
+        chats=chats,
+        lost=lost if texts else None,
+    )
+
+
+async def gone_since(session: AsyncSession, conversation_id: uuid.UUID, newest: int) -> list[int]:
+    """Memories the chat's ``newest`` saved messages name that no longer exist: forgotten while
+    the turn that saved them ran (security review, 2026-12-23)."""
+    rows = await session.scalars(
+        select(MessageRow.body)
+        .where(MessageRow.conversation_id == conversation_id, MessageRow.role.in_(("user", "tool")))
+        .order_by(MessageRow.seq.desc())
+        .limit(newest)
+    )
+    named: set[int] = set()
+    for body in rows:
+        named |= _named(Message.model_validate(body))
+    if not named:
+        return []
+    known = set(await session.scalars(select(MemoryRow.id).where(MemoryRow.id.in_(named))))
+    return sorted(named - known)
+
+
+def _forgotten(shown: dict[str, object], ids: set[int]) -> dict[str, object] | None:
+    """A memory as a memory tool showed it (``{"id": 3, "text": …}``), its words forgotten."""
+    if shown.get("id") not in ids or "text" not in shown:
+        return None
+    return {
+        k: FORGOTTEN if k in ("text", "about") and isinstance(v, str) else v
+        for k, v in shown.items()
+    }
+
+
+def _named(message: Message) -> set[int]:
+    out: set[int] = set()
+    for part in message.parts[1:] if message.role == "user" else message.parts:
+        if isinstance(part, TextPart) and part.text.startswith(MEMORY_HEADING):
+            out |= {int(m) for m in _LINE.findall(part.text)}
+        elif isinstance(part, ToolResult) and part.name in MEMORY_TOOLS:
+            out |= {int(m) for m in _RESULT_ID.findall(part.content)}
+    return out
+
+
+#: A recalled memory's line, and a memory's number in a memory tool's result.
+_LINE = re.compile(r"^- #(\d+) ", re.MULTILINE)
+_RESULT_ID = re.compile(r'"id":\s*(\d+)')
+#: The tools whose results name memories by number.
+MEMORY_TOOLS = ("remember", "forget", "search_memory")
 
 
 def _keepable(lines: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -683,4 +842,5 @@ def _fact(row: MemoryRow, chat: str | None) -> Fact:
         edited_by_hand=row.turn_id == HAND_EDIT,
         imported_from=row.imported_from,
         quiet=row.quiet,
+        always=why_sent(row.always, row.text, row.quiet),
     )
