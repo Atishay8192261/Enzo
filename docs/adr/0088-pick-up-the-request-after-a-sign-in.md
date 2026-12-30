@@ -67,6 +67,10 @@ by itself. What the code looks like today:
    the list of tools already tells the brain which account is missing. After a tool ran, a reply's words still arm nothing.
    Once the chat read a page, a mail or a file, its words name no account at all, since they may be theirs: on the web such a
    `/login` only opens Settings.
+   **Update (2026-12-30):** the words on the page were changed, but not what the brain was told, and a small local model
+   kept telling web users to run `/login google`. The brain now never reads the command on the web: in its list of toolboxes
+   and in a tool's error it reads "press Connect Google under this reply" (`connect_words`). One place, by the app the
+   message came from; tools go on saying it one way, and what is stored does not change. The terminal is as before.
 
 ## Not built
 

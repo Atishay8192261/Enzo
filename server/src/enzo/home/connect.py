@@ -7,12 +7,12 @@ brief that read through ``Sources.call`` and found no connected tool. One record
 is still not connected and was not dismissed in the last 30 days.
 """
 
-import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from enzo.agent.loop import TurnOutcome
+from enzo.connect_words import named
 from enzo.home.state import editing, load, moment
 
 #: service: (its name for the user, the settings section that connects it)
@@ -25,8 +25,6 @@ SERVICES = {
 DISMISSED_FOR = timedelta(days=30)
 #: The latest reason is kept fresh this often (a watch checks every few minutes).
 REFRESH_AFTER = timedelta(hours=1)
-#: The sign-in a tool error asks for: ``/login google read``, ``run /login github``.
-_HINT = re.compile(r"/login (google|github)\b")
 #: What Enzo would have done, by the connector a call went through (service label or tool name).
 _READS = {
     "Gmail": ("google", "read your email"),
@@ -104,11 +102,11 @@ class ConnectNotes:
         if outcome.failure == "not_connected":
             record(self._config_dir, "model", "answer you")
         for done in outcome.tool_outcomes:
-            found = _HINT.search(done.result.content) if done.status != "ok" else None
-            if found is not None:
+            service = named(done.result.content) if done.status != "ok" else None
+            if service is not None:
                 name = done.call.name
                 reason = next((r for p, r in _BY_TOOL if p in name), "do what you asked")
-                record(self._config_dir, found.group(1), reason)
+                record(self._config_dir, service, reason)
 
 
 def words(service: str, reason: str) -> str:

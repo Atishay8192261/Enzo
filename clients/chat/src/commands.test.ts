@@ -43,6 +43,13 @@ it.each([
   expect(withoutLogin(said, "any")).toEqual({ text: shown, connect });
 });
 
+it("knows the button's own words, and a command with the odd space some models write", () => {
+  const said = "Google is not connected: press Connect Google under this reply.";
+  expect(withoutLogin(said, "google")).toEqual({ text: said, connect: "google" });
+  expect(withoutLogin(said)).toEqual({ text: said, connect: "accounts" }); // a chat opened again
+  expect(withoutLogin("Run `/login\u202fgoogle`.", "google").text).toBe("Press Connect Google.");
+});
+
 it("signs in with one press only where Enzo itself says that the account is missing", () => {
   const said = "Your session ended. Run `/login google`.";
   expect(withoutLogin(said, "google").connect).toBe("google");

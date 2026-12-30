@@ -347,7 +347,8 @@ class _Ask:
     def offer(self, messages: Sequence[Message]) -> tuple[ToolRegistry, list[ToolSpec]]:
         """The tools offered with ``messages``: the core ones and the toolboxes they loaded."""
         view = focused(self.registry, loaded_toolboxes(messages))
-        return view, offered_specs(self.registry, view, vision=self.sees)
+        specs = offered_specs(self.registry, view, vision=self.sees)
+        return view, self.window.offered(specs) if self.window else specs
 
     async def fit(self, messages: list[Message], specs: list[ToolSpec]) -> Fit:
         """Count first, and summarize older turns if over budget (spec §1.3.5, §5.2)."""

@@ -19,7 +19,7 @@ export const CONNECT_WORDS: Record<ConnectTo, string> = {
   github: "Connect GitHub",
 };
 const LOGIN =
-  /(\b(?:run|use|type|enter|with)\s+)?[`*]*(?<![\w/.])\/login (chatgpt|google|github|openai|anthropic|xai|moonshot|maps)\b(?: (read|own|token|code|new)\b)?[`*]*/gi;
+  /(\b(?:run|use|type|enter|with)\s+)?[`*]*(?<![\w/.])\/login\s+(chatgpt|google|github|openai|anthropic|xai|moonshot|maps)\b(?:\s+(read|own|token|code|new)\b)?[`*]*/gi;
 
 /** `text` with no command to type in it, and the account its button connects: the first one named
  * that connects in one press; "accounts" when it only takes a key, in Settings. `asks`: the account
@@ -44,6 +44,12 @@ export function withoutLogin(
       ? "in Settings, Accounts"
       : `${/(^|[.!?]\s+|\n)$/.test(text.slice(0, at)) ? "Connect" : "connect"} ${NAMES[to]} in Settings, Accounts`;
   });
+  // The words of the button itself: what the AI is told on the web, never a command.
+  const named = connect === undefined && /\bConnect (Google|GitHub)\b/.exec(text)?.[1];
+  if (named) {
+    const to = named.toLowerCase() as ConnectTo;
+    return { text, connect: asks === "any" || asks === to ? to : "accounts" };
+  }
   return connect === undefined ? { text } : { text: said, connect };
 }
 

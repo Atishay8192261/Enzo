@@ -9,7 +9,6 @@ now, and the words run alone.
 """
 
 import logging
-import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,14 +24,13 @@ from enzo.agent.service import (
 )
 from enzo.brain import Message, TextPart
 from enzo.brain.router import CantSeeImagesError
+from enzo.connect_words import NAMES, named
 from enzo.schedule.bus import Bus, Event
 from enzo.tools.fence import holds_fenced
-from enzo.tools.registry import ToolRegistry
+from enzo.tools.registry import ToolOutcome, ToolRegistry
 
 log = logging.getLogger("enzo.signin")
 
-#: The sign-in a tool error asks for: ``/login google read``, ``run /login github``.
-HINT = re.compile(r"/login (google|github)\b")
 #: How long after the hint a sign-in still picks the request up.
 RESUME_WINDOW = timedelta(minutes=30)
 NOTE = (
@@ -43,7 +41,6 @@ NOTE = (
 NO_PICTURES = (
     " The pictures they attached then are no longer available: say so if the request needs them."
 )
-_NAMES = {"google": "Google", "github": "GitHub"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,23 +53,27 @@ class Pending:
     images: tuple[str, ...] = ()
 
 
-def _named(text: str) -> str | None:
-    found = HINT.search(text)
-    return found.group(1) if found else None
-
-
 def _said(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
     """The provider the final reply itself names, unless the chat read a page, a mail or a file:
     its words may be theirs (ADR 0104)."""
     if outcome.stop != "final_answer" or registry.read_outside_content(outcome.messages):
         return None
-    return _named(outcome.text)
+    return named(outcome.text)
 
 
 def button_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
-    """The account whose sign-in button goes under the reply. It runs nothing again, so the
-    reply's own words count after a tool too."""
-    return hint_of(outcome, registry) or _said(outcome, registry)
+    """The account whose sign-in button goes under the reply. It runs nothing again, so any step
+    that missed the account counts, not only the last, and the reply's own words after a tool."""
+    if outcome.stop != "final_answer":
+        return None
+    missed = (_missed(o) for o in reversed(outcome.tool_outcomes))
+    return next(filter(None, missed), None) or _said(outcome, registry)
+
+
+def _missed(step: ToolOutcome) -> str | None:
+    """The account a step failed for, in Enzo's own words."""
+    error = step.result.content
+    return named(error) if step.status != "ok" and not holds_fenced(error) else None
 
 
 def hint_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
@@ -85,9 +86,7 @@ def hint_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
         return None
     if not outcome.tool_outcomes:
         return _said(outcome, registry)
-    last = outcome.tool_outcomes[-1]
-    error = last.result.content
-    return _named(error) if last.status != "ok" and not holds_fenced(error) else None
+    return _missed(outcome.tool_outcomes[-1])
 
 
 def images_of(outcome: TurnOutcome, text: str) -> tuple[str, ...]:
@@ -155,7 +154,7 @@ class SignInResume:
             await self._run(max(fresh, key=lambda p: p.at))
 
     async def _run(self, p: Pending) -> None:
-        note = NOTE.format(name=_NAMES[p.provider])
+        note = NOTE.format(name=NAMES[p.provider])
         try:
             try:
                 events = await self._service.send(

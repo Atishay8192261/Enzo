@@ -1285,7 +1285,7 @@ class ConversationService:
         said_var.set(said)
         began = time.perf_counter()
         done: TurnOutcome | None = None
-        window = await self._window(info.id)
+        window = await self._window(info.id, _turn_device(prompt))
         task = self._classified(prompt, resume=saved.messages == len(prompt))
         # The message is kept before any work starts (ADR 0116).
         await self._save(info.id, saved, prompt, job=job.id, running=True)
@@ -1438,7 +1438,7 @@ class ConversationService:
         )
         return task
 
-    async def _window(self, conversation_id: uuid.UUID) -> ContextWindow:
+    async def _window(self, conversation_id: uuid.UUID, device: str | None) -> ContextWindow:
         summaries = await self.store.compactions(conversation_id)
         return ContextWindow(
             self.router,
@@ -1446,6 +1446,7 @@ class ConversationService:
             record=summaries[-1] if summaries else None,
             store=self.outputs,
             tools=self.registry.all(),
+            device=device,
         )
 
     async def _on_record(self, conversation_id: uuid.UUID, event: AgentEvent) -> None:
