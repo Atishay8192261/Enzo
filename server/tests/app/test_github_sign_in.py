@@ -71,6 +71,32 @@ def test_approve_choose_repositories_and_land_back_in_enzo(
         github.installed = False
 
 
+def test_connect_in_setup_goes_straight_to_github_and_stays_in_setup(
+    open_enzo: Open, enzo: Enzo, github: stand_in.GitHub
+) -> None:
+    """Connect used to open Settings > Accounts, to press Continue with GitHub there (ADR 0130)."""
+    page = open_enzo(DESKTOP)
+    page.route("**/api/setup", lambda r: r.fulfill(json={"done": False, "mac": False}))
+    page.reload()
+    page.get_by_role("button", name="Wake Enzo up").click()
+    page.get_by_role("button", name="Skip", exact=True).click()
+    page.get_by_role("button", name="Next", exact=True).click()
+    with page.context.expect_page(timeout=3_000) as opened:
+        page.get_by_role("button", name="GitHub").click()
+    tab = opened.value
+    tab.get_by_role("link", name="Authorize").click()
+    tab.get_by_role("link", name="Install").click()
+    expect(tab.get_by_role("heading", name="Signed in to Enzo")).to_be_visible()
+
+    expect(page.get_by_text("Signed in to GitHub as ada.")).to_be_visible()
+    expect(page.get_by_role("heading", name="Make Enzo yours")).to_be_visible()
+    expect(page.get_by_role("listitem").filter(has_text="GitHub")).to_contain_text("Connected")
+    expect(page.get_by_role("dialog", name="Settings")).to_have_count(0)
+    with enzo.http() as http:
+        assert http.delete("/connections/github").json()["label"] == "ada"
+        github.installed = False
+
+
 def test_a_code_instead_and_cancel(open_enzo: Open) -> None:
     page = open_enzo(DESKTOP)
     accounts(page)
