@@ -14,13 +14,13 @@ computer's own.
 
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from enzo.context import job_var, timezone_var
 from enzo.schedule.recurrence import Repeat, describe, local_zone, zone
-from enzo.schedule.store import Job, Schedule, ScheduleRefusedError
+from enzo.schedule.store import Job, Schedule, ScheduleRefusedError, task_times
 from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
@@ -105,6 +105,17 @@ class TaskParams(_Params):
     )
     goal: int | None = _GOAL
     people: list[int] = _PEOPLE
+
+    @model_validator(mode="after")
+    def _can_be_set(self) -> Self:
+        """No card for a task that cannot be set: the user's yes would come to nothing. Here and
+        not in a ``prepare`` step: after one of those, a no would not stop the same card."""
+        tz = user_zone()
+        try:
+            task_times(_local(self.at, tz), tz, self.repeat, self.every, self.until, self.times)
+        except ScheduleRefusedError as exc:
+            raise ValueError(str(exc)) from None
+        return self
 
 
 class ScheduledOut(BaseModel):

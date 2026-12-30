@@ -14,10 +14,12 @@ Text files only. File contents are outside data, fenced as untrusted (§12.4): a
 """
 
 import builtins
+import codecs
 import contextlib
 import difflib
 import hashlib
 import os
+import stat
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -441,7 +443,7 @@ class Workspace:
             msg = f"{relative} is larger than {MAX_READ_BYTES // 1_000_000} MB; it was not read"
             raise FileToolError(msg)
         try:
-            text = path.read_text(encoding="utf-8")
+            text = _plain_newlines(decoded(path.read_bytes()))
         except UnicodeDecodeError as exc:
             msg = f"{relative} is not a text file; only text files can be read"
             raise FileToolError(msg) from exc
@@ -466,7 +468,19 @@ class Workspace:
 
     def edit(self, relative: str, old_text: str, new_text: str, *, sets_up: bool = False) -> Edited:
         path = self._existing_file(relative, write=True, sets_up=sets_up)
-        text = path.read_text(encoding="utf-8")
+        if not path.stat().st_mode & stat.S_IWUSR:
+            msg = f"{relative} is read-only, so Enzo did not change it; the user can unlock it"
+            raise FileToolError(msg)
+        data = path.read_bytes()
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            msg = f"{relative} is not saved as UTF-8 text, so Enzo did not change it"
+            raise FileToolError(msg) from exc
+        # The brain sees and writes plain newlines; a Windows file keeps its own.
+        windows = "\r\n" in text and "\n" not in text.replace("\r\n", "")
+        if windows:
+            text, old_text, new_text = map(_plain_newlines, (text, old_text, new_text))
         count = text.count(old_text)
         if count != 1:
             found = "does not appear" if count == 0 else f"appears {count} times"
@@ -474,8 +488,9 @@ class Workspace:
             raise FileToolError(msg)
         backup = self._internal("history", relative, suffix=_stamp())
         backup.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_bytes(backup, path.read_bytes())  # byte for byte: CRLF stays CRLF
-        _atomic_write(path, text.replace(old_text, new_text, 1))
+        _atomic_write_bytes(backup, data, like=path)
+        after = text.replace(old_text, new_text, 1)
+        _atomic_write(path, after.replace("\n", "\r\n") if windows else after)
         self._note("edited", path, backup)
         return Edited(
             path=self._show(path), location=shown(path), previous_version=self._show(backup)
@@ -567,7 +582,7 @@ class Workspace:
             now = path.read_bytes()
             keep = self._internal("history", change.path, suffix=_stamp())
             keep.parent.mkdir(parents=True, exist_ok=True)
-            _atomic_write_bytes(keep, now)
+            _atomic_write_bytes(keep, now, like=path)
             _atomic_write_bytes(path, self._kept(change).read_bytes())
             did = f"put back the version of {change.path} from before Enzo's edit"
             return did, lambda: _atomic_write_bytes(path, now)
@@ -698,17 +713,31 @@ def _stamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
 
 
+def decoded(data: bytes) -> str:
+    """Text as people save it: UTF-8, or UTF-16 that says so (Excel's "Unicode text")."""
+    utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    return data.decode("utf-16" if utf16 else "utf-8")
+
+
+def _plain_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _atomic_write(path: Path, text: str) -> None:
     """Write fully or not at all: a crash never leaves half a file."""
     _atomic_write_bytes(path, text.encode("utf-8"))
 
 
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
+def _atomic_write_bytes(path: Path, data: bytes, *, like: Path | None = None) -> None:
+    """A file keeps who may read or run it; a copy takes that from the file it is ``like``.
+    Never setuid, setgid or sticky: those were given to the old words, not to these."""
+    source = like or path
+    mode = source.stat().st_mode & 0o777 if source.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
