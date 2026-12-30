@@ -24,7 +24,6 @@ from enzo.agent.delivery import Delivery
 from enzo.agent.grants import Grant, SessionGrants
 from enzo.agent.history import close_open_calls, open_calls, repair
 from enzo.agent.loop import (
-    SCREEN_STEPS,
     AgentEvent,
     Progress,
     SessionApproved,
@@ -951,7 +950,6 @@ class ConversationService:
                 override=info.brain,
                 affinity=info.routes_as,
                 max_steps=plan.max_steps or self._max_steps,
-                screen_steps=0 if plan.max_steps else SCREEN_STEPS,
                 max_output_tokens=self.router.config.context.reply_tokens,
                 stop=stop,
                 window=window,

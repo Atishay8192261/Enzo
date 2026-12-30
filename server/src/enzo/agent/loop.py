@@ -208,7 +208,6 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     *,
     task: TaskKind = "streaming",
     max_steps: int = DEFAULT_MAX_STEPS,
-    screen_steps: int = 0,
     max_output_tokens: int = 16_000,
     budget_tokens: int | None = None,
     decisions: Mapping[str, bool] | None = None,
@@ -228,7 +227,6 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     ADR 0040); a call to any other tool never runs.
     ``task`` is fixed for the whole turn, so the brain never changes mid-task (spec §1.3.3);
     ``affinity`` (the conversation id) keeps the conversation with one provider (ADR 0010).
-    ``screen_steps``: the limit instead of ``max_steps`` once the turn works in an app or on a page.
     ``window``: before every brain call the prompt is counted and, when over budget, older turns
     are summarized first (spec §1.3.5, §5.2). The returned history stays complete either way.
     ``privacy``: what a call sends out is checked for private details before it runs (ADR 0029).
@@ -300,8 +298,9 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 if isinstance(event, TurnDone):
                     return
             continue
-        limit = max(max_steps, screen_steps) if _on_screen(turn, registry) else max_steps
-        if (halt := _halt(turn, stop, limit, registry)) is not None:
+        if (
+            halt := _halt(turn, stop, _step_limit(turn, registry, max_steps), registry)
+        ) is not None:
             yield halt
             return
         async for event in _ask_brain(ask, turn, stop):
@@ -327,10 +326,13 @@ def _approval_queue(
     return covered, [r for r in asking if r not in covered]
 
 
-def _on_screen(turn: _Turn, registry: ToolRegistry) -> bool:
-    """Whether this turn works in an app or on a page."""
+def _step_limit(turn: _Turn, registry: ToolRegistry, max_steps: int) -> int:
+    """More steps for a turn that works in an app or on a page; a limit set for it (a workflow
+    step's) stays."""
     used = (registry.get(o.call.name) for o in turn.tool_outcomes)
-    return any(t is not None and (t.acts or t.observes) for t in used)
+    if max_steps == DEFAULT_MAX_STEPS and any(t and (t.acts or t.observes) for t in used):
+        return SCREEN_STEPS
+    return max_steps
 
 
 @dataclass(frozen=True, slots=True)
