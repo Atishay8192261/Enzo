@@ -5,6 +5,7 @@
     ... --jobs laptop --on gpt-luna gpt-sol                          these jobs on these
     ... --show                                                       only the tables again
 
+Everyday jobs come first: mail, web, files, code, plain questions (ADR 0134). Then the laptop's.
 It uses the ChatGPT sign-in (or the key) of the Enzo on this computer, as `enzo eval` does, with
 a database, files and memory of its own. Laptop jobs really click and type on this Mac: the
 terminal needs Screen Recording and Accessibility (`enzo doctor`), TextEdit and Calculator must be
@@ -26,7 +27,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Collection, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ from typing import Any
 
 import httpx2
 import psutil
+from pydantic import BaseModel, ConfigDict, Field
 
 from enzo import bundled_db, logs
 from enzo.accounts.chatgpt import host_id
@@ -58,29 +60,38 @@ from enzo.evals.harness import (
     task_service,
     throwaway_database,
 )
-from enzo.evals.suite import EvalTask
+from enzo.evals.suite import EvalTask, SeedMemory
 from enzo.gateway.connections import build_accounts
 from enzo.images.store import ImageStore
 from enzo.paths import data_dir
+from enzo.schedule.bus import Bus
 from enzo.store.repository import Store
+from enzo.subagents import HelperStore, Subagents, reading_tool, subagent_tools
+from enzo.tools import Tool, tool
 from enzo.tools.focus import in_toolbox
-from tests.auto.jobs import JOBS, Job, Seen, Window, prepare
+from tests.auto.jobs import JOBS, Job, Mail, Seen, Window, prepare
 
 OUT = Path.home() / "enzo-auto-test"
 LAPTOP_FOLDER = Path.home() / "EnzoLaptopTest"
 #: Auto as it was before ADR 0133: the length of the message decides, once.
 BEFORE = "auto-before"
 AUTO = "auto"
+#: Auto with Terra as the helper that reads, not Luna: is the lighter one good enough?
+TERRA_READS = "auto-terra-reads"
+AUTOS = (AUTO, BEFORE, TERRA_READS)
 MODELS = ("gpt-luna", "gpt-terra", "gpt-sol", "gpt-astra")
 #: What decides comes first, so a limit in the middle still leaves an answer: is Auto better at
 #: laptop jobs than the small model that failed, and than Auto before? Then its other jobs, and
 #: then the strongest model, only on laptop jobs that Auto or Auto before did not get done.
-#: The other jobs are not run on Auto before: it sends them to the same model (test_compare).
-PLAN: tuple[tuple[bool, tuple[str, ...]], ...] = (
-    (True, (AUTO, "gpt-terra", "gpt-luna")),
-    (True, (BEFORE,)),
-    (False, (AUTO,)),
-    (True, ("gpt-astra",)),
+#: Everyday jobs: Auto now against before; whether Luna alone would do for the easy ones; and
+#: whether Terra reads better.
+PLAN: tuple[tuple[Callable[[Job], bool], tuple[str, ...]], ...] = (
+    (lambda j: not j.laptop, (AUTO, BEFORE)),
+    (lambda j: j.level == "easy", ("gpt-luna",)),
+    (lambda j: j.reads_a_lot, (TERRA_READS,)),
+    (lambda j: j.laptop, (AUTO, "gpt-terra", "gpt-luna")),
+    (lambda j: j.laptop, (BEFORE,)),
+    (lambda j: j.laptop, ("gpt-astra",)),
 )
 #: The only apps a laptop job may open, and words on a card that always get a no.
 APPS = {"textedit", "calculator", "finder", "notes"}
@@ -100,6 +111,8 @@ class Row:
     problem: str = ""
     seconds: float = 0.0
     replies: int = 0
+    #: Helpers it started; what they used is in the numbers below.
+    helpers: int = 0
     #: How many replies each model gave, in the order they came.
     models: dict[str, int] = field(default_factory=dict)
     input: int = 0
@@ -115,10 +128,76 @@ class Row:
 
 
 def without_jobs(config: BrainsConfig) -> BrainsConfig:
-    """The settings of Auto before: no job, no brain made for one, no moving up."""
-    trouble = config.routing.trouble.model_copy(update={"failed_steps": 10**6})
-    routing = config.routing.model_copy(update={"jobs": {}, "made_for": {}, "trouble": trouble})
+    """The settings of Auto before: no job, no brain made for one, no moving up, no helper that
+    reads, a long message is a hard one, and a loaded tool changes the list."""
+    was = config.routing
+    routing = was.model_copy(
+        update={
+            "jobs": {},
+            "made_for": {},
+            "trouble": was.trouble.model_copy(update={"failed_steps": 10**6}),
+            "tasks": {**was.tasks, "reading": config.tier_of("streaming")},
+            "classify": was.classify.model_copy(update={"long_message_chars": 20_000}),
+        }
+    )
+    brains = {n: b.model_copy(update={"late_tools": False}) for n, b in config.brains.items()}
+    return config.model_copy(update={"routing": routing, "brains": brains})
+
+
+def terra_reads(config: BrainsConfig) -> BrainsConfig:
+    was = config.routing
+    routing = was.model_copy(
+        update={
+            "tasks": {**was.tasks, "reading": "balanced"},
+            "made_for": {**was.made_for, "reading": ("gpt-terra",)},
+        }
+    )
     return config.model_copy(update={"routing": routing})
+
+
+class _MailArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SearchMail(_MailArgs):
+    query: str = Field(default="", description="Gmail search words. Empty: every mail.")
+
+
+class OpenMail(_MailArgs):
+    threadId: str = Field(description="The mail's id, from the search.")  # noqa: N815 - as Gmail's
+
+
+class MailFound(BaseModel):
+    threads: list[dict[str, str]]
+
+
+def mail_tools(mail: Sequence[Mail]) -> list[Tool[Any, Any]]:
+    """A made-up mailbox behind Gmail's two reading tools. The search gives every mail: how well a
+    model writes a search is not what is compared."""
+
+    @tool(
+        name="gmail_search_threads",
+        description="Lists email threads from the user's mailbox.",
+        untrusted_output=True,
+        reads=True,
+    )
+    async def search(_p: SearchMail) -> MailFound:
+        return MailFound(
+            threads=[
+                {"id": m.id, "from": m.sender, "subject": m.subject, "date": m.date} for m in mail
+            ]
+        )
+
+    @tool(
+        name="gmail_get_thread",
+        description="Reads one email thread, whole.",
+        untrusted_output=True,
+        reads=True,
+    )
+    async def get(p: OpenMail) -> MailFound:
+        return MailFound(threads=[asdict(m) for m in mail if m.id == p.threadId])
+
+    return [search, get] if mail else []
 
 
 def says_yes(job: Job, request: ApprovalRequest) -> bool:
@@ -150,7 +229,8 @@ class Rig:
     browsers: Browsers | None = None
 
     def router(self, on: str) -> Router:
-        config = without_jobs(self.config) if on == BEFORE else self.config
+        change = {BEFORE: without_jobs, TERRA_READS: terra_reads}.get(on)
+        config = change(self.config) if change else self.config
         return Router(config, build=self.build, available=self.available, images=self.images)
 
     def made(self, env: Any) -> list[Any]:
@@ -177,10 +257,15 @@ async def run_job(rig: Rig, job: Job, on: str, row: Row, folder: Path | None = N
     task = EvalTask(
         id=job.id, title=job.id, category="multi_step", expected="", turns=(), checks=(),
         files={} if job.laptop else job.files,
+        memories=tuple(SeedMemory(m) for m in job.memories),
     )  # fmt: skip
     router = rig.router(on)
     async with task_service(task, router, rig.store, rig.made) as (env, service):
         service.images = rig.images
+        helpers = Subagents(service, HelperStore(rig.store.engine), Bus())
+        extra = in_toolbox("helpers", subagent_tools(helpers))
+        for t in (*extra, reading_tool(helpers), *in_toolbox("google", mail_tools(job.mail))):
+            service.registry.register(t)
         for hook in (rig.desktops, rig.browsers):
             if hook is not None:
                 service.add_hook(hook)
@@ -189,7 +274,7 @@ async def run_job(rig: Rig, job: Job, on: str, row: Row, folder: Path | None = N
         if job.laptop:
             await asyncio.to_thread(prepare, job, where)
             await asyncio.sleep(2)
-        chat = await rig.store.create_conversation(brain=None if on in (AUTO, BEFORE) else on)
+        chat = await rig.store.create_conversation(brain=None if on in AUTOS else on)
         started = time.perf_counter()
         try:
             async with asyncio.timeout(JOB_S):
@@ -199,13 +284,29 @@ async def run_job(rig: Rig, job: Job, on: str, row: Row, folder: Path | None = N
         finally:
             row.seconds = round(time.perf_counter() - started, 1)
             await settle(service, chat)
+            await _helpers_used(helpers, row)
+            await helpers.close()
         if row.limited or row.status == "FAILED" or row.stop in ("brain_failure", ""):
             return
-        page = {"page": (await rig.http.get(job.page)).text} if job.page else {}
+        page = {name: (await rig.http.get(url)).text for name, url in job.pages.items()}
         shown = {a: await rig.window(a) for a in ("Calculator", "Notes")} if job.laptop else {}
         window: Window = lambda app: shown.get(app, "")  # noqa: E731
         row.problem = await asyncio.to_thread(job.check, Seen(row.reply, where, window, page))
         row.status = "FAILED" if row.problem else "PASSED"
+
+
+async def _helpers_used(helpers: Subagents, row: Row) -> None:
+    """What the helpers' own chats cost: theirs is part of the job."""
+    for helper in await helpers.store.recent(50):
+        row.helpers += 1
+        for call in await helpers.service.store.brain_calls(helper.chat_id or uuid.uuid4()):
+            row.limited |= call.outcome == "rate_limit"
+            if call.outcome == "ok":
+                row.models[call.model] = row.models.get(call.model, 0) + 1
+            row.input += call.input_tokens
+            row.cached += call.cached_input_tokens
+            row.output += call.output_tokens
+            row.usd += float(call.api_cost_usd or call.cost_usd or 0)
 
 
 async def _talk(
@@ -490,7 +591,7 @@ def main() -> int:
     plan = (
         [(jobs, tuple(args.on))]
         if args.on
-        else [([j for j in jobs if j.laptop == laptop], ons) for laptop, ons in PLAN]
+        else [([j for j in jobs if of(j)], ons) for of, ons in PLAN]
     )
     code = 0
     if not args.show:

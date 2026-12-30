@@ -363,8 +363,8 @@ class Router:
         return None
 
     def has_reader(self, *, override: str | None, affinity: str | None) -> bool:
-        """Whether this chat's company has a lighter model to hand reading to. Never when the
-        user picked the model: it does everything itself."""
+        """Whether this chat's company has another model to hand reading to, never a stronger
+        one. Never when the user picked the model: it does everything itself."""
         if override is not None:
             return False
         try:
@@ -374,7 +374,7 @@ class Router:
         except BrainError:
             return False
         tiers = [TIERS.index(self._config.brains[n].tier) for n in (reader, lead)]
-        return tiers[0] < tiers[1]
+        return reader != lead and tiers[0] <= tiers[1]
 
     def can_see(
         self,

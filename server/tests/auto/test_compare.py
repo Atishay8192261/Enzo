@@ -10,8 +10,9 @@ import httpx2
 import pytest
 
 from enzo.brain import Message, RateLimitError, ToolCall
-from enzo.brain.config import load_config
+from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.fake import ScriptedBrain
+from enzo.brain.router import Router
 from enzo.desktop.base import App
 from enzo.evals.harness import standard_tools
 from enzo.images.store import ImageStore
@@ -20,16 +21,18 @@ from tests.auto.compare import (
     AUTO,
     BEFORE,
     PLAN,
+    TERRA_READS,
     Rig,
     Row,
     left,
     run_job,
     says_yes,
     tables,
+    terra_reads,
     todo,
     without_jobs,
 )
-from tests.auto.jobs import JOBS, PIZZA, Seen
+from tests.auto.jobs import BILLS_DUE, INBOX, JOBS, PIZZA, PUMPS, REPORTS, Seen
 from tests.desktop.fakes import FakeDesktop, postbox
 from tests.desktop.helpers import make_desktops
 
@@ -54,6 +57,14 @@ def moved(*pairs: tuple[str, str]) -> Callable[[Path], None]:
 def nothing(_folder: Path) -> None: ...
 
 
+def gpt(cfg: BrainConfig) -> bool:
+    return cfg.provider_name == "openai"
+
+
+def no_brain(_cfg: BrainConfig) -> Any:
+    raise AssertionError
+
+
 FIXED = PIZZA["pizza.py"].replace("+ toppings", "+ 1.5 * toppings").replace("//", "/")
 LETTER = JOBS["laptop-replace"].files["letter.txt"]
 SHOP = (
@@ -63,6 +74,16 @@ SHOP = (
 #: What a good end looks like: what changed in the folder, the reply, what the app shows.
 GOOD: dict[str, tuple[Callable[[Path], None], str, str]] = {
     "question": (nothing, "That's 527,040 minutes.", ""),
+    "split-the-bill": (nothing, "$25.37 each.", ""),
+    "allergy": (nothing, "Go with the green curry: the others have peanuts.", ""),
+    "mail-one": (nothing, "It now leaves at 8:05 AM on Jan 14. Code: QX7RLM.", ""),
+    "mail-many": (
+        nothing,
+        "Bay Water 43.10, City Power 118.75, Green Trash 27.25, Lake Insurance 131.10: 320.20.",
+        "",
+    ),
+    "web-many": (nothing, "The Road at £23.21, on every page.", ""),
+    "files-many": (nothing, "site-07 with 179 hours. All together: 1,415.", ""),
     "long-document": (nothing, "Clause 87 says 45 days.", ""),
     "many-steps": (write("totals.md", "Lisbon: 910\nAustin: 325\nReno: 140\n"), "", ""),
     "coding": (write("pizza.py", FIXED), "", ""),
@@ -90,10 +111,10 @@ def test_each_check_fails_before_the_job_and_passes_after_it(name: str, tmp_path
         write(file, text)(folder)
     done, reply, shows = GOOD[name]
     # Words alone never pass a job that had to change something.
-    claimed = Seen("Done, it is all saved!", folder, lambda _app: "0", {"page": SHOP})
+    claimed = Seen("Done, it is all saved!", folder, lambda _app: "0", {"travel": SHOP})
     assert job.check(claimed)
     done(folder)
-    assert job.check(Seen(reply, folder, lambda _app: shows, {"page": SHOP})) == ""
+    assert job.check(Seen(reply, folder, lambda _app: shows, {"travel": SHOP})) == ""
 
 
 def test_the_script_only_says_yes_to_the_jobs_own_apps_and_never_to_a_delete() -> None:
@@ -187,25 +208,30 @@ async def test_a_job_in_an_app_goes_to_the_model_made_for_it(store: Store, tmp_p
 def test_auto_before_is_the_auto_there_was() -> None:
     routing = without_jobs(load_config()).routing
     assert (routing.jobs, routing.made_for) == ({}, {})
-    assert routing.classify == load_config().routing.classify
+    assert routing.classify.long_message_chars == 20_000
+    assert not any(b.late_tools for b in without_jobs(load_config()).brains.values())
+    for change, reads in ((without_jobs, False), (terra_reads, True)):
+        router = Router(change(load_config()), build=no_brain, available=gpt)
+        assert router.has_reader(override=None, affinity="c") is reads
 
 
-ALL = [([j for j in JOBS.values() if j.laptop == laptop], ons) for laptop, ons in PLAN]
+ALL = [([j for j in JOBS.values() if of(j)], ons) for of, ons in PLAN]
 
 
 def test_what_decides_is_run_first() -> None:
     ways = [(job.id, on) for _, job, on in todo(ALL, [])]
-    assert len(ways) == 45
-    assert {on for _, on in ways[:24]} == {AUTO, "gpt-terra", "gpt-luna"}
-    assert all(job.startswith("laptop") for job, _ in ways[:24])
-    assert ways[24:32] == [(j, BEFORE) for j in JOBS if j.startswith("laptop")]
+    assert len(ways) == 68
+    assert {on for _, on in ways[:22]} == {AUTO, BEFORE}
+    assert not any(job.startswith("laptop") for job, _ in ways[:28])
+    assert [on for _, on in ways[22:28]] == ["gpt-luna"] * 3 + [TERRA_READS] * 3
+    assert all(job.startswith("laptop") for job, _ in ways[28:])
 
 
 def test_the_strongest_model_is_tried_only_where_an_auto_failed() -> None:
     rows = [
         Row(j, on, 1, "abc", status="FAILED" if (j, on) == ("laptop-menu", AUTO) else "PASSED")
         for j in JOBS
-        for on in (AUTO, BEFORE, "gpt-terra", "gpt-luna")
+        for on in (AUTO, BEFORE, TERRA_READS, "gpt-terra", "gpt-luna")
     ]
     assert [(j.id, on) for _, j, on in todo(ALL, rows)] == [("laptop-menu", "gpt-astra")]
 
@@ -219,7 +245,7 @@ def test_a_job_cut_off_is_no_result_and_is_done_again() -> None:
     table = tables([cut, ended])
     assert "| auto | 1 of 1 | 1 of 1 | 0 of 0 |" in table
     assert "- laptop-menu on auto: rate_limit" in table
-    assert "At the 12 calls a job took so far: about 528." in left(ALL, [cut, ended], (), 1)
+    assert "At the 12 calls a job took so far: about 804." in left(ALL, [cut, ended], (), 1)
 
 
 async def test_a_job_the_limit_reached_is_never_a_result_even_when_it_went_on(
@@ -257,6 +283,54 @@ async def test_a_job_the_limit_reached_is_never_a_result_even_when_it_went_on(
     assert (row.stop, row.limited, row.status) == ("final_answer", True, "BROKE")
 
 
-def test_auto_before_sends_the_other_jobs_where_auto_does() -> None:
-    """Why they are not run twice: only a laptop job is routed by its toolbox."""
-    assert set(load_config().routing.jobs) == {"computer"}
+def test_the_right_answers_in_the_made_up_mail_and_reports_stand_in_them() -> None:
+    """Each trap is there: a bill corrected later, one paid already, one due another month."""
+    inbox = "\n".join(m.text for m in INBOX)
+    assert all(word in inbox for word in ("$142.60", "$131.10", "$65.00", "February 2"))
+    assert sum(BILLS_DUE.values()) == 32_020
+    assert max(PUMPS, key=lambda n: PUMPS[n]) == "site-07"
+    assert (PUMPS["site-07"], sum(PUMPS.values())) == (179, 1_415)
+    assert sum(map(len, REPORTS.values())) > 100_000
+
+
+async def test_what_the_helpers_use_counts_and_the_mailbox_works(
+    store: Store, tmp_path: Path
+) -> None:
+    def tools(*made: tuple[str, str]) -> Message:
+        return Message.assistant(
+            tool_calls=tuple(
+                ToolCall(id=f"{n}{i}", name=n, arguments_json=a) for i, (n, a) in enumerate(made)
+            )
+        )
+
+    scripts = {
+        "gpt-6.2-sol": [
+            tools(("have_read", '{"title":"Bills","source":"mail","task":"List every bill due."}')),
+            Message.assistant(GOOD["mail-many"][1]),
+        ],
+        "gpt-6-luna": [
+            tools(("gmail_search_threads", "{}")),
+            tools(("gmail_get_thread", '{"threadId":"b20"}')),
+            Message.assistant("Lake Insurance 131.10 by January 20."),
+        ],
+    }
+
+    class Next(ScriptedBrain):
+        async def chat(self, *args: Any, **kw: Any) -> Any:
+            self._script.append(scripts[self.model].pop(0))
+            return await super().chat(*args, **kw)
+
+    async with httpx2.AsyncClient() as http:
+        rig = Rig(
+            load_config(),
+            lambda c: Next([], provider="openai", model=c.model),
+            gpt,
+            store,
+            standard_tools(http, lambda: None),
+            ImageStore(tmp_path / "images"),
+            http,
+        )
+        row = Row("mail-many", AUTO, 1, "abc")
+        await run_job(rig, JOBS["mail-many"], AUTO, row)
+    assert (row.status, row.problem) == ("PASSED", "")
+    assert (row.helpers, row.models) == (1, {"gpt-6.2-sol": 2, "gpt-6-luna": 3})

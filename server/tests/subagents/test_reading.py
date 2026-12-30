@@ -359,3 +359,27 @@ async def test_after_a_restart_the_cut_reader_is_closed_not_picked_up(store: Sto
 def test_no_source_mixes_the_web_with_something_private() -> None:
     web = set(READING["web"])
     assert all(not web & set(names) for source, names in READING.items() if source != "web")
+
+
+async def test_a_workflow_step_that_only_reads_goes_to_the_light_model(store: Store) -> None:
+    """A step that writes, or has no tools, stays with the usual one."""
+    r, _ = reading(store, {})
+    tasks = []
+    for n, tools in enumerate([("read_page", "web_search"), ("read_page", "send_mail"), ()]):
+        chat = await store.create_conversation("side")
+        await r.helpers.store.add(
+            parent_id=None,
+            root_id=None,
+            chat_id=chat,
+            coordinator_id=None,
+            depth=1,
+            title="Step",
+            brief=READS,
+            request=None,
+            turn_id=None,
+            step_id=n + 1,
+            tools=tools,
+        )
+        plan = await r.helpers.plan(chat, message=True)
+        tasks.append((plan.task, plan.waited))
+    assert tasks == [("reading", False), (None, False), (None, False)]
