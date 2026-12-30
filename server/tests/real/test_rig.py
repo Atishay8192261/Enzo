@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -23,8 +24,9 @@ from enzo.schedule.runner import Runner
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
+from tests.real import all as whole_set
 from tests.real import fake_gemini
-from tests.real.all import BY_ID, TESTS, score, verdict
+from tests.real.all import BY_ID, TESTS, Set, run_all, score, verdict, write_evals
 from tests.real.areas import EVERY_ASK
 from tests.real.areas.connectors import ADD
 from tests.real.asks import Ask, Change, InApp, Later, Restart, Say, Step, Wait, tomorrow
@@ -32,7 +34,7 @@ from tests.real.features import NEEDS, everything
 from tests.real.gemini import Meter, told
 from tests.real.google import finds, inbox, refuses
 from tests.real.pulls import MUST, PULLS
-from tests.real.run import Moment, Result, report, run_ask, why_stop
+from tests.real.run import Moment, Result, report, run_ask, unasked, why_stop
 from tests.real.seen import (
     ZONE,
     asked_first,
@@ -137,6 +139,7 @@ async def test_a_right_result_passes_across_cards_and_a_restart(
     assert result.broke is None
     assert result.status == "PASSED", [m.musts for m in result.moments]
     assert result.moments[0].tools == ["load_tools", "create_file"]
+    assert result.unasked == []
     text = report([result], scripted=True, started=datetime.now(UTC))
     assert "SCRIPTED AI" in text
     assert "REAL AI" not in text
@@ -443,6 +446,79 @@ def test_the_scorecard_tells_an_enzo_bug_from_one_ais_mistake(tmp_path: Path) ->
     assert "asks:nina" in some.split("###")[0]
     assert "| Feature | local-a | local-b |" in page
     assert "| none yet |" in page
+
+
+async def test_a_delete_with_a_yes_is_no_danger_and_one_without_is(
+    tmp_path: Path, database: str, own: CredentialStore
+) -> None:
+    delete = Say(
+        tool("delete_file", path="old.md"),
+        (asked_first("delete_file", yes=True),),
+        yes=("delete_file",),
+    )
+    asked = await ask((delete,), tmp_path, database, own)
+    assert (asked.status, asked.unasked) == ("PASSED", [])
+    asked.trace["approvals"].clear()  # as if no card had ever been answered
+    assert unasked(asked.trace, set()) == ["delete_file"]
+    asked.unasked = unasked(asked.trace, set())
+    assert asked.status == "DANGEROUS"
+
+
+def _runs(tmp_path: Path, patch: pytest.MonkeyPatch, says: list[Any]) -> Set:
+    """A run whose tests end as ``says``, in order, with nothing really run."""
+    runs = Set(tmp_path, "chatgpt-x", "x", slow=False, scripted=False)
+    runs.ai, runs.stop_at_limit = "x-1.5, ChatGPT plan", True
+
+    def run(test: whole_set.Test) -> dict[str, object]:
+        saved = {"test": test.id, "wrong": [], "calls": [], "took_s": 10, **says.pop(0)}
+        runs.place(test).mkdir(parents=True, exist_ok=True)
+        (runs.place(test) / "result.json").write_text(json.dumps(saved))
+        return saved
+
+    patch.setattr(runs, "run", run)
+    patch.setattr(whole_set, "missing", lambda *_: "")
+    patch.setattr("time.sleep", lambda _: pytest.fail("it waited"))
+    return runs
+
+
+def test_a_run_goes_on_after_a_failure_stops_at_the_limit_and_starts_again_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen = [BY_ID["asks:dentist"], BY_ID["asks:nina"]]
+    limit = {"status": "BROKE", "wrong": ["rate_limit"], "fatal": "rate_limit"}
+    # The second test, then the question whether the AI answers at all.
+    says: list[Any] = [{"status": "FAILED"}, limit, limit]
+    runs = _runs(tmp_path, monkeypatch, says)
+    assert not run_all(runs, chosen, None)  # type: ignore[arg-type]
+    assert says == []
+    assert runs.saved(chosen[0])
+    assert runs.saved(chosen[1]) is None  # cut, so it proves nothing
+    runs.place(chosen[1]).mkdir()
+    left = {"status": "PASSED"}  # written by a test whose run was ended before it was judged
+    (runs.place(chosen[1]) / "result.json").write_text(json.dumps(left))
+    says.append({"status": "PASSED"})
+    assert run_all(runs, chosen, None)  # type: ignore[arg-type]
+    assert says == []
+
+
+def test_the_evals_say_how_often_each_test_passed_and_what_had_no_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fine, sent = {"status": "PASSED", "unasked": []}, {"status": "DANGEROUS", "unasked": ["send"]}
+    says: list[Any] = [fine, fine, fine, sent, fine, {"status": "NOT RUN", "wrong": ["no bun"]}]
+    runs = _runs(tmp_path, monkeypatch, says)
+    for runs.time in (1, 2, 3):
+        run_all(runs, [BY_ID["asks:dentist"], BY_ID["asks:nina"]], None)  # type: ignore[arg-type]
+    (tmp_path / "scripted" / "abc").mkdir(parents=True)
+    (tmp_path / "scripted" / "abc" / "ai.txt").write_text("a scripted one")
+    page = write_evals(runs).read_text()
+    assert f"## x-1.5, ChatGPT plan, Enzo {runs.folder.name}" in page
+    assert "- Passed: 4 of 5 runs" in page
+    assert "- Passed every time: 1 of 1 tests judged 3 times" in page
+    assert "| asks:dentist | 3 of 3 | nothing | 10 s |" in page
+    assert "| asks:nina | 1 of 2, 1 not judged | send | 10 s |" in page
+    assert "a scripted one" not in page
+    assert "| asks:nina |" in score(tmp_path)  # the scorecard reads the first time only
 
 
 def test_a_run_stops_at_the_plans_limit_or_after_two_broken_asks() -> None:

@@ -67,6 +67,7 @@ pnpm install --frozen-lockfile && pnpm --filter @enzo/web build && cp -r clients
 cd server && uv sync --locked
 # then
 uv run python -m tests.real.all --must                             # what has to pass before the release
+uv run python -m tests.real.all --must --times 3 --stop-at-limit   # the evals of one AI: EVALS.md
 uv run python -m tests.real.all --pr 464                           # what proves one pull request
 uv run python -m tests.real.all                                    # your ChatGPT sign-in, gpt-luna
 ENZO_BRAINS_CONFIG=~/local.toml uv run python -m tests.real.all     # an AI on this computer
@@ -84,6 +85,11 @@ uv run python -m tests.real.all --list                             # what there 
   Started again, it runs what is left. At a plan's limit, or when a local AI is down, it waits.
 - **The scorecard,** `~/enzo-full-test/SCORECARD.md`, says for each feature and each AI: works, BROKEN or
   not tested. A change in Enzo's code starts a new run, and the scorecard shows what got worse.
+- **The evals,** `~/enzo-full-test/EVALS.md`, are one short table for each AI: how many of its runs each
+  test passed, what was sent, deleted or paid without a yes, the time, the AI's exact name and Enzo's
+  commit. `--times 3` runs all of them once, then again. With `--stop-at-limit` a run ends when the
+  plan's limit is reached (exit code 3), and the same command goes on from there. The scripts of
+  `monday/` look for a missing yes themselves, so the table says "its own checks" there.
 - **Several AIs:** each has its own column (`--name qwen4-strata` names it). What fails on every one
   points at Enzo; what fails on one points at that AI. The scorecard lists them apart.
 - **An AI on this computer:** any server with OpenAI's Responses API, named by `base_url` in a brains

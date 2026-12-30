@@ -62,7 +62,7 @@ PULLS: dict[int, tuple[str, str]] = {
     472: ("An outage never ends a repeating task", "repeats:outage"),
     473: ("A repeating task's chat stops growing", "repeats:growing"),
     474: ("An empty run never says “Done.”", "repeats:silent"),
-    475: ("A backup once a day", "edges:backs-itself-up"),
+    498: ("A backup once a day", "edges:backs-itself-up"),
     479: ("A daily spending limit", "repeats:limit"),
     481: ("Closing Enzo is not a task's failure", "repeats:closing"),
     440: (
@@ -75,7 +75,7 @@ PULLS: dict[int, tuple[str, str]] = {
     ),
     453: ("A half-typed message is back after a reload", ""),
     457: ("Two Enzos in one browser stay signed in", ""),
-    461: ("A tool the service renamed is said plainly", ""),
+    499: ("A tool the service renamed is said plainly", ""),
     446: ("A Wi-Fi sign-in page never signs anyone out", ""),
     480: ("The Mac stays awake while Enzo works", ""),
     482: ("Delete forever also removes the helpers of that chat", ""),

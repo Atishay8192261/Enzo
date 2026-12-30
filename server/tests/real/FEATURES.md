@@ -305,7 +305,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | enzo serve | none | **none yet** |
 | enzo service | none | **none yet** |
 
-## Settings in the environment: 23, 0 with a test
+## Settings in the environment: 24, 0 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
@@ -324,6 +324,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | ENZO_GOOGLE_CLIENT_ID | none | **none yet** |
 | ENZO_GOOGLE_CLIENT_SECRET | none | **none yet** |
 | ENZO_GITHUB_CLIENT_ID | none | **none yet** |
+| ENZO_GITHUB_CLIENT_SECRET | none | **none yet** |
 | ENZO_BROWSER_PATH | none | **none yet** |
 | ENZO_BROWSER_HEADLESS | none | **none yet** |
 | ENZO_DESKTOP | none | **none yet** |
