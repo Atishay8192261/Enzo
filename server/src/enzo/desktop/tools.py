@@ -474,6 +474,8 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             if secret_reason(args.text)
             else None
         )
+        if why is None and t.tree is not None and {" ", "\n"} & set(args.text):
+            why = menu_key_risk(Combo(frozenset(), "space"), t.tree.nodes)  # it hears each letter
         if why is None:
             return Prepared(pinned)
         return Prepared(
