@@ -65,6 +65,8 @@ DEFAULT_CHARS = 10_000
 SHOT_EDGE = 1280
 #: How long an app gets to show its window after opening.
 OPEN_WAIT_S = 15.0
+#: A switch in the system's settings: how long a task waits for the user to turn it on.
+SWITCH_WAIT_S = 120.0
 #: After a step, a moment for the app to draw what it did.
 SETTLE_S = 0.35
 #: Text typed per backend call: a stop is noticed between chunks.
@@ -200,6 +202,8 @@ class Desktops:
         self._notify_waiting = notify_waiting
         self._idle_close_s = idle_close_s
         self._settle_s = settle_s
+        self.switch_wait_s = SWITCH_WAIT_S
+        self._asked_pictures = False
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="enzo-desktop")
         self._tasks: dict[uuid.UUID, DesktopTask] = {}
         self._idle: dict[uuid.UUID, asyncio.TimerHandle] = {}
@@ -232,6 +236,28 @@ class Desktops:
     async def readiness(self) -> Readiness:
         return await self.run(lambda b: b.readiness())
 
+    async def ready(self, *, pictures: bool = False) -> str | None:
+        """What a task is missing, None when nothing: asked for first, on the system's own page,
+        and waited for while the user turns it on. ``pictures``: seeing the screen, asked for once;
+        a task goes on without it."""
+
+        def missing(found: Readiness) -> str | None:
+            off = [c.line for c in found.checks if not c.ok]
+            return " ".join(off) or None if pictures else found.problem()
+
+        problem = missing(await self.readiness())
+        if problem is None or (pictures and self._asked_pictures):
+            return problem
+        self._asked_pictures = self._asked_pictures or pictures
+        if not await self.run(lambda b: b.ask()):
+            return problem
+        await self._notify_user("Enzo needs a switch on this computer", problem)
+        until = time.monotonic() + self.switch_wait_s
+        while problem is not None and time.monotonic() < until:
+            await asyncio.sleep(min(2.0, self.switch_wait_s))
+            problem = missing(await self.readiness())
+        return problem
+
     @property
     def primary(self) -> str:
         """The modifier of everyday shortcuts here: Cmd on a Mac, Ctrl elsewhere."""
@@ -262,8 +288,7 @@ class Desktops:
         if self._tasks:
             msg = "Enzo is using the computer for another chat; try again when that is done"
             raise DesktopError(msg)
-        ready = await self.readiness()
-        if (problem := ready.problem()) is not None:
+        if (problem := await self.ready()) is not None:
             raise DesktopError(problem)
         started = DesktopTask(conversation, task, list(apps))
         self._tasks[conversation] = started

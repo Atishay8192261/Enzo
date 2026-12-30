@@ -1505,6 +1505,18 @@ def _check_desktop() -> list[tuple[str, str]]:
         return [(NOTE, "Desktop apps: off (ENZO_DESKTOP=0)")]
     if Settings().desktop is None and not has_display():
         return [(NOTE, "Desktop apps: no screen here (a server): Enzo uses apps only on a desktop")]
+    # macOS asks what each program was started from: the Enzo that stays on answers for itself.
+    port = _service_port() if sys.platform == "darwin" else None
+    if port is not None:
+        headers = launcher.auth_headers(state_dir(), port)
+        try:
+            asked = httpx2.get(
+                f"{launcher.url_for(port)}/setup/desktop", headers=headers, timeout=20
+            )
+            checks = [(c["ok"], c["line"]) for c in asked.raise_for_status().json()["checks"]]
+        except (httpx2.HTTPError, ValueError, KeyError):
+            return [(NOTE, "Desktop apps: open Enzo first, then run `enzo doctor` again")]
+        return [(OK if ok else NOTE, f"Desktop apps (macOS): {line}") for ok, line in checks]
     ready = desktop.readiness()
     return [
         (OK if c.ok else BAD, f"Desktop apps ({ready.backend}): {c.line}") for c in ready.checks

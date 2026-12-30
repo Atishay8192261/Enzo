@@ -158,6 +158,8 @@ class Check:
 
     ok: bool
     line: str
+    #: False: a task goes on without it (pictures of the screen; the windows' text is enough).
+    needed: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,8 +174,8 @@ class Readiness:
         return all(c.ok for c in self.checks)
 
     def problem(self) -> str | None:
-        """What is missing, in plain words with how to fix it; None when ready."""
-        missing = [c.line for c in self.checks if not c.ok]
+        """What a task can't start without, in plain words with how to fix it; None when ready."""
+        missing = [c.line for c in self.checks if not c.ok and c.needed]
         return " ".join(missing) or None
 
 
@@ -203,6 +205,10 @@ class Backend(Protocol):
     primary: str
 
     def readiness(self) -> Readiness: ...
+    def ask(self) -> bool:
+        """Open the system's page for the first thing that is off. False: there is no such page."""
+        ...
+
     def screen(self) -> Rect: ...
     def capture(self) -> Capture: ...
     def windows(self) -> list[Window]: ...

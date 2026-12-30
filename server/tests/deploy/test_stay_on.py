@@ -4,13 +4,14 @@ the fake service manager of ``fakes`` that really runs the gateway."""
 import json
 import os
 import signal
+import webbrowser
 from collections.abc import Iterator
 from pathlib import Path
 
 import httpx2
 import pytest
 
-from enzo import __version__, cli, launcher, updates
+from enzo import __version__, cli, launcher, rosetta, updates
 from enzo.deploy import record, service, stay_on
 from enzo.paths import state_dir
 from tests.deploy import fakes
@@ -167,7 +168,7 @@ def test_enzo_web_gives_the_terminal_back(
     enzo: service.Systemd, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(cli, "web_bundled", lambda: True)
-    monkeypatch.setattr(cli.webbrowser, "open", lambda _: True)
+    monkeypatch.setattr(webbrowser, "open", lambda _: True)
     monkeypatch.setattr(stay_on, "_wanted", lambda _: True)
     signal.alarm(60)  # it used to wait for Ctrl+C here
     assert cli.web() == 0
@@ -190,7 +191,7 @@ def test_an_update_starts_it_again_on_the_new_version_but_never_under_running_wo
     monkeypatch.setattr(
         updates, "upgrade", lambda *_a, **_k: updates.Upgraded(ok=True, version="9.9.9", output="")
     )
-    monkeypatch.setattr(cli.rosetta, "under_rosetta", lambda: False)
+    monkeypatch.setattr(rosetta, "under_rosetta", lambda: False)
     first = enzo.status().pid
 
     monkeypatch.setattr(launcher, "working", lambda *_: True)

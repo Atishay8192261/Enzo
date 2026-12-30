@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from enzo import __version__, desktop
 from enzo.config import Settings
+from enzo.deploy import service
 from enzo.paths import private_dir
 
 #: In Enzo's settings folder, next to connections.json. Holds no secret.
@@ -75,7 +76,8 @@ def setup_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
 
     def status() -> SetupOut:
         when = finished_at(cfg.config_dir)
-        return SetupOut(done=when is not None, finished_at=when, mac=mac)
+        # An Enzo that stays on opens the page itself, when a task first needs it (ADR 0134).
+        return SetupOut(done=when is not None, finished_at=when, mac=mac and not service.here())
 
     @router.get("")
     def get_setup() -> SetupOut:
