@@ -72,8 +72,9 @@ them again later.
 
 ### In the browser: `enzo web`
 
-`enzo web` starts Enzo and opens it in your browser, already signed in. It prints
-`Enzo is open at http://127.0.0.1:8787  (Ctrl+C here stops it)`; keep that terminal open.
+`enzo web` starts Enzo and opens it in your browser, already signed in. You can close the terminal: Enzo stays on in the
+background and starts with your computer, so reminders and jobs keep going. The switch is in Settings, About Enzo, or
+`enzo service remove`.
 Over SSH, in WSL or with no desktop, no browser can open: `enzo web` then prints a sign-in link instead.
 It works once, for a minute; run `enzo web` again for a new one.
 
@@ -114,7 +115,7 @@ signing out: [Provider accounts](ops/provider-accounts.md).
 | Tavily (free) | More web searches. Search works without it, but searches without an account run out fast. | `/login tavily`, or Sign in with Tavily in the setup's Search step: your browser opens Tavily's page. A key works too: `/login tavily key` |
 | Google | Read Gmail, Calendar and Drive. Sending, changing or saving waits for your yes. | Google's quick setup (about 2 minutes), then paste the client ID and secret: [Google setup](connectors/google.md) |
 | GitHub | Issues, pull requests and CI on the repositories you pick. Every write waits for your yes. | `/login github`, then pick the repositories (from 0.4.2; before that, a fine-grained token): [GitHub setup](connectors/github.md) |
-| Mac apps | Enzo can click and type in your Mac's apps, after your yes for each task. | Screen Recording and Accessibility for your terminal app: [Desktop apps](ops/desktop.md) |
+| Mac apps | Enzo can click and type in your Mac's apps, after your yes for each task. | Two switches for Enzo in System Settings; the first task opens the page: [Desktop apps](ops/desktop.md) |
 
 On the web, the Google card in **Settings → Accounts** shows the same quick setup as steps, with a box
 for the client ID and one for the secret:
@@ -183,7 +184,8 @@ you own and reaches it over SSH: [Always on](ops/deploy.md). That path is still 
 | `enzo logs` | Show Enzo's log (`-f` keeps following it) |
 | `enzo backup` | Save chats, memories, files and settings into one file in `~/Enzo-backups` ([backup](ops/backup.md)) |
 | `enzo update` | Update to the newest release |
-| `enzo stop` | Stop Enzo running in the background (reminders and scheduled work stop too) |
+| `enzo stop` | Stop Enzo until you open it or restart the computer (reminders and scheduled work stop too) |
+| `enzo service remove` | Turn off staying on: Enzo then runs only while it is open. `enzo service install` turns it on again |
 
 `enzo --help` lists the rest.
 
@@ -203,9 +205,10 @@ task needs to the model, search and accounts you connected. More in [Privacy](pr
 
 Sign out of your accounts first (`/logout <provider>`, or **Settings → Accounts** on the web). On a
 Mac, and on a Linux desktop with a keychain, keys and sign-ins are in the system keychain, and
-deleting folders leaves them there. If you turned on always-on, run `enzo service remove` too.
+deleting folders leaves them there.
 
 ```bash
+enzo service remove
 enzo stop
 uv tool uninstall enzo-agent
 rm -rf ~/.local/share/enzo ~/.local/state/enzo ~/.config/enzo

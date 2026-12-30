@@ -1482,11 +1482,12 @@ def _check_always_on() -> tuple[str, str]:
         port = service.recorded_port()
         if port is None:
             return NOTE, (
-                "Always on: not set up (`enzo service install` keeps Enzo on while this computer "
-                "is awake; `enzo deploy user@host` on one that never sleeps)"
+                "Always on: off (`enzo service install` keeps Enzo on while this computer is "
+                "awake; `enzo deploy user@host` on one that never sleeps)"
             )
         found = service.status()
-        mark = OK if found.state == "running" and found.boot else BAD
+        # The user's own Enzo starts at login; one on a server has to start with nobody logged in.
+        mark = OK if found.state == "running" and (found.boot or service.here()) else BAD
         return mark, f"Always on here: {found.state} ({found.manager}), port {port}"
     try:
         good, line = remote.summary(remote.remote_status(dep, timeout=20), dep)
