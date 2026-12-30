@@ -1,8 +1,8 @@
 """Real jobs on each model, on today's Auto and on the new one, in one command (ADR 0133):
 
-    cd server && uv run python -m tests.auto.compare                every job on all six
-    ... --jobs laptop --on gpt-luna gpt-sol                          some of them
-    ... --times 3                                                    each three times
+    cd server && uv run python -m tests.auto.compare                what decides, first things first
+    ... --plan                                                       what is left to do; no AI used
+    ... --jobs laptop --on gpt-luna gpt-sol                          these jobs on these
     ... --show                                                       only the tables again
 
 It uses the ChatGPT sign-in (or the key) of the Enzo on this computer, as `enzo eval` does, with
@@ -12,7 +12,8 @@ closed, and nobody may use the Mac meanwhile (Esc stops the job). They leave one
 "enzo-…" each in Notes, and their files in ~/EnzoLaptopTest.
 
 One job at a time. Each result is saved as it ends in ~/enzo-auto-test: the same command goes on
-where it stopped, a plan's limit included (exit code 3).
+where it stopped. At the plan's limit it stops (exit code 3), and the job it was in counts for
+nothing and is done again.
 """
 
 import argparse
@@ -25,7 +26,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -38,7 +39,7 @@ import psutil
 from enzo import bundled_db, logs
 from enzo.accounts.chatgpt import host_id
 from enzo.agent.approvals import ApprovalRequest
-from enzo.agent.loop import TurnDone, TurnOutcome
+from enzo.agent.loop import DEFAULT_MAX_STEPS, SCREEN_STEPS, TurnDone, TurnOutcome
 from enzo.agent.service import ConversationService, TurnFailed, TurnMeta
 from enzo.brain.config import BrainConfig, BrainsConfig, load_config
 from enzo.brain.factory import build_brain, has_key
@@ -71,6 +72,16 @@ LAPTOP_FOLDER = Path.home() / "EnzoLaptopTest"
 BEFORE = "auto-before"
 AUTO = "auto"
 MODELS = ("gpt-luna", "gpt-terra", "gpt-sol", "gpt-astra")
+#: What decides comes first, so a limit in the middle still leaves an answer: is Auto better at
+#: laptop jobs than the small model that failed, and than Auto before? Then its other jobs, and
+#: then the strongest model, only on laptop jobs that Auto or Auto before did not get done.
+#: The other jobs are not run on Auto before: it sends them to the same model (test_compare).
+PLAN: tuple[tuple[bool, tuple[str, ...]], ...] = (
+    (True, (AUTO, "gpt-terra", "gpt-luna")),
+    (True, (BEFORE,)),
+    (False, (AUTO,)),
+    (True, ("gpt-astra",)),
+)
 #: The only apps a laptop job may open, and words on a card that always get a no.
 APPS = {"textedit", "calculator", "finder", "notes"}
 NEVER = ("delete", "trash", "send", "empty", "buy", "password")
@@ -96,6 +107,8 @@ class Row:
     output: int = 0
     #: At API prices; a ChatGPT plan pays none of it.
     usd: float = 0.0
+    #: A call the plan's limit refused: whatever came of the job, it was not a fair try.
+    limited: bool = False
     stop: str = ""
     reply: str = ""
     at: str = ""
@@ -182,11 +195,11 @@ async def run_job(rig: Rig, job: Job, on: str, row: Row, folder: Path | None = N
             async with asyncio.timeout(JOB_S):
                 await _talk(rig, job, service, chat, row, job.ask.replace("{mark}", where.name))
         except TimeoutError:
-            row.problem = f"not done in {JOB_S:.0f} s"
+            row.status, row.problem = "FAILED", f"not done in {JOB_S:.0f} s"
         finally:
             row.seconds = round(time.perf_counter() - started, 1)
             await settle(service, chat)
-        if row.stop in ("brain_failure", ""):
+        if row.limited or row.status == "FAILED" or row.stop in ("brain_failure", ""):
             return
         page = {"page": (await rig.http.get(job.page)).text} if job.page else {}
         shown = {a: await rig.window(a) for a in ("Calculator", "Notes")} if job.laptop else {}
@@ -207,6 +220,7 @@ async def _talk(
         row.stop, row.reply = done.stop, done.text
         row.replies += done.steps
         for call in done.brain_calls:
+            row.limited |= call.outcome == "rate_limit"
             if call.outcome == "ok":
                 row.models[call.model] = row.models.get(call.model, 0) + 1
             row.input += call.input_tokens
@@ -245,11 +259,38 @@ def saved(out: Path) -> list[Row]:
     return [Row(**json.loads(line)) for line in lines]
 
 
+def counted(rows: Sequence[Row]) -> list[Row]:
+    """Only jobs that were really tried to the end: no limit, outage or crash is a result."""
+    return [r for r in rows if r.status != "BROKE"]
+
+
+def todo(
+    plan: Sequence[tuple[Sequence[Job], Sequence[str]]], rows: Sequence[Row], times: int = 1
+) -> list[tuple[int, Job, str]]:
+    """What is left, in order. A job on the strongest model is left out of the usual plan once
+    both Autos got it done."""
+    have = {(r.job, r.on, r.n) for r in counted(rows)}
+    done = {(r.job, r.on) for r in rows if r.status == "PASSED"}
+    out = []
+    for jobs, ons in plan:
+        spare = ons == ("gpt-astra",) and len(plan) > 1
+        out += [
+            (n, job, on)
+            for n in range(1, times + 1)
+            for job in jobs
+            for on in ons
+            if (job.id, on, n) not in have
+            and not (spare and {(job.id, AUTO), (job.id, BEFORE)} <= done)
+        ]
+    return out
+
+
 def _passed(rows: Sequence[Row]) -> str:
     return f"{sum(r.status == 'PASSED' for r in rows)} of {len(rows)}"
 
 
-def tables(rows: Sequence[Row]) -> str:
+def tables(every: Sequence[Row]) -> str:
+    rows = counted(every)
     ons = list(dict.fromkeys(r.on for r in rows))
     out = ["# Auto on real jobs", "", "Checked by what each job left, not by what the model said."]
     names = ("On", "Passed", "Laptop", "Other", "Minutes", "Replies", "Tokens in", "of it cached")
@@ -282,6 +323,9 @@ def tables(rows: Sequence[Row]) -> str:
     if wrong := [r for r in rows if r.status != "PASSED"]:
         out += ["", "## What went wrong", ""]
         out += [f"- {r.job} on {r.on}: {r.status}, {r.stop}. {r.problem}" for r in wrong]
+    if broke := [r for r in every if r.status == "BROKE"]:
+        out += ["", "## Not counted: cut off, and done again by the same command", ""]
+        out += [f"- {r.job} on {r.on}: {r.problem}" for r in broke]
     return "\n".join(out) + "\n"
 
 
@@ -343,29 +387,52 @@ def _open_apps() -> list[str]:
     return sorted(names & {"TextEdit", "Calculator"})
 
 
-async def _run(args: argparse.Namespace, jobs: list[Job], commit: str) -> int:
+def left(
+    plan: Sequence[tuple[Sequence[Job], Sequence[str]]],
+    rows: Sequence[Row],
+    out: Collection[str],
+    times: int,
+) -> str:
+    """How much is left, with the AI replies per job seen so far (each is one call)."""
+    ways = [t for t in todo(plan, rows, times) if t[2] not in out]
+    most = sum(SCREEN_STEPS if j.laptop else DEFAULT_MAX_STEPS for _, j, _ in ways)
+    lines = [f"{len(ways)} jobs left, {most} AI calls at the very most."]
+    if tried := counted(rows):
+        each = sum(r.replies for r in tried) / len(tried)
+        lines.append(f"At the {each:.0f} calls a job took so far: about {each * len(ways):.0f}.")
+    lines += [f"  {job.id} on {on}" for _, job, on in ways]
+    return "\n".join(lines)
+
+
+async def _run(
+    args: argparse.Namespace, plan: list[tuple[list[Job], tuple[str, ...]]], commit: str
+) -> int:
     settings = Settings()
     url = bundled_db.url_for_command(data_dir(), create=True)
     assert url is not None
-    laptop = any(j.laptop for j in jobs)
-    have = {
-        (r.job, r.on, r.n) for r in saved(args.out) if r.commit == commit and r.status != "BROKE"
-    }
+    laptop = any(j.laptop for jobs, _ in plan for j in jobs)
+    rows = [r for r in saved(args.out) if r.commit == commit]
     with tempfile.TemporaryDirectory(prefix="enzo-auto-") as tmp:
         async with _rig(settings, url, Path(tmp), laptop=laptop) as rig:
-            if missing := [
-                m for m in args.on if m in rig.config.brains and not rig.router(m).available(m)
-            ]:
-                print(f"· not on this account, left out: {', '.join(missing)}")
+            named = [on for _, ons in plan for on in ons if on in rig.config.brains]
+            out = {m for m in (*named, "gpt-terra", "gpt-astra") if not rig.router(m).available(m)}
+            if out:  # from the account's own list of models, so no AI call finds it out
+                print(f"· not on this account's list, left out: {', '.join(sorted(out))}")
+            if args.plan:
+                print(left(plan, rows, out, args.times))
+                return 0
             if laptop and rig.desktops and (problem := (await rig.desktops.readiness()).problem()):
                 print(f"✗ {problem}")
                 return 1
-            todo = [
-                (n, job, on)
-                for n in range(1, args.times + 1) for job in jobs for on in args.on
-                if on not in missing and (job.id, on, n) not in have
-            ]  # fmt: skip
-            for i, (n, job, on) in enumerate(todo, 1):
+            tried: set[tuple[int, str, str]] = set()  # each once: the same command tries again
+            broken = 0
+            while ways := [
+                t
+                for t in todo(plan, rows, args.times)
+                if t[2] not in out and (t[0], t[1].id, t[2]) not in tried
+            ]:
+                n, job, on = ways[0]
+                tried.add((n, job.id, on))
                 row = Row(job.id, on, n, commit, at=datetime.now(UTC).isoformat(timespec="seconds"))
                 folder = LAPTOP_FOLDER / f"enzo-{uuid.uuid4().hex[:6]}" if job.laptop else None
                 try:  # a context of its own: the chat of the last job must not leak in
@@ -374,19 +441,27 @@ async def _run(args: argparse.Namespace, jobs: list[Job], commit: str) -> int:
                     )
                 except Exception as exc:  # this job proves nothing; the next may
                     row.problem = f"{type(exc).__name__}: {exc}"[:300]
+                if row.limited:
+                    row.status, row.problem = "BROKE", "rate_limit: the plan's limit was reached"
+                rows.append(row)
                 if job.laptop:
                     _quit_apps()
                 args.out.mkdir(parents=True, exist_ok=True)
                 with (args.out / "results.jsonl").open("a", encoding="utf-8") as file:
                     file.write(json.dumps(asdict(row)) + "\n")
                 who = ", ".join(f"{m} x{k}" for m, k in row.models.items())
-                what = f"{i}/{len(todo)} {row.status} {job.id} on {on}"
+                what = f"{len(ways) - 1} left. {row.status} {job.id} on {on}"
                 print(f"{what}: {row.seconds:.0f} s, {who} {row.problem}", flush=True)
-                if row.problem.startswith("rate_limit"):
+                if row.limited:
                     print("The plan's limit is reached: run the same command again later.")
                     return 3
-                if row.problem.startswith(("not_connected", "auth")):
-                    return 1  # every later job would end the same way
+                broken = broken + 1 if row.status == "BROKE" else 0
+                if on in MODELS and row.problem.startswith("bad_request"):
+                    print(f"· the account refused {on}: left out")
+                    out.add(on)
+                elif broken == 3 or row.problem.startswith(("not_connected", "auth")):
+                    print("Stopped: the next job would most likely break the same way.")
+                    return 1
     return 0
 
 
@@ -395,7 +470,8 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     ask.add_argument("--jobs", nargs="*", default=[""], help="ids, or how they start")
-    ask.add_argument("--on", nargs="*", default=[BEFORE, AUTO, *MODELS])
+    ask.add_argument("--plan", action="store_true")
+    ask.add_argument("--on", nargs="*", help="models, auto or auto-before")
     ask.add_argument("--times", type=int, default=1)
     ask.add_argument("--out", type=Path, default=OUT)
     ask.add_argument("--show", action="store_true")
@@ -408,17 +484,24 @@ def main() -> int:
     )
     commit = git.stdout.strip()
     jobs = [j for j in JOBS.values() if any(j.id.startswith(w) for w in args.jobs)]
+    if sys.platform != "darwin" and any(j.laptop for j in jobs):
+        jobs = [j for j in jobs if not j.laptop]
+        print("· the laptop jobs need a Mac: left out")
+    plan = (
+        [(jobs, tuple(args.on))]
+        if args.on
+        else [([j for j in jobs if j.laptop == laptop], ons) for laptop, ons in PLAN]
+    )
     code = 0
     if not args.show:
-        if sys.platform != "darwin" and any(j.laptop for j in jobs):
-            jobs = [j for j in jobs if not j.laptop]
-            print("· the laptop jobs need a Mac: left out")
-        if any(j.laptop for j in jobs) and (apps := _open_apps()):
+        if not args.plan and any(j.laptop for j in jobs) and (apps := _open_apps()):
             print(f"✗ close {' and '.join(apps)} first: the jobs start and quit them")
             return 1
         args.out.mkdir(parents=True, exist_ok=True)
         logs.configure(file=args.out / "enzo.log", stream=None)
-        code = asyncio.run(_run(args, jobs, commit))
+        code = asyncio.run(_run(args, plan, commit))
+        if args.plan:
+            return code
     if rows := [r for r in saved(args.out) if r.commit == commit]:
         (args.out / "RESULTS.md").write_text(tables(rows), encoding="utf-8")
         print("\n" + tables(rows) + f"\n{args.out / 'RESULTS.md'}")

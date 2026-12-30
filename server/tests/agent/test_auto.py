@@ -12,7 +12,15 @@ from pydantic import BaseModel, ConfigDict
 
 from enzo.agent.auto import wanted
 from enzo.agent.loop import TurnOutcome, run_turn
-from enzo.brain import BadRequestError, BrainError, Message, ToolCall
+from enzo.brain import (
+    BadRequestError,
+    BrainError,
+    Message,
+    ProviderServerError,
+    ProviderTimeoutError,
+    RateLimitError,
+    ToolCall,
+)
 from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextDelta, ToolResult
@@ -88,7 +96,7 @@ def steps(*words: str) -> list[Message]:
 
 
 class Models:
-    """Every GPT model of the shipped catalogue, reading one script in turn; ``asked`` lists who."""
+    """Every model of the shipped catalogue, reading one script in turn; ``asked`` lists who."""
 
     def __init__(
         self,
@@ -96,11 +104,12 @@ class Models:
         *,
         has: Sequence[str] = (SOL, TERRA, ASTRA, LUNA),
         refuses: Sequence[str] = (),
+        error: type[BrainError] = BadRequestError,
     ) -> None:
         self._script = list(script)
         self.asked: list[str] = []
         self.router = Router(CONFIG, build=self._build, available=lambda c: c.model in has)
-        self._refuses = refuses
+        self._refuses, self._error = refuses, error
 
     def _build(self, cfg: BrainConfig) -> Any:
         models = self
@@ -110,11 +119,11 @@ class Models:
                 models.asked.append(cfg.model)
                 if cfg.model in models._refuses:
                     msg = "this model is not available to your account"
-                    raise BadRequestError(msg, provider="openai", model=cfg.model)
+                    raise models._error(msg, provider=cfg.provider_name, model=cfg.model)
                 self._script.append(models._script.pop(0))
                 return await super().chat(*args, **kw)
 
-        return One([], provider="openai", model=cfg.model)
+        return One([], provider=cfg.provider_name, model=cfg.model)
 
     async def turn(self, history: Sequence[Message], **kw: Any) -> tuple[TurnOutcome, str]:
         words, outcome = "", None
@@ -249,6 +258,55 @@ async def test_a_model_the_account_may_not_use_is_left_for_the_one_before() -> N
     assert outcome.stop == "final_answer"
     assert models.asked == [SOL, TERRA, SOL, SOL, SOL]  # tried once, not before every reply
     assert [c.outcome for c in outcome.brain_calls] == ["ok", "bad_request", "ok", "ok", "ok"]
+
+
+#: Two companies connected; this chat is with the first.
+CLAUDE = tuple(b.model for b in CONFIG.brains.values() if b.provider_name == "anthropic")
+CHAT = next(
+    c
+    for c in (f"chat{i}" for i in range(99))
+    if Router(CONFIG, available=lambda b: b.provider_name in ("openai", "anthropic"))
+    ._providers(c)[0] == "openai"
+)  # fmt: skip
+
+
+async def test_moving_up_stays_with_the_company_that_has_the_chat() -> None:
+    """The account has no Astra, and another company's strongest model is connected too."""
+    script = [LOAD, *steps(MISS, MISS, MISS, HIT), SAID]
+    models = Models(script, has=(SOL, TERRA, LUNA, *CLAUDE))
+    await models.turn(ASK, affinity=CHAT)
+    assert models.asked == [SOL, TERRA, TERRA, TERRA, SOL, SOL]
+
+
+@pytest.mark.parametrize("error", [RateLimitError, ProviderServerError, ProviderTimeoutError])
+@pytest.mark.parametrize(
+    ("down", "script", "asked"),
+    [
+        (TERRA, [LOAD, *steps(HIT, HIT), SAID], [SOL, TERRA, SOL, SOL, SOL]),
+        (
+            ASTRA,
+            [LOAD, *steps(MISS, MISS, MISS, HIT), SAID],
+            [SOL, TERRA, TERRA, TERRA, ASTRA, TERRA, TERRA],
+        ),
+    ],
+)
+async def test_a_model_that_cannot_answer_now_is_left_for_the_one_before_not_another_companys(
+    down: str, script: list[Message], asked: list[str], error: type[BrainError]
+) -> None:
+    has = (SOL, TERRA, ASTRA, LUNA, *CLAUDE)
+    models = Models(script, has=has, refuses=(down,), error=error)
+    outcome, _ = await models.turn(ASK, affinity=CHAT)
+    assert outcome.stop == "final_answer"
+    assert models.asked == asked
+
+
+async def test_a_model_auto_did_not_choose_still_has_its_stand_in() -> None:
+    """The usual route is as it was: at its limit, the other connected company answers."""
+    models = Models([SAID], has=(SOL, LUNA, *CLAUDE), refuses=(SOL,), error=RateLimitError)
+    outcome, _ = await models.turn(ASK, affinity=CHAT)
+    assert outcome.stop == "final_answer"
+    assert models.asked[0] == SOL
+    assert models.asked[1] in CLAUDE
 
 
 async def test_a_refused_message_is_still_the_users_to_hear_about() -> None:

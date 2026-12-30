@@ -251,16 +251,18 @@ class Router:
         affinity: str | None = None,
         quiet: bool = False,
         vision: bool = False,
+        provider: str | None = None,
     ) -> RoutePlan:
         """Choose a primary and one fallback. ``override`` is a brain or a tier the user picked;
         ``affinity`` (the conversation id) keeps a conversation with one provider. ``quiet``: a
         look ahead (e.g. at the budget) that sends nothing, so it is not logged as a route.
-        ``vision``: the prompt has an image, so only brains that can see are chosen."""
+        ``vision``: the prompt has an image, so only brains that can see are chosen.
+        ``provider``: only this one's brains, with no fallback to another's."""
         brains = self._config.brains
         if override is not None and override not in brains and override not in TIERS:
             msg = f"unknown brain or tier {override!r}"
             raise KeyError(msg)
-        order = self._providers(affinity)
+        order = [p for p in self._providers(affinity) if provider in (None, p)]
         if override in brains:
             chosen = brains[override]
             if vision and not self._config.sees(override):
@@ -445,11 +447,15 @@ class Router:
         budget_tokens: int | None = None,
         fallback: bool = True,
         label: str | None = None,
+        provider: str | None = None,
     ) -> AsyncIterator[TextDelta | RoutedDone]:
         """``fallback=False``: this brain only, e.g. a summary that must stay with the
-        conversation's provider. ``label``: the task as the ledger records it ("compact")."""
+        conversation's provider. ``label``: the task as the ledger records it ("compact").
+        ``provider``: as in ``plan``."""
         vision = any(m.images for m in messages)
-        plan = self.plan(task, override=override, affinity=affinity, vision=vision)
+        plan = self.plan(
+            task, override=override, affinity=affinity, vision=vision, provider=provider
+        )
         attempts: list[CallRecord] = []
         candidates = [plan.primary] + ([plan.fallback] if plan.fallback and fallback else [])
         for number, name in enumerate(candidates, start=1):

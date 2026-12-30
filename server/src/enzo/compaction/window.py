@@ -192,9 +192,12 @@ class ContextWindow:
         override: str | None,
         affinity: str | None,
         reply: int,
+        provider: str | None = None,
     ) -> Fit:
         """The prompt to send for ``messages``: within budget, compacted first if needed."""
-        plan = self._router.plan(task, override=override, affinity=affinity, quiet=True)
+        plan = self._router.plan(
+            task, override=override, affinity=affinity, quiet=True, provider=provider
+        )
         budget = self._budget(plan, reply)
         view = self.view(messages)
         fresh = bool(messages) and messages[-1].role == "user"  # a new turn starts here

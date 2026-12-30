@@ -32,8 +32,9 @@ What others publish (read 2026-12-29):
 4. **Up when it fails** (`routing.trouble`): 3 failed steps with none working between them make the job "hard", which is
    the strongest tier. Looking again, scrolling or opening the app again do not end the count. It stays up for the turn.
 5. **Never down.** A job never gets a weaker tier than the message alone would.
-6. **A model that refuses** (not on the account, a limit) before its first word: the turn goes on with the one before it,
-   and does not try it again in that turn.
+6. **The chat stays with its company.** Auto moves only between models of the provider that has the chat, also when
+   others are connected. A model it moved to that gives no answer (not on the account, a limit, an outage) before its
+   first word is left for the one before it, and not tried again in that turn. The usual route keeps its stand-in.
 7. **The user's pick is never changed.** When it ends a job failing or out of steps, Enzo says so after the reply and
    names a stronger one their account has.
 8. **All of it is read from the messages** (`enzo.agent.auto`), so a turn that waited for a yes goes on as it was.

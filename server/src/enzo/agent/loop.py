@@ -357,8 +357,9 @@ class _Ask:
     override: str | None
     affinity: str | None
     window: ContextWindow | None = None
-    #: Auto changed the task: if its model refuses, the turn goes on without it.
-    moved: bool = False
+    #: Auto changed the task: only the provider that has the chat may answer it, and when that
+    #: model refuses, the turn goes on without it.
+    provider: str | None = None
 
     def auto(self, turn: _Turn) -> "_Ask":
         """How the next reply is routed, when the user left the model to Auto (ADR 0133)."""
@@ -366,15 +367,27 @@ class _Ask:
             return self
         ways = auto.wanted(self.router.config, self.registry, turn.messages, self.task)
         task, why = next((w for w in ways if w[0] not in turn.refused), ways[-1])
-        was, turn.task = turn.task or self.task, task
-        if task != was:
-            log.info("auto.task", extra={"task": task, "was": was, "why": why})
-        if task == self.task:
+        ask = self if task == self.task else self._moved(task, turn.messages)
+        was, turn.task = turn.task or self.task, ask.task
+        if ask.task != was:
+            log.info("auto.task", extra={"task": ask.task, "was": was, "why": why})
+        return ask
+
+    def _moved(self, task: TaskKind, messages: Sequence[Message]) -> "_Ask":
+        """This reply routed as ``task`` by the provider that has the chat; as it was when that
+        provider has no other model for it."""
+        router, vision = self.router, any(m.images for m in messages)
+        try:
+            now = router.plan(self.task, affinity=self.affinity, quiet=True, vision=vision).primary
+            home = router.config.brains[now].provider_name
+            new = router.plan(
+                task, affinity=self.affinity, quiet=True, vision=vision, provider=home
+            ).primary
+        except BrainError:  # the call itself says why
             return self
-        sees = self.router.can_see(
-            task, affinity=self.affinity, vision=any(m.images for m in turn.messages)
-        )
-        return replace(self, task=task, sees=sees, moved=True)
+        if new == now:
+            return self
+        return replace(self, task=task, sees=router.config.sees(new), provider=home)
 
     def offer(self, messages: Sequence[Message]) -> tuple[ToolRegistry, list[ToolSpec]]:
         """The tools offered with ``messages``: the core ones and the toolboxes they loaded."""
@@ -392,6 +405,7 @@ class _Ask:
             override=self.override,
             affinity=self.affinity,
             reply=self.max_output_tokens,
+            provider=self.provider,
         )
 
 
@@ -435,6 +449,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
                 override=ask.override,
                 affinity=ask.affinity,
                 budget_tokens=ask.budget_tokens,
+                provider=ask.provider,
             ):
                 if isinstance(event, RoutedDone):
                     routed = event.routed
@@ -557,11 +572,14 @@ def _ending(ask: _Ask, turn: _Turn, done: TurnDone) -> list[TextDelta | TurnDone
     return [TextDelta(text=added), turn.done(stop, text + added)]
 
 
+_GO_BACK = {"bad_request", "auth", "rate_limit", "server_error", "connection", "timeout"}
+
+
 def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> bool:
-    """Whether the model Auto moved to refused to answer (the account or the provider would not
-    have it): the next call then goes to the one before it."""
+    """Whether the model Auto moved to gave no answer (the account may not use it, a limit, an
+    outage): the next call then goes to the one before it."""
     first = next((a.outcome for a in exc.attempts if isinstance(a, CallRecord)), None)
-    if not ask.moved or first not in ("bad_request", "auth", "rate_limit"):
+    if ask.provider is None or first not in _GO_BACK:
         return False
     log.warning("auto.refused", extra={"task": ask.task, "kind": first})
     turn.refused.add(ask.task)
