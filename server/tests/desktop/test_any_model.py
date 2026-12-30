@@ -314,3 +314,19 @@ def test_walks_stop_at_the_limit() -> None:
                  read, limit=5)  # fmt: skip
     assert found.cut
     assert len(found.nodes) == 5
+
+
+@pytest.mark.parametrize(
+    ("opened", "text", "asks"),
+    [(True, "Dear Ana, hi", True), (True, "x", False), (False, "Dear Ana, hi", False)],
+)
+async def test_typing_while_a_menu_is_open_asks_as_the_space_key_does(
+    fake: FakeDesktop, desktops: Desktops, opened: bool, text: str, asks: bool
+) -> None:
+    app = fake.front()
+    if opened:
+        app.elements.append(Shown("menu item", "Delete Message", Rect(600, 20, 200, 40)))
+    app.focus = next(i for i, e in enumerate(app.elements) if e.name == "Message")
+    await started_task(desktops)
+    _, ready = await prepared(desktops, "computer_type", ref="c2", text=text)
+    assert ready.ask is asks
