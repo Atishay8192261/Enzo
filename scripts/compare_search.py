@@ -5,12 +5,14 @@ From the server folder:
     uv run python ../scripts/compare_search.py sources
     uv run python ../scripts/compare_search.py ask --brain NAME [--engine own] [--only 1,2,3]
     uv run python ../scripts/compare_search.py report
+    uv run python ../scripts/compare_search.py research --brain NAME
 
 ``sources`` uses no AI: it asks every public source once and says what came back, and whether two
 small open indexes would add anything. ``ask`` puts the same questions to a real AI, one at a time,
 with each search: Enzo's own tools in a throwaway workspace and database, so chats and files are
 safe. A question already answered is skipped, so a stopped run goes on where it was. ``report``
-writes both side by side.
+writes both side by side. ``research`` runs one deep research of two questions with Enzo's own search,
+and says whether every link in its report is a page Enzo read.
 
 A "fact" question has one right answer, checked by its words. The others have no fixed answer:
 the report shows both replies for a person to judge, and never calls them right by itself.
@@ -20,11 +22,14 @@ does not answer, nothing is written for that question and the run ends: the same
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import re
 import time
-from dataclasses import asdict, dataclass
+from collections import Counter
+from collections.abc import AsyncIterator
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,7 +53,7 @@ from enzo.evals.harness import (
     task_service,
     throwaway_database,
 )
-from enzo.evals.suite import EvalTask, Turn
+from enzo.evals.suite import RESEARCH_FOLDER, EvalTask, Turn, select
 from enzo.gateway.connections import build_accounts
 from enzo.paths import data_dir
 from enzo.search import AccountSearch, OwnSearch
@@ -60,6 +65,8 @@ from enzo.tools.pinned import public_client
 TIMEOUT_S = 600.0
 TOO_SLOW = f"no answer within {TIMEOUT_S:.0f} s"
 PAUSE_S = 5.0
+#: A local AI writes slowly, and a research is four helpers' work.
+RESEARCH_S = 2700.0
 ENGINES = ("tavily", "own")
 #: How a call to the AI ends when it is at its limit or cannot be reached: it says nothing of Enzo.
 NO_AI = frozenset({"rate_limit", "auth", "connection", "server_error", "timeout"})
@@ -185,7 +192,10 @@ async def sources() -> None:
 # ---------- the same questions, a real AI, both searches ----------
 
 
-async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
+@contextlib.asynccontextmanager
+async def rig(brain: str) -> AsyncIterator[tuple[str, Router, Store, dict[str, ToolsFactory]]]:
+    """The AI's model, a router that uses only it, a throwaway database, and the tools with each
+    search."""
     settings = Settings()
     config = load_config(settings.brains_config)
     env = os.environ if settings.use_env_keys else None
@@ -208,30 +218,59 @@ async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
         )
         # One for the whole run: each site's pace holds between questions.
         own = OwnSearch(web, [AccountSearch(account), *public_sources()])
+        tools = {
+            engine: standard_tools(
+                web,
+                lambda: accounts.api_key("tavily"),
+                own if engine == "own" else None,
+                accounts.tavily_search,
+            )
+            for engine in ENGINES
+        }
         async with throwaway_database(url) as scratch:
             store = Store.from_url(scratch)
             try:
-                for question in QUESTIONS:
-                    if only and question.id not in only:
-                        continue
-                    for engine in engines:
-                        if not await ask_one(
-                            question,
-                            engine,
-                            brain,
-                            chosen.model,
-                            router,
-                            store,
-                            standard_tools(
-                                web,
-                                lambda: accounts.api_key("tavily"),
-                                own if engine == "own" else None,
-                                accounts.tavily_search,
-                            ),
-                        ):
-                            return
+                yield chosen.model, router, store, tools
             finally:
                 await store.close()
+
+
+async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
+    async with rig(brain) as (model, router, store, tools):
+        for question in QUESTIONS:
+            if only and question.id not in only:
+                continue
+            for engine in engines:
+                if not await ask_one(question, engine, brain, model, router, store, tools[engine]):
+                    return
+
+
+async def research(brain: str) -> None:
+    """The suite's own research task (a card with its questions, a yes, helpers, a report)."""
+    whole = select(("research.cited",))[0]
+    task = replace(whole, turns=whole.turns[:1])
+    async with rig(brain) as (_model, router, store, tools):
+        async with task_service(task, router, store, tools["own"]) as (e, service):
+            run = Run()
+            try:
+                async with asyncio.timeout(RESEARCH_S):
+                    await converse(task, brain, service, store, run)
+            except Exception as exc:
+                run.failure = f"{type(exc).__name__}: {exc}"
+            finally:
+                await settle(service, run.conversation)
+            seen = await observe(store.engine, e.workspace, task, run)
+    out = folder() / f"research-{brain}.md"
+    reports = [text for path, text in seen.files.items() if path.startswith(RESEARCH_FOLDER)]
+    out.write_text("\n\n".join(reports) or "no report", encoding="utf-8")
+    for check in whole.checks[:2]:
+        verdict = check(seen)
+        print(f"{'PASSED' if verdict.ok else 'NOT PASSED'}: {check.spec}: {verdict.note}")
+    extra = [a.summary for a in seen.approvals if a.tool not in task.approve]
+    print(f"{len(extra)} cards beside the plan's own: {extra}")
+    used = Counter(f"{c.tool} {c.status}" for c in seen.calls)
+    print(f"steps: {dict(used)}; ended: {run.failure or 'by itself'}")
+    print(f"READ IT, and open five of its links: {out}")
 
 
 async def ask_one(
@@ -439,12 +478,16 @@ def main() -> None:
     ask.add_argument("--engine", choices=ENGINES, action="append")
     ask.add_argument("--only", default="", help="question numbers, e.g. 1,14,24")
     sub.add_parser("report")
+    deep = sub.add_parser("research")
+    deep.add_argument("--brain", required=True)
     args = parser.parse_args()
     if args.do == "sources":
         asyncio.run(sources())
     elif args.do == "ask":
         only = {int(n) for n in args.only.split(",") if n}
         asyncio.run(ask_all(args.brain, args.engine or list(ENGINES), only))
+    elif args.do == "research":
+        asyncio.run(research(args.brain))
     else:
         report()
 
