@@ -9,6 +9,7 @@ A change (an issue, a push, a pull request) is a ``run_command``, which asks wit
 import re
 import shlex
 import shutil
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,9 @@ _NOT_HERE = frozenset({"-w", "--web", "--watch"})
 #: A short flag stands alone, so nothing hides behind another one (``-cw``, ``-cRevil.com/a/b``).
 _SHORT = re.compile(r"-[A-Za-z]|-L\d+", re.ASCII)
 #: A repository on github.com: a name with another computer in front would be asked there.
-_REPO = re.compile(r"(?:(?:https://)?github\.com/)?(?:[A-Za-z0-9-]+/)?[\w.-]+", re.ASCII)
+_REPO = re.compile(r"(?!-)(?:(?:https://)?github\.com/)?(?:[A-Za-z0-9-]+/)?[\w.-]+", re.ASCII)
+#: The flags of ``repo view`` that take the next word. Any other word there names the repository.
+_VIEW_TAKES = frozenset({"-b", "--branch", "--json", "-q", "--jq", "-t", "--template"})
 _NEEDS_SIGN_IN = 4
 _TIMEOUT_S = 60
 #: ``gh`` has no command that lists commits, and 30 of them are 110,000 characters of raw JSON,
@@ -98,25 +101,40 @@ def check(args: list[str]) -> None:
             "something, use run_command: the user approves it there."
         )
         raise NotALookError(msg)
-    # --repo=owner/name reads as --repo owner/name.
-    words = [part for w in args[2:] for part in (w.split("=", 1) if w[:2] == "--" else [w])]
-    for before, word in zip(["", *words], words, strict=False):
+    for repo in _repositories(args):
+        if not _REPO.fullmatch(repo):
+            msg = f"{repo} is not a repository on GitHub: write owner/name"
+            raise NotALookError(msg)
+    # --web=true reads as --web true.
+    for word in (part for w in args[2:] for part in (w.split("=", 1) if w[:2] == "--" else [w])):
         if word in _NOT_HERE:
             msg = f"{word} is not possible here: nothing opens or waits. Leave it out."
             raise NotALookError(msg)
         if word[:1] == "-" and word[:2] != "--" and not _SHORT.fullmatch(word):
             msg = f"write the flag and the value of {word} apart"
             raise NotALookError(msg)
-        names_repo = before in {"-R", "--repo"} or (
-            args[:2] == ["repo", "view"] and "-" not in (word[:1], before[:1])
-        )
-        if names_repo and not _REPO.fullmatch(word):
-            msg = f"{word} is not a repository on GitHub: write owner/name"
-            raise NotALookError(msg)
         # A search's words are only words; anywhere else, an address is where gh asks.
         if args[0] != "search" and "://" in word and not word.startswith("https://github.com/"):
             msg = "only addresses on https://github.com/ are looked up"
             raise NotALookError(msg)
+
+
+def _repositories(args: list[str]) -> list[str]:
+    """Every word ``gh`` could take as a repository, and so as the computer to ask, read the way
+    ``gh`` reads its words: a flag's value is the next word, even one that looks like a flag."""
+    words = args[2:]
+    named = [w.partition("=")[2] for w in words if w.startswith("--repo=")]
+    named += [w for before, w in pairwise(words) if before in {"-R", "--repo"}]
+    if args[:2] == ["repo", "view"]:
+        rest = iter(words)
+        for word in rest:
+            if word in _VIEW_TAKES:
+                next(rest, None)
+            elif word[:1] != "-":
+                named.append(word)
+            elif word == "--":  # flags end here: what follows is the repository
+                named += rest
+    return named
 
 
 def _check_api(args: list[str]) -> None:
