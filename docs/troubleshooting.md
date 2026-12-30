@@ -64,7 +64,7 @@ Each fix below was run on a clean Linux x64 machine with Enzo 0.4.0 or 0.4.1, un
 | `waits for a free place: number 2 in line` | As many commands run at once as this computer has processors (2 to 8), and two while it is low on memory. It starts by itself; Stop takes it out of the line. |
 | `stopped: it used more than 4 GB of memory` | One command may use a quarter of this computer's memory. Ask for the work in smaller parts. |
 | `stopped: it had nearly filled the disk` | Less than 1 GB was free and the command had taken it. Free some space and ask again. |
-| A card that says `outside the sandbox` | The command failed in the sandbox and can now reach everything on your computer. Docker, Homebrew and `git push` with your SSH key need that. Approve it only if you would type it yourself. |
+| A card that says `outside the sandbox` | The command failed in the sandbox and can now reach everything on your computer. Docker, Homebrew and `git push` with your SSH key to another place than GitHub need that. Approve it only if you would type it yourself. |
 
 ## Model accounts
 

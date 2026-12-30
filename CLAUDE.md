@@ -361,7 +361,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   `done.files` is empty while waiting for approval; `GET /files/{path}` serves only the Enzo folder, as an attachment.
 - Boxes (`enzo.boxes`, ADR 0118): every command runs boxed (Landlock + seccomp by ctypes, Seatbelt), one folder per box under
   `<state>/boxes`. `reach.py` says what a command may touch (hidden files are closed by themselves: a new tool folder goes in
-  `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
+  `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". `github.py`: a command that is only git and gh gets `gh`'s sign-in there; anything it doesn't know is refused, so a new git or gh word goes in its lists. Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
   Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
   Tests that must reach something real pass `Space(..., outside_sandbox=True)`.
 - The line for commands (`boxes/line.py`, ADR 0118): `Tool.line` waits for a place before the tool's time limit starts; the step's
@@ -1004,4 +1004,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   gateway token, drops cookies and `Origin`, streams the answer; `ENZO_DEMO=1` leaves out the browser, computer,
   code and media toolboxes and `run_command` and refuses account and machine routes (`enzo.gateway.demo`). Tests:
   `tests/demo`, `tests/gateway/test_demo.py`. Real Oracle VM and Funnel pending Atishay's sign-ups.
+- [x] One way to GitHub (Atishay 2026-12-26, ADR 0132): a connected account's tools, else `look_on_github` (reads through the
+  user's own `gh`, no shell, a fixed list, github.com only), which says "not connected" when there is no `gh`. Changes go through `run_command`, where git signs in to github.com as `gh`
+  does (`enzo.tools.gh_git`: settings for that one command, never the user's own; no `SSH_AUTH_SOCK`).
+  Tests never see the developer's `gh` (`_no_gh_of_this_computer` in `tests/conftest.py`).
 - Then continue in the order of the spec §17 checklist.

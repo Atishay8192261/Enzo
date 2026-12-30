@@ -133,6 +133,11 @@ class Card(BaseModel):
 class Shown(BaseModel):
     shown: bool
     card: Card
+    #: Real AI took its own card for the approval card (ADR 0132 #9).
+    note: str = (
+        "This card only shows: nothing was done, and nobody was asked. To do something, call the "
+        "tool that does it: Enzo asks the user by itself."
+    )
 
 
 class CardError(Exception):

@@ -17,8 +17,8 @@ from enzo.tools.registry import Tool
 
 #: Toolboxes a demo Enzo leaves out: each reaches past Enzo's own folders or spends on the key.
 TOOLBOXES_LEFT_OUT = frozenset({"browser", "computer", "code", "media"})
-#: Core tools a demo Enzo leaves out: a shell on the shared machine.
-TOOLS_LEFT_OUT = frozenset({"run_command"})
+#: Tools a demo Enzo leaves out: a shell on the shared machine, and the GitHub sign-in on it.
+TOOLS_LEFT_OUT = frozenset({"run_command", "look_on_github"})
 
 #: Paths whose changes a demo Enzo refuses (prefixes; the web app's ``/api`` is stripped first).
 REFUSED = (

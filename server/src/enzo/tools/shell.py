@@ -5,7 +5,8 @@ command can do anything the user can, so there is no list of "safe" ones. Then i
 
 - in the Enzo folder or a folder inside it (never Enzo's hidden one), with no input;
 - with only plain settings from the gateway's environment (``PATH``, ``HOME``, language): never
-  Enzo's own settings, keys or tokens, so a command cannot read a secret it was not given;
+  Enzo's own settings, keys or tokens, so a command cannot read a secret it was not given; git may
+  ask the user's own ``gh`` for its GitHub sign-in (``enzo.tools.gh_git``);
 - under a keeper of its own (``enzo.boxes.keeper``, ADR 0039 #5), which stops everything it started
   when it ends, runs too long, the user stops the turn, or Enzo itself dies;
 - with its output capped, and fenced as outside data (§12.4): a command's output that says
@@ -33,7 +34,7 @@ from typing import Any, ClassVar, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
-from enzo.boxes import keeper
+from enzo.boxes import github, keeper
 from enzo.boxes.kept import kept
 from enzo.boxes.limits import took_too_much
 from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
@@ -49,6 +50,7 @@ from enzo.context import conversation_var
 from enzo.paths import shown
 from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
 from enzo.tools.files import FileToolError, Workspace
+from enzo.tools.gh_git import refuse_bare_clone, refuse_setup, settings, token
 from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, plain_words, tool
 from enzo.tools.risky import risk
 
@@ -151,6 +153,8 @@ class ShellParams(BaseModel):
     #: Where the paths it names led when the user was asked: the box opens them, so a link
     #: changed since then stops the command. Never from the brain.
     opens: SkipJsonSchema[list[str] | None] = None
+    #: The card said that it is signed in to GitHub. Never from the brain.
+    github: SkipJsonSchema[bool] = False
 
 
 class CommandResult(BaseModel):
@@ -188,13 +192,17 @@ def shell_tools(
         """Pins the files the command names (``sh build.sh``) to their contents now, so the yes
         covers the script as it was when the user was asked (security review M1)."""
         refuse_private(params.command, private)
+        refuse_setup(params.command)
         try:
             folder = workspace.resolve(params.folder, folder_ok=True)
         except FileToolError:
             return Prepared(params.model_copy(update={"files": {}, "opens": []}))
+        refuse_bare_clone(params.command, folder)
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         last_way_out(params)
         refuse_hidden(params, folder, root, private)
+        signed = await signs_in(params, folder, root)
+        params = params.model_copy(update={"github": signed})
         opens = opened(params, folder)
         return Prepared(
             params.model_copy(update={"files": pins, "opens": opens}),
@@ -214,10 +222,10 @@ def shell_tools(
         description=(
             "Run a shell command in the user's Enzo folder (or a folder inside it) and return "
             "what it printed and its exit code. For tasks that need a program: converting "
-            "files, counting, checking a project. Not for reading or writing files (use the "
-            "file tools) or for the web (use the web tools). A file the command makes goes "
-            "with your reply only if the command names it (python chart.py chart.png). Temporary "
-            "files go in $TMPDIR."
+            "files, counting, checking a project, git (clone, commit, push). Not for reading or "
+            "writing files (use the file tools) or for the web (use the web tools). A file the "
+            "command makes goes with your reply only if the command names it (python chart.py "
+            "chart.png). Temporary files go in $TMPDIR."
         ),
         requires_approval=True,
         reports_made=True,
@@ -248,12 +256,21 @@ def shell_tools(
             params.command,
             folder,
             params.timeout_s,
-            space_for(params, boxes, top, own_words=True),
+            await space_for(params, boxes, folder, top, own_words=True),
         )
         changed = made(before, await asyncio.to_thread(stamps, top), params.command)
         return result.model_copy(update={"made": changed or None})
 
     return [run_command]
+
+
+def call_run_command(command: str) -> str:
+    """The exact calls that run ``command``, for a refusal elsewhere: told only "use run_command",
+    real AI answered that Enzo can't do it (ADR 0132 #4)."""
+    return (
+        'call load_tools with toolboxes ["files"], then call run_command, which shows the user a '
+        f"card to approve it. The command: {command}"
+    )
 
 
 def stamps(root: Path) -> Stamps | None:
@@ -362,6 +379,7 @@ class Asked(Protocol):
     hidden: list[str]
     outside_sandbox: bool
     why_outside: str | None
+    github: bool
 
 
 def command_rule(asked: Asked, folder: Path) -> SessionRule | AlwaysAsks:
@@ -399,7 +417,31 @@ def check_opens(opens: list[str] | None, asked: Asked, folder: Path) -> None:
         raise FileToolError(msg)
 
 
-def space_for(asked: Asked, boxes: Boxes, top: Path, *, own_words: bool = False) -> Space:
+async def signs_in(asked: Asked, folder: Path, top: Path) -> bool:
+    """Whether ``asked`` gets the sign-in of the user's ``gh`` in its box. Refuses, before the user
+    is asked, one that needs it and cannot get it."""
+    if asked.outside_sandbox or not can_box() or not github.named(asked.command):
+        return False
+    try:
+        only = github.plain(asked.command, folder, top)
+    except github.ElsewhereError:
+        return False
+    except github.NotPlainError:
+        if not github.needs(asked.command) or await token(_env()) is None:
+            return False
+        _may_leave(asked.command)
+        raise
+    return only is not None and await token(_env()) is not None
+
+
+async def space_for(
+    asked: Asked, boxes: Boxes, folder: Path, top: Path, *, own_words: bool = False
+) -> Space:
+    if asked.github and not asked.outside_sandbox:  # looked at again: the yes may be hours old
+        only, sign_in = github.plain(asked.command, folder, top), await token(_env())
+        if only is not None and sign_in is not None:
+            own_words = own_words and only.top.samefile(top)
+            return Space(boxes, only.top, internet=True, own_words=own_words, github=sign_in)
     return Space(
         boxes,
         top,
@@ -474,6 +516,8 @@ def card_words(
 
 def _network(asked: Asked) -> str:
     """What a command may connect to, as the system can really keep it."""
+    if asked.github:
+        return ", signed in to GitHub as you"
     local = asked.this_computer or (asked.internet and not shuts_off_this_computer())
     internet = asked.internet or (asked.this_computer and not MAC)
     has = ["internet access"] if internet else []
@@ -599,7 +643,13 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
         if boxed
         else None
     )
-    job = await asyncio.to_thread(boxes.make, command, folder, _env(), reach, **network)
+    env = _env() if boxed else _env() | await settings(command, _env())
+    sign_in = space.github if boxed else None
+    if sign_in and not github.inside(folder, space.top):
+        folder = space.top  # it goes there first, and could not see where it started
+    job = await asyncio.to_thread(
+        boxes.make, command, folder, env, reach, **network, sign_in=sign_in
+    )
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
@@ -646,7 +696,10 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
     text = chunks.decode("utf-8", errors="replace")
-    kept_from = refusal(text, reach, **network) if reach and code else None
+    kept_from = None
+    if reach and code:
+        kept_from = github.refusal(text) if sign_in else None
+        kept_from = kept_from or refusal(text, reach, **network)
     if reach and code and not (kept_from and kept_from.narrower):
         _may_leave(command)
     truncated = len(text) > MAX_OUTPUT_CHARS

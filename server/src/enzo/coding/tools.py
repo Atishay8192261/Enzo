@@ -6,7 +6,7 @@
 - Every change asks with its exact diff on the card (one card per change), pinned to the file as
   it was shown: if the file changed since, nothing is written and Enzo looks again.
 - Every command asks with its exact text (``run_command``'s rules: no secrets in its settings, its
-  own process group, stopped with the turn). Pushing is never done from Enzo in this version.
+  own process group, stopped with the turn). Pushing is ``run_command``'s (ADR 0132 #4).
 - git: status, diff and log run on their own; a commit asks with its message, files and diff.
 - Each change is noted outside the project, so "undo that" can take it back (ADR 0056 #10).
 """
@@ -35,6 +35,7 @@ from enzo.coding.search import Hit, find, grep, ripgrep
 from enzo.coding.undo import ProjectChanges
 from enzo.context import turn_var
 from enzo.paths import shown
+from enzo.tools.gh_git import refuse_setup
 from enzo.tools.registry import (
     AlwaysAsks,
     Outgoing,
@@ -54,6 +55,7 @@ from enzo.tools.shell import (
     THIS_COMPUTER,
     WHY_OUTSIDE,
     CommandResult,
+    call_run_command,
     card_words,
     check_opens,
     command_rule,
@@ -63,6 +65,7 @@ from enzo.tools.shell import (
     refuse_hidden,
     refuse_private,
     run,
+    signs_in,
     space_for,
 )
 
@@ -114,7 +117,10 @@ class ProjectOut(BaseModel):
 
 class ProjectList(BaseModel):
     projects: list[ProjectOut]
-    note: str = "Only these folders can be worked in. Ask to grant another one if needed."
+    note: str = (
+        "Only these folders on this computer can be worked in. Ask to grant another one if needed. "
+        "A repository's issues, pull requests and checks are on GitHub, not here: look there."
+    )
 
 
 class FindParams(_Params):
@@ -240,6 +246,7 @@ class CommandParams(_Params):
     outside_sandbox: bool = OUTSIDE_SANDBOX
     why_outside: str | None = WHY_OUTSIDE
     opens: SkipJsonSchema[list[str] | None] = None
+    github: SkipJsonSchema[bool] = False
 
 
 class DiffParams(_Params):
@@ -586,14 +593,17 @@ def code_tools(  # noqa: PLR0915 - closures
         project = await projects.find(args.project)
         folder = _folder(project, args.folder)
         refuse_private(args.command, private)
+        refuse_setup(args.command)
         if pushes(args.command):
+            there = f"cd {shlex.quote(str(folder))} && {args.command}"
             msg = (
-                "Enzo does not push from a project; tell the user the commits are ready and "
-                "let them push"
+                "run_in_project does not push. If the user asked for the push, "
+                + call_run_command(there)
             )
             raise ProjectError(msg)
         last_way_out(args)
         refuse_hidden(args, folder, project.path, private)
+        args = args.model_copy(update={"github": await signs_in(args, folder, project.path)})
         opens = opened(args, folder)
         return Prepared(
             args.model_copy(update={"opens": opens}),
@@ -605,8 +615,8 @@ def code_tools(  # noqa: PLR0915 - closures
         name="run_in_project",
         description=(
             "Run a shell command in a granted project (tests, a build, a linter) and return "
-            "its output and exit code. The user approves the exact command each time. Never "
-            "for pushing."
+            "its output and exit code. The user approves the exact command each time. To push, "
+            "or open a pull request, use run_command (files toolbox)."
         ),
         requires_approval=True,
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
@@ -622,7 +632,7 @@ def code_tools(  # noqa: PLR0915 - closures
     async def run_in_project(args: CommandParams) -> ProjectCommand:
         project = await projects.find(args.project)
         if pushes(args.command):
-            msg = "Enzo does not push from a project"
+            msg = "run_in_project does not push"
             raise ProjectError(msg)
         folder = _folder(project, args.folder)
         check_opens(args.opens, args, folder)
@@ -630,7 +640,7 @@ def code_tools(  # noqa: PLR0915 - closures
             args.command,
             folder,
             args.timeout_s,
-            space_for(args, boxes, project.path),
+            await space_for(args, boxes, folder, project.path),
         )
         return ProjectCommand(**ran.model_dump(), project_notes=notes_once(project))
 

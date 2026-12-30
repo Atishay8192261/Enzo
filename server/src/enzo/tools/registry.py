@@ -423,9 +423,12 @@ class ToolRegistry:
         self._tools[t.name] = t
         self._note(t)
 
-    def replace_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
-        """Swap a group's tools at once (a connector connected, reconnected or disconnected)."""
-        self._tools = self._staged(group, tools)
+    def replace_group(
+        self, group: str, tools: Iterable[Tool[Any, Any]], *, always: bool = False
+    ) -> None:
+        """Swap a group's tools at once (a connector connected, reconnected or disconnected).
+        ``always``: offered from the start, not in a toolbox of its own."""
+        self._tools = self._staged(group, tools, always=always)
         for t in self._tools.values():
             self._note(t)
 
@@ -442,8 +445,13 @@ class ToolRegistry:
         schema), changing nothing."""
         self._staged(group, tools)
 
-    def _staged(self, group: str, tools: Iterable[Tool[Any, Any]]) -> dict[str, Tool[Any, Any]]:
-        incoming = [dataclasses.replace(t, group=group, toolbox=t.toolbox or group) for t in tools]
+    def _staged(
+        self, group: str, tools: Iterable[Tool[Any, Any]], *, always: bool = False
+    ) -> dict[str, Tool[Any, Any]]:
+        incoming = [
+            dataclasses.replace(t, group=group, toolbox=None if always else t.toolbox or group)
+            for t in tools
+        ]
         kept = {n: t for n, t in self._tools.items() if t.group != group}
         clash = sorted(t.name for t in incoming if t.name in kept)
         if clash:

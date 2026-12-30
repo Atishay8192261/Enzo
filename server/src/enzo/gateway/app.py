@@ -46,6 +46,7 @@ from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
 from enzo.connectors.again import KEEPS_TRYING, TryAgain, busy, why_not
 from enzo.connectors.custom import RESERVED, CustomServers
+from enzo.connectors.gh import gh_tools
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
 from enzo.connectors.maps import maps_tools
@@ -985,8 +986,12 @@ class Connectors:
         else:
             return
         if self._latest[name] == run:  # else a later change (a disconnect) decides
-            self._registry.replace_group(name, loaded)
             problem = None if loaded or name == "google" else self._accounts.problem(name)
+            own_gh = name == "github" and not loaded and failed is None and problem is None
+            if own_gh:
+                # No account connected: the user's own gh, never both (ADR 0132).
+                loaded = gh_tools()
+            self._registry.replace_group(name, loaded, always=own_gh)
             if failed is not None:
                 why, passes = why_not(_LABELS[name], failed)
                 if passes:

@@ -26,8 +26,9 @@ from pathlib import Path
 OWN_WORDS = ("Memory.md", "People.md", "Goals.md")
 #: Git settings that cannot make git run anything: the only ones a command may change for good.
 _HARMLESS = re.compile(
-    r"^(user\.(name|email)|init\.defaultbranch|branch\..*\.(remote|merge|rebase|pushremote)"
-    r"|remote\..*\.(url|fetch|pushurl|tagopt|prune)|submodule\..*\.(url|active|branch)"
+    r"^(user\.(name|email)|init\.defaultbranch"
+    r"|branch\..*\.(remote|merge|rebase|pushremote|description|(gh|vscode)-merge-base)"
+    r"|remote\..*\.(url|fetch|pushurl|tagopt|prune|gh-resolved)|submodule\..*\.(url|active|branch)"
     r"|pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.prune(tags)?"
     r"|merge\.(ff|conflictstyle)|rebase\.(autostash|autosquash)|diff\.(algorithm|renames)"
     r"|core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase"
@@ -162,6 +163,38 @@ def _put_git_back(before: dict[Path, _Repo], top: Path) -> list[str]:
             _replace(config, was.config if was else _written(after or []).encode())
             undone.append(str(config.relative_to(top)))
     return undone
+
+
+def runs_something(folder: Path) -> str | None:
+    """What makes git run a program of the repository's own, or reads settings Enzo does not check:
+    a hook, a setting, a submodule. None when nothing does."""
+    git = _git_of(folder)
+    if hooks := sorted(name for name in _hooks(git / "hooks") if not name.endswith(".sample")):
+        return f".git/hooks/{hooks[0]}"
+    if (git / "modules").exists():
+        return "submodules"
+    config = git / "config"
+    settings = None if config.is_symlink() else _settings(_body(config))
+    if settings is None:
+        return ".git/config"
+    return next((key for key, _ in settings if not _HARMLESS.match(key.lower())), None)
+
+
+def remotes(folder: Path) -> list[str]:
+    """The addresses that git in the repository at ``folder`` goes to."""
+    settings = _settings(_body(_git_of(folder) / "config")) or []
+    return [value for key, value in settings if re.fullmatch(r"remote\..*\.(push)?url", key)]
+
+
+def _git_of(folder: Path) -> Path:
+    """Where the repository at ``folder`` keeps its settings and hooks."""
+    git = folder / ".git"
+    if git.is_file():  # a worktree: the repository is elsewhere
+        named = (_body(git) or b"").decode("utf-8", "replace").strip()
+        git = (folder / named.removeprefix("gitdir:").strip()).resolve()
+        common = (_body(git / "commondir") or b"").decode("utf-8", "replace").strip()
+        git = (git / common).resolve()
+    return git
 
 
 def _put_hooks_back(
