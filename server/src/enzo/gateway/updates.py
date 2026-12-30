@@ -98,11 +98,27 @@ def update_routes(auth: params.Depends, cfg: Settings) -> APIRouter:
     return router
 
 
+class WorkingOut(BaseModel):
+    #: Replies, helpers, workflow steps and scheduled runs going on now.
+    jobs: int
+
+
+def working_route(auth: params.Depends) -> APIRouter:
+    router = APIRouter(dependencies=[auth])
+
+    @router.get("/working")
+    async def working(request: Request, s: ServiceDep) -> WorkingOut:
+        """Asked by the last app as it closes: Enzo stays on until this is 0 (spec §9.2)."""
+        return WorkingOut(jobs=s.working() or int(_working(request, s)))
+
+    return router
+
+
 def _working(request: Request, s: ConversationService) -> bool:
     """Anything a restart would cut short: a turn in any chat, or background work (a scheduled
     task, a helper, a workflow, a daily brief, a watch check)."""
     background = getattr(request.app.state, "background", None)
-    return s.working() or (background is not None and background.runner.busy())
+    return bool(s.working()) or (background is not None and background.runner.busy())
 
 
 async def _when_idle(working: Callable[[], bool], restart: Callable[[], None]) -> None:

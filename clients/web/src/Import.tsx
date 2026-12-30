@@ -198,7 +198,8 @@ export function RememberedList({
                 >
                   <span>
                     Delete it for good?
-                    {m.conversation_id !== null && " The chat it came from stays."}
+                    {m.conversation_id !== null && " The chat it came from stays."} Enzo's past
+                    replies keep their own words.
                   </span>
                   <button
                     type="button"

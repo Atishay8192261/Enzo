@@ -203,14 +203,8 @@ class Schedule:
         user's model quota, so it never runs on with no end the user agreed to.
         """
         text = _words(instruction, "A task needs words: what should Enzo do on each run?")
-        if repeat != "once" and max_runs is None and ends_on is None:
-            msg = (
-                "A repeating task needs an end: a number of runs or a last date. Ask the user "
-                "how long it should run."
-            )
-            raise ScheduleRefusedError(msg)
         stop = _words(stop_when, "") if stop_when and stop_when.strip() else None
-        local, first = _first(at, timezone, repeat, every, ends_on, now or datetime.now(UTC))
+        local, first = task_times(at, timezone, repeat, every, ends_on, max_runs, now)
         made = await self._add(
             kind="task",
             text=text,
@@ -659,6 +653,25 @@ def _words(text: str | None, empty: str) -> str:
         msg = f"Not saved: {reason}, and Enzo never keeps those."
         raise ScheduleRefusedError(msg)
     return words
+
+
+def task_times(
+    at: datetime,
+    timezone: str,
+    repeat: Repeat,
+    every: int,
+    ends_on: date | None,
+    max_runs: int | None,
+    now: datetime | None = None,
+) -> tuple[datetime, datetime]:
+    """A task's anchor and first time, or why it cannot be set."""
+    if repeat != "once" and max_runs is None and ends_on is None:
+        msg = (
+            "A repeating task needs an end: a number of runs or a last date. Ask the user "
+            "how long it should run."
+        )
+        raise ScheduleRefusedError(msg)
+    return _first(at, timezone, repeat, every, ends_on, now or datetime.now(UTC))
 
 
 def _first(
