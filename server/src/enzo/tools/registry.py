@@ -65,6 +65,7 @@ type FailureKind = Literal[
     "not_run",
     "stopped",
     "unknown",
+    "needs_another_ai",
 ]
 
 type Handler[P: BaseModel, R: BaseModel] = Callable[[P], Awaitable[R]]
@@ -85,6 +86,11 @@ class ToolStoppedError(Exception):
 class ToolNotRunError(Exception):
     """The step did nothing and says why (a service wants the user's own yes first): not a
     failure, so the same call may run again once that is done (ADR 0026 #10)."""
+
+
+class NeedsAnotherAIError(Exception):
+    """Nothing this chat's AI can use does this, and another AI's account may: trying again here
+    is no use."""
 
 
 class ToolError(BaseModel):
@@ -935,6 +941,8 @@ class ToolRegistry:
         except (ToolStoppedError, ToolNotRunError) as exc:
             said: FailureKind = "stopped" if isinstance(exc, ToolStoppedError) else "not_run"
             return self._failed(call, said, str(exc), started, began)
+        except NeedsAnotherAIError as exc:
+            return self._failed(call, "needs_another_ai", str(exc), started, began)
         except Exception as exc:  # any tool bug becomes data for the brain (§4.2)
             # An error that quotes the outside (a server's own error text) is fenced like a
             # result, and marks the chat as having read outside content (ADR 0104).

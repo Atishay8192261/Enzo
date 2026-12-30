@@ -1145,6 +1145,7 @@ _NOT_OK = {
     "declined": "declined",
     "not_run": "not run",
     "unknown": "not known",
+    "needs_another_ai": "failed",
 }
 
 
