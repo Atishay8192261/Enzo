@@ -22,11 +22,14 @@ vision = "claude"
 effort = "medium"  # the model's default, set explicitly
 tier = "powerful"
 recommended = true
+web_search = true
 context_window = 1000000
 max_output_tokens = 128000
 limits_source = "https://platform.claude.com/docs/en/about-claude/models/overview (context window 1M, max output 128K), read 2026-11-25"
 
 [brains.claude-opus.pricing]
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool ($10 per 1,000 searches), read 2026-12-24
+web_search = 0.01
 source = "Claude API pricing table (cached 2026-11-03), cache writes 1.25x (5m) / 2x (1h) of input; read 2026-11-17"
 rates = { input = 4.00, output = 20.00, cached_input = 0.20, cache_write = { "5m" = 5.00, "1h" = 8.00 } }
 
@@ -37,12 +40,15 @@ api_key_env = "ANTHROPIC_API_KEY"
 vision = "claude"
 tier = "balanced"
 recommended = true
+web_search = true
 note = "Default for everyday replies"
 context_window = 1000000
 max_output_tokens = 128000
 limits_source = "https://platform.claude.com/docs/en/about-claude/models/overview (context window 1M, max output 128K), read 2026-11-25"
 
 [brains.claude-sonnet.pricing]
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool ($10 per 1,000 searches), read 2026-12-24
+web_search = 0.01
 source = "Claude API pricing table (cached 2026-11-03), cache writes 1.25x (5m) / 2x (1h) of input; read 2026-11-17"
 rates = { input = 2.00, output = 10.00, cached_input = 0.10, cache_write = { "5m" = 2.50, "1h" = 4.00 } }
 
@@ -53,11 +59,14 @@ api_key_env = "ANTHROPIC_API_KEY"
 vision = "claude"
 tier = "fast"
 recommended = true
+web_search = true
 context_window = 1000000
 max_output_tokens = 128000
 limits_source = "https://platform.claude.com/docs/en/about-claude/models/overview (context window 1M, max output 128K), read 2026-11-25"
 
 [brains.claude-haiku.pricing]
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool ($10 per 1,000 searches), read 2026-12-24
+web_search = 0.01
 # Cache-read price is only given as "~0.1x" for this model, so it is left out (unknown).
 source = "Claude API pricing table (cached 2026-11-03): $0.10/$0.50 up to 100K-token prompts, $0.50/$2.50 beyond; read 2026-11-17"
 rates = { input = 0.10, output = 0.50, cache_write = { "5m" = 0.125, "1h" = 0.20 } }
@@ -74,11 +83,14 @@ api_key_env = "OPENAI_API_KEY"
 vision = "gpt"
 tier = "powerful"
 recommended = true
+web_search = true
 context_window = 1050000
 max_output_tokens = 128000
 limits_source = "https://developers.openai.com/api/docs/models/gpt-6.2-astra (1,050,000 context window, 128,000 max output tokens), read 2026-11-25"
 
 [brains.gpt-astra.pricing]
+# https://developers.openai.com/api/docs/pricing (web search, all models: $10 per 1,000 calls), read 2026-12-24
+web_search = 0.01
 source = "https://developers.openai.com/api/docs/pricing (standard; short context <=272K input), read 2026-11-17"
 rates = { input = 8.00, output = 40.00, cached_input = 0.40, cache_write = { "30m" = 10.00, "12h" = 20.00 } }
 long_context = { from_input_tokens = 272001, rates = { input = 16.00, output = 60.00, cached_input = 0.80, cache_write = { "30m" = 20.00, "12h" = 40.00 } } }
@@ -92,12 +104,15 @@ api_key_env = "OPENAI_API_KEY"
 vision = "gpt"
 tier = "balanced"
 recommended = true
+web_search = true
 note = "Default for everyday replies"
 context_window = 1050000
 max_output_tokens = 128000
 limits_source = "https://developers.openai.com/api/docs/models/gpt-6.2-sol (1,050,000 context window, 128,000 max output tokens), read 2026-11-25"
 
 [brains.gpt-sol.pricing]
+# https://developers.openai.com/api/docs/pricing (web search, all models: $10 per 1,000 calls), read 2026-12-24
+web_search = 0.01
 source = "https://developers.openai.com/api/docs/pricing (standard; short context <=272K input), read 2026-11-17"
 rates = { input = 2.00, output = 10.00, cached_input = 0.10, cache_write = { "30m" = 2.50, "12h" = 5.00 } }
 long_context = { from_input_tokens = 272001, rates = { input = 4.00, output = 15.00, cached_input = 0.20, cache_write = { "30m" = 5.00, "12h" = 10.00 } } }
@@ -111,11 +126,14 @@ api_key_env = "OPENAI_API_KEY"
 vision = "gpt"
 tier = "fast"
 recommended = true
+web_search = true
 context_window = 1050000
 max_output_tokens = 128000
 limits_source = "https://developers.openai.com/api/docs/models/gpt-6-luna (1,050,000 context window, 128,000 max output tokens), read 2026-11-25"
 
 [brains.gpt-luna.pricing]
+# https://developers.openai.com/api/docs/pricing (web search, all models: $10 per 1,000 calls), read 2026-12-24
+web_search = 0.01
 source = "https://developers.openai.com/api/docs/pricing (standard; short context <=272K input), read 2026-11-17"
 rates = { input = 0.10, output = 0.50, cached_input = 0.01, cache_write = { "30m" = 0.125, "12h" = 0.25 } }
 long_context = { from_input_tokens = 272001, rates = { input = 0.20, output = 0.75, cached_input = 0.02, cache_write = { "30m" = 0.25, "12h" = 0.50 } } }

@@ -10,21 +10,28 @@ import asyncio
 import html
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import Any, Literal, Protocol
 
 import httpx2
+import lxml.html
 from lxml import etree
 
-type Topic = Literal["general", "news", "finance", "code", "science"]
+type Topic = Literal["general", "news", "finance", "code", "science", "shopping", "places"]
+#: Only a search of the whole web knows these.
+WHOLE_WEB: frozenset[Topic] = frozenset({"shopping", "places"})
 type Period = Literal["day", "week", "month", "year"]
 
 #: Who is asking, as Wikimedia's and GitHub's rules want it: the app and where to reach its maker.
 USER_AGENT = "Enzo (personal AI agent; https://github.com/Atishay8192261/Enzo)"
 MAX_ANSWER_BYTES = 2_000_000
 SNIPPET_CHARS = 400
+NEWS_ITEMS = 10
+#: A week has about 200. Anybody can edit the page, and reading a flooded one would hold up Enzo.
+MAX_EVENTS = 500
 #: How long a source that says "too many requests" without saying how long is left alone.
 PAUSE_S = 60.0
 MAX_PAUSE_S = 3600.0
@@ -73,7 +80,17 @@ class Source(Protocol):
 
     @property
     def paced(self) -> bool:
-        """It must be asked slowly: it gets the search's first wording only."""
+        """It must be asked slowly, or each ask costs: it gets the first wording only."""
+        ...
+
+    @property
+    def patience_s(self) -> float:
+        """How long the search waits for it before it goes on without."""
+        ...
+
+    @property
+    def weight(self) -> float:
+        """How much its order counts in the ranking, beside the others'."""
         ...
 
     def suits(self, ask: Ask) -> bool: ...
@@ -166,7 +183,8 @@ def _seconds(value: str | None) -> float | None:
 
 def plain(value: object, limit: int = SNIPPET_CHARS) -> str:
     """A site's text as plain words on one line: no tags, no entities."""
-    text = html.unescape(re.sub(r"<[^>]{0,200}>", "", str(value or "")))
+    text = str(value or "")[: 20 * limit]  # what is left out below never costs time
+    text = html.unescape(re.sub(r"<[^>]{0,200}>", "", text))
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -203,19 +221,68 @@ def when(value: object, form: str | None = None) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
-class Wikipedia:
+class PublicSource:
+    paced = False
+    #: A slow site never holds up the others for longer.
+    patience_s = 10.0
+    weight = 1.0
+
+
+def carries(text: str, word: str) -> bool:
+    """Case-folded ``text`` has ``word``, or a longer word that starts with it."""
+    word = word.casefold()
+    if not word.isascii():
+        return word in text  # many scripts put no spaces between words
+    stem = word[:-1] if len(word) > 4 and word.endswith("s") else word
+    return re.search(rf"(?<!\w){re.escape(stem)}", text) is not None
+
+
+def _recent(ask: Ask) -> bool:
+    """It asks for what is new, which a news source knows."""
+    return ask.topic in ("news", "finance") or (
+        ask.topic == "general" and ask.period in ("day", "week", "month")
+    )
+
+
+def _headlines(ask: Ask) -> bool:
+    """The day's news, with no subject to look for: only a news page answers that."""
+    return ask.topic == "news" and not ask.keywords
+
+
+def _about(found: Sequence[Found], ask: Ask) -> list[Found]:
+    """The news of a page or feed that carry a word of the search, most words first; with none,
+    its newest."""
+    words = [w for w in ask.keywords if not w.isdigit()]
+    if ask.period:
+        found = [f for f in found if _within(f, ask.period)]
+    told = [(sum(carries(f"{f.title} {f.snippet}".casefold(), w) for w in words), f) for f in found]
+    best = [f for n, f in sorted(told, key=lambda t: -t[0]) if n]
+    return (best or list(found))[:NEWS_ITEMS]
+
+
+def _xml(body: bytes) -> etree._Element:
+    # No entities, no network, no DTD: the answer is outside content.
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+    try:
+        return etree.fromstring(body, parser)
+    except etree.XMLSyntaxError as exc:
+        msg = "unreadable answer"
+        raise SourceError(msg) from exc
+
+
+class Wikipedia(PublicSource):
     """Facts, in the language asked in, and the official site of what the search is about (from
     Wikidata)."""
 
     name = "Wikipedia"
-    paced = False
 
     def __init__(self) -> None:
         self._wiki = Site()
         self._data = Site()
 
     def suits(self, ask: Ask) -> bool:
-        return ask.period in (None, "year")  # an encyclopedia is no source for this week
+        # An encyclopedia is no source for this week, nor for what to buy or where to eat.
+        return ask.period in (None, "year") and ask.topic not in WHOLE_WEB and not _headlines(ask)
 
     async def find(self, ask: Ask, http: httpx2.AsyncClient) -> list[Found]:
         data = await self._wiki.json(
@@ -269,7 +336,7 @@ class Wikipedia:
         return None
 
 
-class Gdelt:
+class Gdelt(PublicSource):
     """World news in 65 languages, from the last three months (gdeltproject.org)."""
 
     name = "GDELT"
@@ -294,7 +361,7 @@ class Gdelt:
         self._site = Site(every_s=5.0)  # "Please limit requests to one every 5 seconds"
 
     def suits(self, ask: Ask) -> bool:
-        return ask.topic in ("news", "finance") or ask.period in ("day", "week", "month")
+        return _recent(ask) and not _headlines(ask)
 
     async def find(self, ask: Ask, http: httpx2.AsyncClient) -> list[Found]:
         words = [w for w in ask.keywords if len(w) > 2][:6]  # it refuses very short words
@@ -326,17 +393,123 @@ class Gdelt:
         ]
 
 
-class HackerNews:
+class CurrentEvents(PublicSource):
+    """The world's news of the last seven days, one sentence each with the article it is from:
+    Wikipedia's "Current events" page. It is in English."""
+
+    name = "Wikipedia news"
+    paced = True  # the page is the same for every wording
+
+    def __init__(self) -> None:
+        self._site = Site(every_s=1.0)
+
+    def suits(self, ask: Ask) -> bool:
+        return _recent(ask) and (ask.language == "en" or ask.language not in DeutscheWelle.FEEDS)
+
+    async def find(self, ask: Ask, http: httpx2.AsyncClient) -> list[Found]:
+        data = await self._site.json(
+            http,
+            "https://en.wikipedia.org/w/api.php",
+            {
+                "action": "parse",
+                "format": "json",
+                "formatversion": 2,
+                "page": "Portal:Current_events",
+                "prop": "text",
+                "disablelimitreport": 1,
+            },
+        )
+        text = (data.get("parse") or {}).get("text")
+        if not isinstance(text, str) or not text.strip():
+            msg = "an answer without results"
+            raise SourceError(msg)
+        page = lxml.html.fromstring(text)
+        days = page.xpath('//*[contains(@class, "vevent")]')
+        events = list(islice((e for day in days for e in self._events(day)), MAX_EVENTS))
+        if not events:  # each day has some: the page looks different now
+            msg = "unreadable answer"
+            raise SourceError(msg)
+        return _about(events, ask)
+
+    def _events(self, day: lxml.html.HtmlElement) -> Iterator[Found]:
+        date = when(day.xpath('string(.//*[contains(@class, "bday")])').strip())
+        for item in day.xpath(".//li[not(.//li)]"):
+            links = item.xpath('.//a[contains(@class, "external")]')
+            url = next((u for a in links if (u := web_address(a.get("href")))), None)
+            if url is None:
+                continue
+            under = (up for up in item.iterancestors("li") if up.xpath("./a"))
+            story = " / ".join(plain(up.xpath("string(./a)"), 80) for up in islice(under, 3))
+            said = plain(item.text_content())
+            yield Found(
+                said if len(said) <= 200 else plain(said, 200),
+                url,
+                f"{story + ': ' if story else ''}{said} (from Wikipedia's Current events)",
+                date,
+            )
+
+
+class DeutscheWelle(PublicSource):
+    """Germany's and the world's news in ten languages, from its public broadcaster's feeds."""
+
+    name = "Deutsche Welle"
+    FEEDS = {  # noqa: RUF012 - read only
+        "de": "rdf/rss-de-all",
+        "en": "rdf/rss-en-all",
+        "es": "rdf/rss-sp-all",
+        "fa": "rdf/rss-per-all",
+        "pl": "xml/rss-pol-all",
+        "pt": "rdf/rss-br-all",
+        "ru": "xml/rss-ru-all",
+        "tr": "rdf/rss-tur-all",
+        "uk": "rdf/rss-ukr-all",
+        "zh": "rdf/rss-chi-all",
+    }
+    paced = True  # the feed is the same for every wording
+
+    def __init__(self) -> None:
+        self._site = Site(every_s=1.0)
+
+    def suits(self, ask: Ask) -> bool:
+        return _recent(ask) and ask.language in self.FEEDS
+
+    async def find(self, ask: Ask, http: httpx2.AsyncClient) -> list[Found]:
+        body, _ = await self._site.get(http, f"https://rss.dw.com/{self.FEEDS[ask.language]}", {})
+        items = [found for i in _xml(body).iter("{*}item") if (found := self._item(i))]
+        if not items:
+            msg = "an answer without results"
+            raise SourceError(msg)
+        return _about(items, ask)
+
+    def _item(self, item: etree._Element) -> Found | None:
+        def text(name: str) -> str:
+            return (item.findtext(f"{{*}}{name}") or "").strip()
+
+        url = web_address(text("link"))
+        if url is None:
+            return None
+        return Found(
+            plain(text("title"), 200),
+            url,
+            plain(text("description")) or "News from Deutsche Welle (dw.com)",
+            when(text("date")) or when(text("pubDate"), "%a, %d %b %Y %H:%M:%S %Z"),
+        )
+
+
+class HackerNews(PublicSource):
     """Technology news and what people said about it."""
 
     name = "Hacker News"
-    paced = False
 
     def __init__(self) -> None:
         self._site = Site()
 
     def suits(self, ask: Ask) -> bool:
-        return ask.language == "en" and ask.topic in ("general", "news", "code")
+        return (
+            ask.language == "en"
+            and ask.topic in ("general", "news", "code")
+            and not _headlines(ask)
+        )
 
     async def find(self, ask: Ask, http: httpx2.AsyncClient) -> list[Found]:
         params: dict[str, str | int] = {
@@ -360,11 +533,10 @@ class HackerNews:
         ]
 
 
-class StackOverflow:
+class StackOverflow(PublicSource):
     """Programming questions and their answers."""
 
     name = "Stack Overflow"
-    paced = False
 
     def __init__(self) -> None:
         self._site = Site()
@@ -401,7 +573,7 @@ class StackOverflow:
         ]
 
 
-class GitHub:
+class GitHub(PublicSource):
     """Open-source projects."""
 
     name = "GitHub"
@@ -436,7 +608,7 @@ class GitHub:
         ]
 
 
-class Arxiv:
+class Arxiv(PublicSource):
     """Research papers."""
 
     name = "arXiv"
@@ -462,14 +634,7 @@ class Arxiv:
                 "sortBy": "relevance",
             },
         )
-        # No entities, no network, no DTD: the answer is outside content.
-        parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
-        try:
-            feed = etree.fromstring(body, parser)
-        except etree.XMLSyntaxError as exc:
-            msg = "unreadable answer"
-            raise SourceError(msg) from exc
-        found = [self._paper(entry) for entry in feed.iter(f"{self.ATOM}entry")]
+        found = [self._paper(entry) for entry in _xml(body).iter(f"{self.ATOM}entry")]
         return [f for f in found if f and (not ask.period or _within(f, ask.period))]
 
     def _paper(self, entry: etree._Element) -> Found | None:
@@ -491,4 +656,13 @@ def _within(found: Found, period: Period) -> bool:
 
 
 def public_sources() -> Sequence[Source]:
-    return (Wikipedia(), Gdelt(), HackerNews(), StackOverflow(), GitHub(), Arxiv())
+    return (
+        Wikipedia(),
+        CurrentEvents(),
+        DeutscheWelle(),
+        Gdelt(),
+        HackerNews(),
+        StackOverflow(),
+        GitHub(),
+        Arxiv(),
+    )

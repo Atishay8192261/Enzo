@@ -2,21 +2,31 @@
 
 import asyncio
 import logging
-from collections.abc import Sequence
-from typing import Any
+import re
+from collections.abc import Collection, Sequence
+from dataclasses import replace
+from typing import Any, get_args
 
 import httpx2
-from pydantic import Field
+from pydantic import Field, ValidationInfo, field_validator
 
-from enzo.search.rank import clean, keywords, language_of, rank
-from enzo.search.sources import Ask, Found, Source, SourceError, Topic, public_sources
-from enzo.tools.registry import Outgoing, Tool, plain_words, tool
+from enzo.search.rank import Ranked, clean, coverage, keywords, language_of, rank
+from enzo.search.sources import WHOLE_WEB, Ask, Found, Source, SourceError, Topic, public_sources
+from enzo.tools.registry import NeedsAnotherAIError, Outgoing, Tool, plain_words, tool
 from enzo.tools.web import SearchHit, SearchParams, SearchResults, WebToolError, citation
 
 log = logging.getLogger("enzo.search")
 
-#: The search answers with what it has by then: a slow source never holds up the others.
-DEADLINE_S = 12.0
+#: Words of a news search that name no subject: "the biggest world news stories".
+_NO_SUBJECT = frozenset(
+    re.findall(
+        r"\w+",
+        """big biggest breaking events global headlines important major news stories story top world
+        worldwide""",
+    )
+)
+#: A dated or news search whose best page carries less of the search than this found nothing.
+FITS = 0.5
 
 
 class OwnSearchParams(SearchParams):
@@ -43,7 +53,8 @@ class OwnSearchParams(SearchParams):
         default="general",
         description=(
             "news: current events. finance: markets. code: programming and open source. "
-            "science: research papers."
+            "science: research papers. shopping: products, prices, reviews. places: "
+            "restaurants, shops, sights."
         ),
     )
     language: str | None = Field(
@@ -52,10 +63,28 @@ class OwnSearchParams(SearchParams):
         description="Two-letter code of the language to search in, when it is not English.",
     )
 
+    @field_validator("topic", "time_range", mode="before")
+    @classmethod
+    def _as_meant(cls, value: object, info: ValidationInfo) -> object:
+        """A small model writes "today" or "last week", or a topic of its own: a plain meaning is
+        no reason to refuse a search."""
+        if not isinstance(value, str):
+            return value
+        if info.field_name == "topic":
+            return value if value in get_args(Topic.__value__) else "general"
+        said = re.sub(r"^(this|last|past)[ _]", "", value.casefold())
+        return "day" if said in ("today", "24h") else said
+
 
 class OwnSearchResults(SearchResults):
     #: Sources that gave no answer this time, so nobody takes "not found" for "does not exist".
     no_answer: list[str] = Field(default_factory=list)
+    #: Said when the search was made wider than it was asked.
+    note: str | None = None
+
+
+#: A source and what it found; None when it gave no answer.
+type Answer = tuple[Source, list[Found] | None]
 
 
 class OwnSearch:
@@ -74,59 +103,78 @@ class OwnSearch:
             )
             for q in dict.fromkeys(q.strip() for q in (params.query, *params.also) if q.strip())
         ]
-        jobs = {
-            asyncio.create_task(source.find(ask, self._http)): source.name
-            for turn, ask in enumerate(asks)
-            for source in self._sources
-            if source.suits(ask) and (turn == 0 or not source.paced)
-        }
-        if not jobs:
+        news = params.topic in ("news", "finance") or params.time_range is not None
+        found = await self._round(asks)
+        best = _best(found, asks[0], params, news=news)
+        note = None
+        if (news and params.topic not in WHOLE_WEB) and not any(
+            coverage(p.found, asks[0].keywords) >= FITS for p in best
+        ):
+            # What was asked as news may stand on a page of any date: today's interest rate.
+            wider = replace(asks[0], topic="general", period=None)
+            if more := await self._round([wider], but={s.name for s, _ in found}):
+                found += more
+                best = _best(found, asks[0], params, news=news)
+                note = "Little recent matched, so pages of any date are in here too."
+        silent = {s.name for s, pages in found if pages is None}
+        spoke = {s.name for s, pages in found if pages is not None}
+        if not found:
+            if params.topic in WHOLE_WEB:
+                msg = (
+                    "no search source here knows products or places: only the own search of a "
+                    "connected ChatGPT or Claude account does. Name none as if you had found it."
+                )
+                raise NeedsAnotherAIError(msg)
             msg = "no search source covers that; try another topic, or no time_range"
             raise WebToolError(msg)
-        try:
-            await asyncio.wait(jobs, timeout=DEADLINE_S)
-        finally:
-            for job in jobs:
-                job.cancel()  # does nothing to one that finished
-            await asyncio.gather(*jobs, return_exceptions=True)
-        answers = [(name, found) for job, name in jobs.items() if (found := _found(job, name))]
-        answered = {name for job, name in jobs.items() if _found(job, name) is not None}
-        silent = sorted(set(jobs.values()) - answered)
-        if not answered:
-            msg = f"web search got no answer from {', '.join(silent)}; try again in a minute"
+        if not spoke:
+            msg = f"web search got no answer from {', '.join(sorted(silent))}; try other words"
             raise WebToolError(msg)
-        words = dict.fromkeys(w for ask in asks[:1] for w in ask.keywords)
-        best = rank(
-            answers,
-            list(words),
-            limit=params.max_results,
-            news=params.topic == "news" or params.time_range is not None,
-        )
         return OwnSearchResults(
             query=params.query,
             results=[_hit(page.found) for page in best],
-            no_answer=silent,
+            no_answer=sorted(silent - spoke),
+            note=note,
         )
+
+    async def _round(self, asks: Sequence[Ask], but: Collection[str] = ()) -> list[Answer]:
+        """Every source that suits, asked at once, and what each said."""
+        asked = [
+            (source, ask)
+            for turn, ask in enumerate(asks)
+            for source in self._sources
+            if source.suits(ask) and source.name not in but and (turn == 0 or not source.paced)
+        ]
+        found = await asyncio.gather(*(self._ask(source, ask) for source, ask in asked))
+        return [(source, pages) for (source, _), pages in zip(asked, found, strict=True)]
+
+    async def _ask(self, source: Source, ask: Ask) -> list[Found] | None:
+        """What a source found; None when it failed or took too long."""
+        try:
+            async with asyncio.timeout(source.patience_s):
+                return await source.find(ask, self._http)
+        except (SourceError, TimeoutError) as exc:
+            why = str(exc) or type(exc).__name__
+            log.info("search.no_answer", extra={"source": source.name, "why": why})
+        except Exception:  # a shape nobody expected: say so in the log, go on with the others
+            log.exception("search.source_broke", extra={"source": source.name})
+        return None
+
+
+def _best(
+    found: Sequence[Answer], ask: Ask, params: OwnSearchParams, *, news: bool
+) -> list[Ranked]:
+    answers = [(source, pages) for source, pages in found if pages]
+    return rank(answers, ask.keywords, limit=params.max_results, news=news)
 
 
 def _words(query: str, params: OwnSearchParams) -> tuple[str, ...]:
-    """The query's key words. In a news search "news" itself would only have to match."""
+    """The query's key words. In a news search the words that name no subject would only have to
+    match."""
     words = keywords(query)
     if params.topic != "news":
         return words
-    return tuple(w for w in words if w.casefold() not in ("news", "headlines")) or words
-
-
-def _found(job: asyncio.Task[list[Found]], name: str) -> list[Found] | None:
-    """What a source found; None when it failed or was still working at the deadline."""
-    if job.cancelled():
-        return None
-    error = job.exception()
-    if error is None:
-        return job.result()
-    if not isinstance(error, SourceError):  # a shape nobody expected: say so in the log, go on
-        log.warning("search.source_broke", extra={"source": name}, exc_info=error)
-    return None
+    return tuple(w for w in words if w.casefold() not in _NO_SUBJECT)
 
 
 def _hit(found: Found) -> SearchHit:
@@ -146,7 +194,7 @@ def own_search_tool(own: OwnSearch) -> Tool[Any, Any]:
             "Read a result in full with read_page. If nothing fits, search again in other words "
             "or with another topic; no_answer names sources that did not answer."
         ),
-        timeout_s=30,
+        timeout_s=40,
         untrusted_output=True,
         activity=_activity,
         summary=_summary,

@@ -7,8 +7,7 @@ From the server folder:
     uv run python ../scripts/compare_search.py report
     uv run python ../scripts/compare_search.py research --brain NAME
 
-``sources`` uses no AI: it asks every public source once and says what came back, and whether two
-small open indexes would add anything. ``ask`` puts the same questions to a real AI, one at a time,
+``sources`` uses no AI: it asks every public source once and says what came back. ``ask`` puts the same questions to a real AI, one at a time,
 with each search: Enzo's own tools in a throwaway workspace and database, so chats and files are
 safe. A question already answered is skipped, so a stopped run goes on where it was. ``report``
 writes both side by side. ``research`` runs one deep research of two questions with Enzo's own search,
@@ -56,7 +55,7 @@ from enzo.evals.harness import (
 from enzo.evals.suite import RESEARCH_FOLDER, EvalTask, Turn, select
 from enzo.gateway.connections import build_accounts
 from enzo.paths import data_dir
-from enzo.search import OwnSearch
+from enzo.search import AccountSearch, OwnSearch
 from enzo.search.rank import keywords
 from enzo.search.sources import Ask, SourceError, public_sources
 from enzo.store.repository import Store
@@ -64,7 +63,6 @@ from enzo.tools.pinned import public_client
 
 TIMEOUT_S = 600.0
 TOO_SLOW = f"no answer within {TIMEOUT_S:.0f} s"
-PAUSE_S = 5.0
 #: A local AI writes slowly, and a research is four helpers' work.
 RESEARCH_S = 2700.0
 ENGINES = ("tavily", "own")
@@ -106,7 +104,7 @@ QUESTIONS = (
     Question(17, "shopping", "What are good noise-cancelling headphones under $200 right now?"),
     Question(18, "shopping", "Which quiet mechanical keyboards do reviewers like this year?"),
     Question(19, "local", "What are three well-reviewed ramen places in San Jose, California?"),
-    Question(20, "language", "¿Cuál es la capital de Mongolia?", r"Ul[aá]n B[aá]tor|Ulaanbaatar"),
+    Question(20, "language", "¿Cuál es la capital de Mongolia?", r"Ula?[aá]n[ -]?B[aá]a?t[oa]r"),
     Question(21, "language", "東京タワーの高さは何メートルですか？", r"33[23]"),
     Question(22, "language", "Was sind heute die wichtigsten Nachrichten in Deutschland?"),
     Question(
@@ -143,12 +141,9 @@ PROBES = (
     Ask("earthquake", ("earthquake",), "news", "week"),
     Ask("retrieval augmented generation", ("retrieval", "augmented", "generation"), "science"),
     Ask("東京タワー", ("東京タワー",), language="ja"),
+    Ask("Nachrichten Deutschland", ("Deutschland",), "news", language="de"),
+    Ask("world news", (), "news"),
 )
-#: Not in Enzo: would they help a person who has only a local AI? Asked four times in all.
-INDEXES = {
-    "Mwmbl": ("https://api.mwmbl.org/api/v2/search/", "q", {}),
-    "Marginalia": ("https://api2.marginalia-search.com/search", "query", {"API-Key": "public"}),
-}
 
 
 async def sources() -> None:
@@ -178,14 +173,6 @@ async def sources() -> None:
                 print(
                     f"  {'ok' if found else 'EMPTY'} {source.name} {len(found)} in {took:.1f} s{first}"
                 )
-        for name, (url, field, headers) in INDEXES.items():
-            for query in ("quiet mechanical keyboard review", "ramen San Jose California"):
-                try:
-                    answer = await http.get(url, params={field: query}, headers=headers)
-                    print(f"\n{name} HTTP {answer.status_code} for {query}: {answer.text[:600]}")
-                except httpx2.HTTPError as exc:
-                    print(f"\n{name} FAILED for {query}: {type(exc).__name__}")
-                await asyncio.sleep(PAUSE_S)
     print(f"\nEvery raw answer: {raw}")
 
 
@@ -209,8 +196,15 @@ async def rig(brain: str) -> AsyncIterator[tuple[str, Router, Store, dict[str, T
         chosen = config.brains[brain]
         if not (accounts.usable(chosen) or has_key(chosen, env)):
             raise SystemExit(f"{brain} is not connected")
-        own = OwnSearch(web)  # one for the whole run: each site's pace holds between questions
         router = pinned(config, brain, lambda c: build_brain(c, env, keys=accounts.auth))
+        # The account's own search runs on its provider's fast model, as in the app.
+        account = Router(
+            config,
+            build=lambda c: build_brain(c, env, keys=accounts.auth),
+            available=lambda c: c.provider_name == chosen.provider_name,
+        )
+        # One for the whole run: each site's pace holds between questions.
+        own = OwnSearch(web, [AccountSearch(account), *public_sources()])
         tools = {
             engine: standard_tools(
                 web,
@@ -357,6 +351,13 @@ def shown_in(result: str) -> set[str]:
     return {a.rstrip(".,;:)]") for a in ADDRESS.findall(result)} | set(ADDRESS.findall(result))
 
 
+def silent(result: str) -> list[str]:
+    """The sources a search says gave no answer."""
+    told = re.search(r'"no_answer":\s*\[([^\]]*)\]|got no answer from ([^;]*);', result)
+    names = (told.group(1) or told.group(2) or "") if told else ""
+    return [n.strip(' "') for n in names.split(",") if n.strip()]
+
+
 def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> dict[str, Any]:  # noqa: ANN401
     """What happened, from the record the run left: nothing here comes from the AI's own word."""
     addresses: set[str] = set()
@@ -390,6 +391,7 @@ def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> d
         "seconds": round(run.latency_ms / 1000, 1),
         "searches": len(searches),
         "searches_failed": sum(c.status != "ok" for c in searches),
+        "silent": [name for c in searches for name in silent(c.result)],
         "pages_read": sum(c.status == "ok" for c in pages),
         "pages_failed": sum(c.status != "ok" for c in pages),
         "cited": cited,
@@ -438,6 +440,16 @@ def report() -> None:
                 f"{sum(len(r['cited_unseen']) for r in of)} | {sum(len(r['cards']) for r in of)} |"
             )
         lines += [
+            "",
+            "Sources that did not answer, by search: "
+            + (
+                ", ".join(
+                    f"{n} {k}"
+                    for n, k in Counter(n for r in ours for n in r.get("silent", [])).most_common()
+                )
+                or "none"
+            )
+            + f" (of {sum(r['searches'] for r in ours)} searches)",
             "",
             "Every miss, and who caused it (when its reply is right after all: the test):",
         ]

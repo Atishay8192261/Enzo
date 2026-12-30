@@ -8,11 +8,11 @@ carry. Nothing is sent anywhere to rank.
 import re
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from enzo.search.sources import Found
+from enzo.search.sources import Found, Source, carries
 
 #: Words that say how something is asked, not what: they would stop a source from matching.
 _FILLER = frozenset(
@@ -89,24 +89,21 @@ def clean(url: str) -> str:
 class Ranked:
     found: Found
     score: float = 0.0
-    sources: list[str] = field(default_factory=list)
 
 
 def rank(
-    answers: Sequence[tuple[str, Sequence[Found]]],
+    answers: Sequence[tuple[Source, Sequence[Found]]],
     words: Sequence[str],
     *,
     limit: int,
     news: bool = False,
 ) -> list[Ranked]:
-    """``answers``: each source's name and what it found, best first, once per wording."""
+    """``answers``: each source and what it found, best first, once per wording."""
     merged: dict[str, Ranked] = {}
     for source, results in answers:
         for place, found in enumerate(results):
             page = merged.setdefault(same_page(found.url), Ranked(found))
-            page.score += 1 / (RRF + place)
-            if source not in page.sources:
-                page.sources.append(source)
+            page.score += source.weight / (RRF + place)
             if len(found.snippet) > len(page.found.snippet):
                 page.found = found
     for page in merged.values():
@@ -124,16 +121,8 @@ def coverage(found: Found, words: Sequence[str]) -> float:
     if not words:
         return 1.0
     title, rest = found.title.casefold(), f"{found.snippet} {found.url}".casefold()
-    seen = [1.0 if _in(w, title) else 0.5 if _in(w, rest) else 0.0 for w in words]
+    seen = [1.0 if carries(title, w) else 0.5 if carries(rest, w) else 0.0 for w in words]
     return sum(seen) / len(words)
-
-
-def _in(word: str, text: str) -> bool:
-    word = word.casefold()
-    if not word.isascii():
-        return word in text  # many scripts put no spaces between words
-    stem = word[:-1] if len(word) > 4 and word.endswith("s") else word
-    return re.search(rf"(?<!\w){re.escape(stem)}", text) is not None
 
 
 def _spread(best: Sequence[Ranked], limit: int) -> list[Ranked]:

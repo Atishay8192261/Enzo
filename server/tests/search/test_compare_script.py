@@ -12,6 +12,7 @@ import httpx2
 import pytest
 
 from enzo.brain import BrainResponse, Message, ToolCall
+from enzo.brain.config import load_config
 from enzo.brain.errors import BrainError, RateLimitError
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import ToolResult
@@ -79,7 +80,6 @@ def script(
     monkeypatch.setattr(web, "check_public", public)
     monkeypatch.setattr(module, "public_client", lambda _s: played.client())
     monkeypatch.setattr(module, "has_key", lambda *_a: True)
-    monkeypatch.setattr(module, "PAUSE_S", 0)
     monkeypatch.setenv("COMPARE_SEARCH_DIR", str(tmp_path / "out"))
     monkeypatch.setenv("ENZO_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("ENZO_DATABASE_URL", database_url)
@@ -135,6 +135,21 @@ async def test_an_answer_it_was_shown_and_got_wrong_is_the_models(
     )
 
 
+async def test_the_accounts_search_runs_on_the_fast_model_as_in_the_app(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[str] = []
+
+    def build(cfg: Any, *_a: Any, **_k: Any) -> Reader:
+        built.append(cfg.model)
+        return Reader(lambda _q: "1937")
+
+    monkeypatch.setattr(script, "build_brain", build)
+    await script.ask_all("gpt-sol", ["own"], {1})
+    models = load_config(None).brains
+    assert set(built) == {models["gpt-sol"].model, models["gpt-luna"].model}
+
+
 async def test_a_miss_with_no_internet_shows_what_failed(
     script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -173,7 +188,7 @@ async def test_every_source_is_asked_once_and_its_raw_answer_kept(
 ) -> None:
     await script.sources()
     out = capsys.readouterr().out
-    assert "FAILED" not in out.split("Mwmbl")[0]
+    assert "FAILED" not in out
     for name in ("Wikipedia", "Hacker News", "Stack Overflow", "GitHub", "GDELT", "arXiv"):
         assert f"ok {name}" in out
     assert len(list((tmp_path / "out" / "raw").iterdir())) >= 8
