@@ -300,7 +300,8 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 if isinstance(event, TurnDone):
                     return
             continue
-        if (halt := _halt(turn, stop, max_steps, screen_steps, registry)) is not None:
+        limit = max(max_steps, screen_steps) if _on_screen(turn, registry) else max_steps
+        if (halt := _halt(turn, stop, limit, registry)) is not None:
             yield halt
             return
         async for event in _ask_brain(ask, turn, stop):
@@ -324,6 +325,12 @@ def _approval_queue(
         ]
     covered = [r for r in asking if r.session is not None and r.session.key in granted]
     return covered, [r for r in asking if r not in covered]
+
+
+def _on_screen(turn: _Turn, registry: ToolRegistry) -> bool:
+    """Whether this turn works in an app or on a page."""
+    used = (registry.get(o.call.name) for o in turn.tool_outcomes)
+    return any(t is not None and (t.acts or t.observes) for t in used)
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,17 +366,10 @@ class _Ask:
 
 
 def _halt(
-    turn: _Turn,
-    stop: asyncio.Event | None,
-    max_steps: int,
-    screen_steps: int,
-    registry: ToolRegistry,
+    turn: _Turn, stop: asyncio.Event | None, max_steps: int, registry: ToolRegistry
 ) -> TurnDone | None:
     if stop is not None and stop.is_set():
         return turn.done("cancelled", "Stopped at your request.")
-    used = (registry.get(o.call.name) for o in turn.tool_outcomes)
-    if any(t is not None and (t.acts or t.observes) for t in used):
-        max_steps = max(max_steps, screen_steps)
     if turn.steps >= max_steps:
         return turn.done("max_steps", _max_steps_report(turn, registry))
     return None
