@@ -12,6 +12,7 @@ import httpx2
 import pytest
 
 from enzo.brain import BrainResponse, Message, ToolCall
+from enzo.brain.config import load_config
 from enzo.brain.errors import BrainError, RateLimitError
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import ToolResult
@@ -125,6 +126,21 @@ async def test_an_answer_it_was_shown_and_got_wrong_is_the_models(
     assert records(tmp_path)["own-01"]["cause"] == (
         "the model: the right answer was in what it was shown"
     )
+
+
+async def test_the_accounts_search_runs_on_the_fast_model_as_in_the_app(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[str] = []
+
+    def build(cfg: Any, *_a: Any, **_k: Any) -> Reader:
+        built.append(cfg.model)
+        return Reader(lambda _q: "1937")
+
+    monkeypatch.setattr(script, "build_brain", build)
+    await script.ask_all("gpt-sol", ["own"], {1})
+    models = load_config(None).brains
+    assert set(built) == {models["gpt-sol"].model, models["gpt-luna"].model}
 
 
 async def test_a_miss_with_no_internet_shows_what_failed(
