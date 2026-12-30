@@ -457,6 +457,7 @@ async def test_no_such_place_is_nothing_found_and_a_broken_answer_is_no_answer()
 
 def test_only_a_search_for_the_weather_asks_for_it() -> None:
     assert not OpenMeteo().suits(Ask("Lisbon", ("Lisbon",)))
+    assert not OpenMeteo().suits(Ask("sales forecast 2027", ("sales", "forecast", "2027")))
     assert not OpenMeteo().suits(Ask("weather app", ("weather", "app"), "code"))
 
 
