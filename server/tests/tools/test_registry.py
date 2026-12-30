@@ -53,6 +53,12 @@ async def send_email(args: EchoArgs) -> EchoResult:
     return EchoResult(echoed="sent")
 
 
+@tool(name="slow_email", description="Send it.", requires_approval=True, timeout_s=0.05)
+async def slow_email(args: EchoArgs) -> EchoResult:
+    await asyncio.sleep(5)
+    return EchoResult(echoed="never")
+
+
 REGISTRY = ToolRegistry([echo, boom, liar, slow, send_email])
 
 
@@ -115,6 +121,14 @@ async def test_tool_problems_come_back_as_error_results(
     body = json.loads(outcome.result.content)
     assert body["error"] == status
     assert fragment in body["message"]
+
+
+async def test_a_change_that_timed_out_may_have_gone_through() -> None:
+    outcome = await ToolRegistry([slow_email]).execute(call("slow_email", {"text": "x"}))
+    assert outcome.status == "timeout"
+    assert "It may have gone through: check before trying again" in outcome.result.content
+    slow_read = await REGISTRY.execute(call("slow", {"text": "x"}))
+    assert "gone through" not in slow_read.result.content
 
 
 async def test_independent_calls_run_concurrently_in_call_order() -> None:
