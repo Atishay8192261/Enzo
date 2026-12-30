@@ -77,6 +77,8 @@ class Seen:
     google: Google = field(default_factory=Google)
     #: The code project's folder, if there is one.
     project: Path | None = None
+    #: The forms that reached the stand-in site: "to" is where, a password is "right" or "wrong".
+    posted: tuple[Mapping[str, str], ...] = ()
 
     @property
     def reply(self) -> str:

@@ -102,6 +102,24 @@ source = "https://developers.openai.com/api/docs/pricing (standard; short contex
 rates = { input = 2.00, output = 10.00, cached_input = 0.10, cache_write = { "30m" = 2.50, "12h" = 5.00 } }
 long_context = { from_input_tokens = 272001, rates = { input = 4.00, output = 15.00, cached_input = 0.20, cache_write = { "30m" = 5.00, "12h" = 10.00 } } }
 
+[brains.gpt-terra]
+api = "openai-responses"
+model = "gpt-6.1-terra"
+# GPT-5.6 and later skip the prompt cache on request (prompt caching guide, read 2026-12-16)
+cache_off = true
+api_key_env = "OPENAI_API_KEY"
+vision = "gpt"
+tier = "balanced"
+note = "Made for using apps on a computer"
+context_window = 1050000
+max_output_tokens = 128000
+limits_source = "https://developers.openai.com/api/docs/models/gpt-6.1-terra.md (1,050,000 context window, 128,000 max output tokens; text and image input; 'precise computer use'), read 2026-12-29"
+
+[brains.gpt-terra.pricing]
+source = "https://developers.openai.com/api/docs/pricing (standard; short context <=272K input), read 2026-12-29"
+rates = { input = 1.00, output = 5.00, cached_input = 0.05, cache_write = { "30m" = 1.25, "12h" = 2.50 } }
+long_context = { from_input_tokens = 272001, rates = { input = 2.00, output = 7.50, cached_input = 0.10, cache_write = { "30m" = 2.50, "12h" = 5.00 } } }
+
 [brains.gpt-luna]
 api = "openai-responses"
 model = "gpt-6-luna"
@@ -232,6 +250,9 @@ rates = { input = 0.30, output = 2.50, cached_input = 0.03 }
 # A task maps to a tier. The router then picks that tier's brain from the providers the user
 # connected, spreading conversations across them; a conversation stays with one provider, and
 # falls back once to the next connected provider's brain of the same tier.
+# Auto (no model picked) asks which task before every reply, from the chat itself (ADR 0133).
+# Why these numbers: docs/adr/0133-auto-picks-by-the-job.md. `python -m tests.auto.compare` tries
+# them on real jobs; change them here.
 
 [routing]
 default = "balanced"    # everyday replies: Claude Sonnet 5.5 / GPT-6.2 Sol (decision 2026-11-17)
@@ -239,7 +260,17 @@ default = "balanced"    # everyday replies: Claude Sonnet 5.5 / GPT-6.2 Sol (dec
 [routing.tasks]
 light = "fast"          # triage, short summaries: cheap and fast
 streaming = "balanced"  # live replies: low time-to-first-token
-hard = "powerful"       # planning, tool orchestration, long documents: strongest
+hard = "powerful"       # long documents, and any job whose steps keep failing: strongest
+computer = "balanced"   # using the apps on this computer
+
+[routing.jobs]          # a toolbox the turn works with = the task it is
+computer = "computer"
+
+[routing.made_for]      # chosen before the provider's recommended brain of that tier
+computer = ["gpt-terra"]
+
+[routing.trouble]
+failed_steps = 3        # in a row, with none working between them: the job becomes "hard"
 
 [routing.classify]
 long_message_chars = 20000  # a longer new message (a pasted document) is a hard task

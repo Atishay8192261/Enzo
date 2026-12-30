@@ -57,7 +57,9 @@ def brains_file(meter: str) -> str:
     first, ours, last = (shipped.index(m) for m in marks)
     key = 'api_key_env = "GEMINI_API_KEY"\n'
     gemini = shipped[ours:last].replace(key, f'{key}base_url = "{meter}"\n')
-    return shipped[:first] + gemini + shipped[last:]
+    # None of Gemini's is made for one task: each goes by its tier.
+    routing = re.sub(r"^\[routing\.made_for\].*?(?=^\[)", "", shipped[last:], flags=re.M | re.S)
+    return shipped[:first] + gemini + routing
 
 
 class Meter:

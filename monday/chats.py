@@ -308,6 +308,29 @@ class Chat:
 # ---- the real apps: their own buttons and keys, pressed as a person does ----
 
 
+class JobEndedError(Exception):
+    """The AI ended its turn before the person could send something into its work."""
+
+
+async def still_works(chat: Chat) -> None:
+    """What waits or joins can only be sent while Enzo works: the button is not there after."""
+    if not (await chat.look())["running"]:
+        raise JobEndedError
+
+
+def web_app_is_built() -> None:
+    """The page Enzo serves is the one built into the package, not the source beside it."""
+    from importlib import resources
+
+    built = Path(str(resources.files("enzo") / "webapp" / "assets"))
+    if not any("Send later" in f.read_text() for f in built.glob("*.js")):
+        sys.exit(
+            "The web app in this Enzo is missing or older than this checkout. From its top folder: "
+            "pnpm --filter @enzo/web build && rm -rf server/src/enzo/webapp && "
+            "cp -r clients/web/dist server/src/enzo/webapp"
+        )
+
+
 class Web:
     """The web app of this checkout in a real Chrome, on the chat of the case."""
 
@@ -317,6 +340,7 @@ class Web:
         self.chat = chat
 
     async def open(self) -> None:
+        web_app_is_built()
         from playwright.async_api import async_playwright
 
         from enzo.browser.session import find_browser
@@ -357,10 +381,12 @@ class Web:
         await self.page.get_by_role("button", name="Send", exact=True).click()  # once it is open
 
     async def add(self, text: str) -> None:
+        await still_works(self.chat)
         await self.box.fill(text)
         await self.page.get_by_role("button", name="Add to this job").click()
 
     async def later(self, text: str) -> None:
+        await still_works(self.chat)
         await self.box.fill(text)
         await self.page.get_by_role("button", name="Send later").click()
 
@@ -455,6 +481,7 @@ class Terminal:
     add = ask
 
     async def later(self, text: str) -> None:
+        await still_works(self.chat)
         await self.keys(text, "\x13")  # ctrl+s
 
     async def pick(self, text: str) -> None:
@@ -1029,6 +1056,46 @@ async def case_web_send_now(enzo: Enzo) -> None:
     await app.close()
 
 
+async def case_web_unsent(enzo: Enzo) -> None:
+    """Words in the box, and a message Enzo never got, survive a closed tab (PR 453)."""
+    await enzo.http.post("/setup/done")
+    chat = await enzo.chat()
+    app = Web(chat)
+    await app.open()
+    half, sent = "half a thought about", "what is 7 times 8? just the number"
+
+    async def again(why: str) -> None:
+        say(f"ME     ({why}, and opens the page again)")
+        await app.page.close()
+        app.page = await context.new_page()
+        await app.page.goto(str(enzo.http.base_url))
+        await app.box.wait_for()
+        await asyncio.sleep(2)
+
+    context = app.page.context
+    await app.box.fill(half)
+    await asyncio.sleep(1)
+    await again("closes the tab with words in the box")
+    check(await app.box.input_value() == half, "the half-typed words are back")
+    await context.route("**/turns", lambda route: route.abort())
+    await app.ask(sent)
+    say(f"ME     {sent}   (Enzo can't be reached, so he never gets it)")
+    await asyncio.sleep(1)
+    check(not await chat.mine(), "Enzo has nothing")
+    await again("closes the tab")
+    check(await app.box.input_value() == sent, f"the message is back in the box: {await app.box.input_value()!r}")
+    await context.unroute("**/turns")
+    await app.page.get_by_role("button", name="Send", exact=True).click()
+    await asyncio.sleep(2)
+    await chat.rest()
+    await chat.show()
+    check(holds((await chat.replies() or [""])[-1], r"56"), "this time it is answered")
+    await again("closes the tab once more")
+    check(await app.box.input_value() == "", "nothing is left in the box")
+    check(len(await chat.mine()) == 1, "Enzo has the message once")
+    await app.close()
+
+
 async def case_web_two_windows(enzo: Enzo) -> None:
     chat, app = await busy_app(enzo, Web, STORY)
     other = await app.window()
@@ -1078,6 +1145,7 @@ CASES = {
     "two-windows": case_two_windows,
     "stop": case_stop,
     "stop-helpers": case_stop_helpers,
+    "web-unsent": case_web_unsent,
     "delete-forever": case_delete_forever,
     "renamed-tool": case_renamed_tool,
     "yes-and-gone": case_yes_and_gone,
@@ -1113,6 +1181,8 @@ async def main() -> int:
             await enzo.open()
             async with asyncio.timeout(900):
                 await CASES[args.case](enzo)
+        except JobEndedError:
+            check(None, "the message was sent while Enzo worked: the AI ended its turn too early")
         finally:
             await enzo.close()
     shutil.rmtree(own, ignore_errors=True)

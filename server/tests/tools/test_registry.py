@@ -42,7 +42,7 @@ async def liar(args: EchoArgs) -> EchoResult:
     return EchoArgs(text="not a result")  # type: ignore[return-value]
 
 
-@tool(name="slow", description="Too slow.", timeout_s=0.05, reads=True)
+@tool(reads=True, name="slow", description="Too slow.", timeout_s=0.05)
 async def slow(args: EchoArgs) -> EchoResult:
     await asyncio.sleep(5)
     return EchoResult(echoed="never")
@@ -126,7 +126,7 @@ async def test_tool_problems_come_back_as_error_results(
 async def test_a_change_that_timed_out_may_have_gone_through() -> None:
     outcome = await ToolRegistry([slow_email]).execute(call("slow_email", {"text": "x"}))
     assert outcome.status == "timeout"
-    assert "It may have gone through" in outcome.result.content
+    assert "It may have gone through: check before trying again" in outcome.result.content
     slow_read = await REGISTRY.execute(call("slow", {"text": "x"}))
     assert "gone through" not in slow_read.result.content
 

@@ -1,6 +1,7 @@
 import { reasonOf, type TrashClient } from "@enzo/chat";
 import type { TrashedChat } from "@enzo/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { forgetChat } from "./draftStore.ts";
 import { ago } from "./Feed.tsx";
 
 /** The safe answer, focused as the question opens: a stray Enter or Space keeps the chat. */
@@ -72,11 +73,14 @@ export function DeletedChats({
   const erase = (c: TrashedChat) =>
     act(async () => {
       await client.deleteForever(c.id);
+      forgetChat(c.id); // its unsent draft goes with it (case A7)
       return `Deleted “${title(c)}” forever.`;
     }, "Couldn't delete it");
   const empty = () =>
     act(async () => {
+      const gone = chats ?? [];
       const n = await client.emptyTrash();
+      for (const c of gone) forgetChat(c.id);
       return `Deleted ${n} ${n === 1 ? "chat" : "chats"} forever.`;
     }, "Couldn't empty the trash");
 

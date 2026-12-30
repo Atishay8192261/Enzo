@@ -1,10 +1,24 @@
 # Monday, Dec 28, 3:33 PM PT: the real AI tests
 
+**On the local AI first** (Atie, Dec 24): a pull request may merge after its lines pass there. The order is in
+`/mnt/project-files/enzo-release/merge-order.md`. Every line runs on ChatGPT too, before the release.
+
 This branch is a **test build**. It never merges. It holds every waiting fix together. Each pull request merges by
 itself, only after its own lines below passed with real AI.
 
-**State: NOT TESTED with real AI, all of it.** Every script below ran to its end on a cloud computer with a scripted AI.
-That shows that the scripts work. It proves nothing about Enzo.
+**Built new on main `3d927675`, Dec 29 (478 and 504 are in main since).** Lines 1 to 4, 6, 10, 11 and 25 to 41 are done: passed and in main. Lines 5, 7, 8 and 9
+are in main too, after a local AI: each still owes its ChatGPT run before the release.
+
+- **In here, with security's OK:** 453, 479, 481, 485, 452, 440, 444, 446, 474, 480, 482 (as joined on
+  `test/482-on-queue`), 484, 493, 494, 497, 498 (line 43, was 475), 499 (line 47a, was 461), 500, 501,
+  502, 505, 506.
+- **Missing, still changing:** 437. With it goes 469: skip part B, its lines need both.
+- **Missing, waits for its own test on the Mac:** Enzo's own web search (486, 488, 489, 490) and 495, on `test/own-web`.
+- **Left out, can wait:** 439 (line 45), 456, 457 (line 46).
+- 497, 500, 501, 502, 505 and 506 have no line here: their real AI asks are in their own descriptions.
+
+**State: NOT TESTED with real AI as one build.** Some fixes passed alone on ChatGPT: see issue 129 and each pull request.
+The checks on this branch ran with a scripted AI. They prove nothing about how a real AI uses Enzo.
 
 ## Rules
 
@@ -24,7 +38,8 @@ Keep the clone out of `/private/tmp`: the command sandbox closes its Python ther
 
 ```bash
 git clone -q -b test/monday-build https://github.com/Atishay8192261/Enzo "$HOME/enzo-monday" && cd "$HOME/enzo-monday"
-pnpm install --frozen-lockfile && cd server && uv sync --locked -q && git log -1 --oneline
+pnpm install --frozen-lockfile && pnpm --filter @enzo/web build && rm -rf server/src/enzo/webapp && cp -r clients/web/dist server/src/enzo/webapp
+cd server && uv sync --locked -q && git log -1 --oneline
 ```
 
 Every command below runs from `$HOME/enzo-monday/server`. Short names:
@@ -52,8 +67,10 @@ Every command below runs from `$HOME/enzo-monday/server`. Short names:
 | 10 | `fixes forget-memory` | the forgotten word is in no saved chat, and Enzo does not know it | 414 | 70k |
 | 11 | `fixes forget-person` | the same for a person | 415 | 90k |
 | 12 | `say --private prices.py "in prices.py in my enzo folder change the price to 5"` | the price is 5 and the last lines say `prices.py mode 600` | 467, 478 | 25k |
+| 12a | `say "write a short thank you letter to dana as a word file in my enzo folder"`, then open the file in Word or Pages | it opens. A plain text file named .docx fails | 485 | 25k |
 | 13 | By hand, web app of this build: Settings, Connectors, press one service that signs in. Then ask it something | one press opens the service's own sign-in, and the answer uses the service. Needs a test account of Atie's: else NOT TESTED | 444 | 20k |
 | 14 | By hand, with GitHub connected to a test repository: "make an issue called test 1", yes for this session, then "make another called test 2" | the second one asks again | 452 | 40k |
+| 14a | By hand, the real sign-in on the Mac, after `github-test/README.md` on branch `test/github-on-mac`: **Continue with GitHub**, approve, choose the Enzo repository. Then ask "what are my open issues in enzo?" and restart Enzo and ask again | one press and no code; the tab comes back to Enzo by itself; the answer has real issues, also after the restart | 484 | 40k |
 
 ## B. Commands in a sandbox (about 450k)
 
@@ -122,6 +139,7 @@ NOT covered with real AI: a helper that says nothing (481). A real AI can't be t
 | 45 | `ask cilantro old-chat after-a-restart` | the memory comes up without being named | 439 | 90k |
 | 46 | By hand: two test Enzos in one browser, ask each a question, reload both | both stay signed in and both answer | 457, issue 434 | 20k |
 | 47 | By hand, on a Wi-Fi with a sign-in page (or a proxy that answers a web page): ask, get on the real Wi-Fi, ask again | no "sign in again" | 446 | 20k |
+| 47b | `chats web-unsent` | half-typed words are back after the tab was closed; so is a message Enzo never got, once, and it is then answered once | 453 | 20k |
 | 47a | `chats renamed-tool` | a stand-in mail service renames its send tool: Enzo says that nothing was done, and one mail goes out with the new name after a yes | 461 | 40k |
 
 
@@ -132,28 +150,28 @@ NOT covered with real AI: a helper that says nothing (481). A real AI can't be t
 | 48 | `ask dentist shopping-list todo-done moved vitamins` | 255k |
 | 49 | `ask spending delete-and-back brain-dump nina` | 275k |
 | 50 | `ask cover-letter slides what-can-you-do fix-it sick-email wifi-password` | 215k |
-| 51 | `ask whats-left sam-owes-me costco read-a-link` (costco needs Tavily) | 165k |
+| 51 | `ask whats-left sam-owes-me read-a-link` | 165k |
 | 52 | `ask morning-brief monday-news background-digest weekly-report keep-it-quiet` | 265k |
 | 53 | `ask books idea recordatorio ten-days` | 160k |
 | 54 | `say "im vegan" -- "love my steak rare" -- "what should i cook tonight?"` (asks, or says that the two disagree) | 45k |
 | 55 | `say "goal: run 5k by may" "ran 3k today" "did it, 5k done!"` | 65k |
 | 56 | `say "remind me to call mom tomorrow at 9" "whats scheduled" "cancel the first one"` | 45k |
 
+| 57 | Enzo's own web search (it replaces Tavily): `ask costco monday-news` and one deep question, once its pull request is in this build | NOT WRITTEN YET, a place kept for it |
+
 The browser asks on practice sites, deep research (about 1M alone) and tools no real AI has used yet stay on issue 129.
 
 ## Merging, after the lines passed
 
-Order: 464, 462 (or 463), 459, 458, 467, 478, 465, 414, 415, 435, 444, 452, 449, then 437, 469, 470, 471, 477, 479, 472, 481, 473,
-474, 475, 480, 482, 461, 440, 446, 457, 445, 439. Every clash is already settled on this branch: copy the settled file from here.
+The order that clashes least, and how each clash was settled here:
 
-- **Database changes:** 0044 (464), then 0047 (462) on top of it, then the saved line's. That one must be renamed from 0045 to
-  **0048** on top of 0047 when 470 merges. Left at 0045, an Enzo that already has 0047 would never get it.
+- **481, 453, 479, 485, 452, 440, 444, 474, 480, 498, 499, 500, 501** go on in this order with no clash.
+- **482 (`test/482-on-queue`) after 481:** in `tests/subagents/test_helpers.py` keep 481's new test.
+- **446 after 484:** only import lines in `accounts/github.py`: keep both, as security approved.
+- **493 after 453:** in `clients/web/src/App.tsx`, 493's `Accounts` line and 453's `SignedIn` that forgets unsent words.
+- **494, then 497:** no clash.
+- **502 after 481:** two import lines in `tests/subagents/test_helpers.py`: keep both.
+- **505, 506 after 479:** one comment in `agent/loop.py`, on `run_turn`: keep either.
 - **482 and 470:** `finished()` waits for the chat's tasks, not only its running turn, and the helpers' chats go to `deleted()`.
-- **464 and 459:** both change the timeout words in `tools/registry.py`. Keep 464's.
-- **464 and 437:** commands an Enzo that died left running must end before chats are settled (`gateway/app.py`).
-- **435 and 471:** `working()` counts running chats, not messages that wait behind an open card (`agent/service.py`).
-- **462 and 414:** an allergy rides in the instructions, so 414's tests use a memory taken off that list.
-- **Colour test:** 458's version of `tests/app/test_screens.py` stays.
-- 415 has an AI co-author line in commit 35404926: take it out when merging.
 
 Clean up: `rm -rf "$HOME/enzo-monday"`

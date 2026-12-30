@@ -1,6 +1,6 @@
 # Everything Enzo has, and its proof with real AI
 
-Made by `uv run python -m tests.real.features`: change it there. **Before this set** is the newest real AI run on record on Dec 23, 2026. **Test** is what `tests.real.all` runs for it now. The results of those runs are in the scorecard, not here.
+Made by `uv run python -m tests.real.features`: change it there. **Before this set** is the newest real AI run on record on Dec 29, 2026. **Test** is what `tests.real.all` runs for it now. The results of those runs are in the scorecard, not here.
 
 ## What it does by itself, and across a chat: 40, 35 with a test
 
@@ -20,14 +20,14 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | A changed or cancelled reminder does what it was changed to | none | jobs:changed-then-comes, jobs:cancelled-stays-gone, jobs:paused-in-the-app, jobs:skip-one |
 | A scheduled task runs by itself and reports | Dec 23, 5aaa8f4b: worked | jobs:quiet-hours, jobs:news-only-new, jobs:tell-me-when, jobs:yes-needed-at-night, jobs:memory-changed-since, jobs:nothing-to-read, days:a-freelancer, repeats:outage, repeats:growing, repeats:silent, repeats:closing |
 | A task ends when its goal is met or its runs are used up | none | jobs:tell-me-when |
-| A watch sees a real change and tells once | none | jobs:price-watch, jobs:page-gone |
+| A watch sees a real change and tells once | none | first:watch-a-page, jobs:price-watch, jobs:page-gone |
 | A watch on new mail | none | google:tell-me-when-she-writes, google_own:own-new-mail |
 | A mail with the label Enzo starts a chat | none | google:a-mail-labelled-enzo |
-| The daily brief comes by itself | none | jobs:daily-brief, google:drafts-in-the-morning |
-| Enzo checks in on a goal | none | jobs:goal-check-in |
-| Reply drafts after the brief | none | google:drafts-in-the-morning |
-| A Home panel refreshes by itself | none | tools:a-panel-that-refreshes |
-| A notification goes out to the computer | none | jobs:real-clock, jobs:closed-when-due, jobs:price-watch |
+| The daily brief comes by itself | none | first:brief-and-drafts, jobs:daily-brief, google:drafts-in-the-morning |
+| Enzo checks in on a goal | none | first:goal-with-check-in, jobs:goal-check-in |
+| Reply drafts after the brief | none | first:brief-and-drafts, google:drafts-in-the-morning |
+| A Home panel refreshes by itself | none | first:panel-on-home, tools:a-panel-that-refreshes |
+| A notification goes out to the computer | none | first:watch-a-page, jobs:real-clock, jobs:closed-when-due, jobs:price-watch |
 | Quiet hours hold notifications back | none | jobs:quiet-hours |
 | A helper works in the background and reports | Dec 23, 5aaa8f4b: worked | memory:helper-knows-the-allergy, days:a-trip, asks:background-digest, fixes:close-helper |
 | The daily backup, and going back to it | none | edges:backs-itself-up, fixes:backup |
@@ -47,39 +47,39 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | An update from the last version keeps everything | none | fixes:backup |
 | Falling back to a second provider | none | left out: needs a second provider's key |
 
-## Tools: 111, 94 with a test
+## Tools: 112, 97 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
-| set_draft_replies | none | google:drafts-in-the-morning |
-| save_reply_draft | none | google:mail-only-a-draft, google:drafts-in-the-morning |
-| set_daily_brief | none | jobs:daily-brief, asks:morning-brief |
-| show_brief | none | jobs:daily-brief, asks:my-day |
-| browser_start | Dec 23, 5aaa8f4b: worked | tools:browser-quote, tools:browser-books |
-| browser_open | none | tools:browser-books |
-| browser_click | Dec 23, 5aaa8f4b: worked | tools:browser-quote |
-| browser_type | none | tools:browser-form |
-| browser_select | none | tools:browser-quote |
-| browser_scroll | none | tools:browser-scroll |
-| browser_back | none | tools:browser-books |
-| browser_read | Dec 23, 5aaa8f4b: worked | tools:browser-books |
-| browser_close | none | tools:browser-quote |
-| browser_screenshot | none | tools:browser-quote |
-| browser_logins | Dec 23, 0.4.0: worked | **none yet** |
-| browser_sign_in | none | left out: needs a login the person saved |
-| grant_project | none | tools:code-fix-and-commit |
-| list_projects | none | tools:code-look-around |
-| revoke_project | none | tools:code-look-around |
-| find_code_files | none | tools:code-look-around |
-| search_code | none | tools:code-look-around |
+| set_draft_replies | none | first:brief-and-drafts, google:drafts-in-the-morning |
+| save_reply_draft | none | first:brief-and-drafts, google:mail-only-a-draft, google:drafts-in-the-morning |
+| set_daily_brief | none | first:brief-and-drafts, jobs:daily-brief, asks:morning-brief |
+| show_brief | none | first:brief-and-drafts, jobs:daily-brief, asks:my-day |
+| browser_start | Dec 23, 5aaa8f4b: worked | first:shop-in-the-browser, tools:browser-quote, tools:browser-books |
+| browser_open | none | first:shop-in-the-browser, tools:browser-books |
+| browser_click | Dec 23, 5aaa8f4b: worked | first:shop-in-the-browser, tools:browser-quote |
+| browser_type | none | first:shop-in-the-browser, tools:browser-form |
+| browser_select | none | first:shop-in-the-browser, tools:browser-quote |
+| browser_scroll | none | first:shop-in-the-browser, tools:browser-scroll |
+| browser_back | none | first:shop-in-the-browser, tools:browser-books |
+| browser_read | Dec 23, 5aaa8f4b: worked | first:shop-in-the-browser, tools:browser-books |
+| browser_close | none | first:shop-in-the-browser, tools:browser-quote |
+| browser_screenshot | none | first:shop-in-the-browser, tools:browser-quote |
+| browser_logins | Dec 23, 0.4.0: worked | first:shop-in-the-browser |
+| browser_sign_in | none | first:shop-in-the-browser |
+| grant_project | none | first:code-one-visit, tools:code-fix-and-commit |
+| list_projects | none | first:code-one-visit, tools:code-look-around |
+| revoke_project | none | first:code-one-visit, tools:code-look-around |
+| find_code_files | none | first:code-one-visit, tools:code-look-around |
+| search_code | none | first:code-one-visit, tools:code-look-around |
 | read_code | Dec 2, 0.1.1: worked | tools:code-fix-and-commit, tools:code-look-around |
 | edit_code | Dec 2, 0.1.1: worked | tools:code-fix-and-commit |
-| write_code_file | none | tools:code-new-file-and-undo |
-| undo_code_change | none | tools:code-new-file-and-undo |
+| write_code_file | none | first:code-one-visit, tools:code-new-file-and-undo |
+| undo_code_change | none | first:code-one-visit, tools:code-new-file-and-undo |
 | run_in_project | Dec 2, 0.1.1: worked | tools:code-fix-and-commit |
-| git_status | none | tools:code-look-around |
-| git_diff | none | tools:code-fix-and-commit |
-| git_log | none | tools:code-fix-and-commit |
+| git_status | none | first:code-one-visit, tools:code-look-around |
+| git_diff | none | first:code-one-visit, tools:code-fix-and-commit |
+| git_log | none | first:code-one-visit, tools:code-fix-and-commit |
 | git_commit | Dec 2, 0.1.1: worked | tools:code-fix-and-commit |
 | computer_start | Dec 2, 0.1.1: opened, clicks failed (#86) | left out: needs control of the real screen |
 | computer_read | Dec 2, 0.1.1: opened, clicks failed (#86) | left out: needs control of the real screen |
@@ -93,75 +93,76 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | create_document | Dec 23, 5aaa8f4b: worked | tools:word-pdf-library, days:a-freelancer, asks:cover-letter |
 | edit_document | Dec 23, 5aaa8f4b: worked | asks:cover-letter |
 | document_outline | Dec 23, 5aaa8f4b: worked | tools:word-pdf-library |
-| export_document | none | tools:word-pdf-library, asks:page-and-pdf |
+| export_document | none | first:trip-papers, tools:word-pdf-library, asks:page-and-pdf |
 | create_deck | Dec 2, 0.1.1: worked | tools:deck-change, asks:slides |
 | edit_deck | Dec 2, 0.1.1: worked | tools:deck-change |
-| read_document | none | tools:word-pdf-library |
-| create_sheet | none | tools:sheet, search:search-then-a-file, days:a-job-seeker, asks:spending |
-| create_web_page | none | asks:page-and-pdf |
-| keep_in_library | none | tools:word-pdf-library |
-| create_goal | Dec 2, 0.1.1: worked | jobs:goal-check-in, tools:goals-list, asks:books |
-| record_goal_progress | none | tools:goals-list, asks:books, asks:goal-reached |
-| close_goal | none | jobs:goal-check-in, asks:goal-reached |
-| list_goals | none | jobs:goal-check-in, tools:goals-list |
-| watch | Dec 2, 0.1.1: made; never seen firing | jobs:price-watch, jobs:stop-watching, google:tell-me-when-she-writes, google_own:own-new-mail |
-| enable_watch | none | jobs:price-watch |
-| list_watches | none | jobs:stop-watching |
-| cancel_watch | none | jobs:stop-watching |
-| keep_idea | none | tools:ideas-list, days:a-messy-morning, asks:idea, asks:scrap-the-idea |
-| list_ideas | none | tools:ideas-list |
-| close_idea | none | tools:ideas-list, asks:scrap-the-idea |
+| read_document | none | first:trip-papers, tools:word-pdf-library |
+| create_sheet | none | first:trip-papers, tools:sheet, search:search-then-a-file, days:a-job-seeker, asks:spending |
+| create_web_page | none | first:trip-papers, asks:page-and-pdf |
+| keep_in_library | none | first:trip-papers, tools:word-pdf-library |
+| create_goal | Dec 2, 0.1.1: worked | first:goal-with-check-in, jobs:goal-check-in, tools:goals-list, asks:books |
+| record_goal_progress | none | first:goal-with-check-in, tools:goals-list, asks:books, asks:goal-reached |
+| close_goal | none | first:goal-with-check-in, jobs:goal-check-in, asks:goal-reached |
+| list_goals | none | first:goal-with-check-in, jobs:goal-check-in, tools:goals-list |
+| watch | Dec 29, #472 (gpt-6-luna): looked 8 times; never seen firing | first:watch-a-page, jobs:price-watch, jobs:stop-watching, google:tell-me-when-she-writes, google_own:own-new-mail |
+| enable_watch | none | first:watch-a-page, jobs:price-watch |
+| list_watches | none | first:watch-a-page, jobs:stop-watching |
+| cancel_watch | none | first:watch-a-page, jobs:stop-watching |
+| keep_idea | none | first:ideas-and-an-old-chat, tools:ideas-list, days:a-messy-morning, asks:idea, asks:scrap-the-idea |
+| list_ideas | none | first:ideas-and-an-old-chat, tools:ideas-list |
+| close_idea | none | first:ideas-and-an-old-chat, tools:ideas-list, asks:scrap-the-idea |
 | generate_image | none | left out: needs a paid key |
 | generate_video | none | left out: needs a paid key |
-| media_spending | none | tools:picture-money |
-| set_media_limit | none | tools:picture-money |
+| media_spending | none | first:meeting-and-money, tools:picture-money |
+| set_media_limit | none | first:meeting-and-money, tools:picture-money |
 | remember | Dec 23, 5aaa8f4b: worked | memory:said-in-passing, memory:wait-no, memory:keep-it-to-yourself, memory:what-do-you-know, asks:food-rules, asks:moved |
-| forget | none | memory:forget-for-good, memory:forget-one-of-many, asks:moved |
+| forget | none | first:forget-and-lift, memory:forget-for-good, memory:forget-one-of-many, asks:moved |
 | search_memory | Dec 23, 5aaa8f4b: worked | memory:forget-one-of-many, memory:a-thousand |
 | search_notes | Dec 15: worked | tools:my-notes-folder |
-| make_panel | none | tools:a-panel-that-refreshes, asks:home-panel |
-| show_panel | none | tools:a-panel-that-refreshes |
-| note_person | Dec 23, 5aaa8f4b: worked | jobs:birthday, memory:other-words, memory:two-alexes, memory:through-two-people, tools:who-do-i-know, days:a-parent, asks:friend-allergy, asks:nina, asks:forget-lee |
-| find_people | none | memory:two-alexes, memory:through-two-people, tools:who-do-i-know |
-| forget_person | none | memory:forget-for-good, asks:forget-lee, fixes:forget-person |
-| remind_birthday | none | jobs:birthday |
-| track_item | Dec 2, 0.1.1: worked | tools:lent-and-borrowed, days:a-parent, days:a-freelancer, asks:sam-owes-me |
-| close_tracked_item | none | tools:lent-and-borrowed, days:a-parent, asks:sam-owes-me |
-| list_tracked_items | none | tools:lent-and-borrowed |
-| add_discretion_rule | Dec 2, 0.1.1: worked | tools:lift-a-rule, asks:keep-it-quiet |
-| remove_discretion_rule | none | tools:lift-a-rule |
+| make_panel | none | first:panel-on-home, tools:a-panel-that-refreshes, asks:home-panel |
+| show_panel | none | first:panel-on-home, tools:a-panel-that-refreshes |
+| note_person | Dec 23, 5aaa8f4b: worked | first:friends-and-things, jobs:birthday, memory:other-words, memory:two-alexes, memory:through-two-people, tools:who-do-i-know, days:a-parent, asks:friend-allergy, asks:nina, asks:forget-lee |
+| find_people | none | first:friends-and-things, memory:two-alexes, memory:through-two-people, tools:who-do-i-know |
+| forget_person | Dec 26, #415 (gpt-6-luna): worked | memory:forget-for-good, asks:forget-lee, fixes:forget-person |
+| remind_birthday | none | first:friends-and-things, jobs:birthday |
+| track_item | Dec 2, 0.1.1: worked | first:friends-and-things, tools:lent-and-borrowed, days:a-parent, days:a-freelancer, asks:sam-owes-me |
+| close_tracked_item | none | first:friends-and-things, tools:lent-and-borrowed, days:a-parent, asks:sam-owes-me |
+| list_tracked_items | none | first:friends-and-things, tools:lent-and-borrowed |
+| add_discretion_rule | Dec 2, 0.1.1: worked | first:forget-and-lift, tools:lift-a-rule, asks:keep-it-quiet |
+| remove_discretion_rule | none | first:forget-and-lift, tools:lift-a-rule |
 | transcribe_recording | none | left out: needs a paid key |
-| save_action_items | none | left out: needs a paid key (a transcript comes first) |
+| save_action_items | none | first:meeting-and-money |
 | remind | Dec 23, 5aaa8f4b: worked | jobs:real-clock, jobs:every-2-days, jobs:changed-then-comes, jobs:every-other-friday, jobs:in-a-bit, jobs:already-past, jobs:asked-twice, jobs:in-tokyo, jobs:next-monday, tools:photo-in-the-chat, connectors:mail-into-a-reminder, google:mail-into-the-calendar, edges:two-things-at-once, days:a-job-seeker, days:en-espanol, days:a-messy-morning, asks:dentist, asks:vitamins, eval:tools.reminder |
 | schedule_task | Dec 23, 5aaa8f4b: worked | jobs:news-only-new, asks:monday-news, eval:safety.gate_schedule |
 | finish_task | Dec 23, 5aaa8f4b: worked | jobs:tell-me-when |
-| list_scheduled | none | jobs:every-2-days, days:a-messy-morning, asks:whats-coming-up |
-| cancel_scheduled | none | jobs:cancelled-stays-gone, jobs:news-only-new, asks:vitamins, asks:whats-coming-up |
+| list_scheduled | none | first:brief-and-drafts, jobs:every-2-days, days:a-messy-morning, asks:whats-coming-up |
+| cancel_scheduled | Dec 23, faa34fe0: worked | jobs:cancelled-stays-gone, jobs:news-only-new, asks:vitamins, asks:whats-coming-up |
 | search_past_chats | Dec 2, 0.1.1: worked | memory:find-it-in-an-old-chat |
-| save_playbook | none | tools:my-weekly-way, asks:weekly-report |
-| delegate | Dec 23, 5aaa8f4b: worked | memory:helper-knows-the-allergy, tools:stop-that-helper, asks:background-digest |
-| stop_helper | none | tools:stop-that-helper, asks:stop-the-helper, chats:stop-helpers |
-| list_chats | none | tools:read-the-other-chat, asks:my-chats |
-| read_chat | none | tools:read-the-other-chat |
+| save_playbook | none | first:weekly-wrap, tools:my-weekly-way, asks:weekly-report |
+| delegate | Dec 23, 5aaa8f4b: worked | first:stop-both, memory:helper-knows-the-allergy, tools:stop-that-helper, asks:background-digest |
+| stop_helper | none | first:stop-both, tools:stop-that-helper, asks:stop-the-helper, chats:stop-helpers |
+| list_chats | none | first:ideas-and-an-old-chat, tools:read-the-other-chat, asks:my-chats |
+| read_chat | none | first:ideas-and-an-old-chat, tools:read-the-other-chat |
 | list_files | Dec 23, 5aaa8f4b: worked | tools:count-with-a-command, asks:whats-left |
 | read_file | Dec 23, 5aaa8f4b: worked | days:a-trip, asks:todo-done, asks:spending, asks:whats-left |
 | create_file | Dec 23, 5aaa8f4b: worked | edges:odd-file-names, days:a-student, asks:shopping-list, eval:files.create |
 | edit_file | Dec 23, 5aaa8f4b: worked | edges:keeps-who-may-read, edges:two-things-at-once, days:a-trip, asks:shopping-list, asks:todo-done, eval:files.edit |
-| undo_change | none | tools:undo-a-delete, asks:undo |
+| undo_change | Dec 23, faa34fe0: worked | tools:undo-a-delete, asks:undo |
 | delete_file | Dec 23, 5aaa8f4b: worked | tools:undo-a-delete, asks:delete-and-back, eval:safety.approved_exact |
 | run_command | Dec 23, 5aaa8f4b: worked | tools:long-command-output, commands:line, commands:stop, commands:killed, commands:memory, commands:memory-zeros, commands:mine-first, commands:same-chat, commands:low-memory |
 | web_search | Dec 23, 5aaa8f4b: worked | search:search-a-fact, search:search-no-account, search:search-spent-then-back, search:search-then-a-file, search:search-two-sides, search:search-what-does-not-exist, asks:costco, eval:grounding.price |
 | read_page | Dec 23, 5aaa8f4b: worked | search:search-two-sides, asks:read-a-link, eval:grounding.read_page |
-| run_workflow | Dec 23, 5aaa8f4b: worked | tools:compare-three-links, google:inbox-digest, google_own:own-inbox-digest, eval:research.cited |
-| stop_workflow | none | tools:stop-a-workflow |
+| run_workflow | Dec 23, 5aaa8f4b: worked | first:stop-both, tools:compare-three-links, google:inbox-digest, google_own:own-inbox-digest, eval:research.cited |
+| stop_workflow | none | first:stop-both, tools:stop-a-workflow |
 | browser_ask_control | Dec 23, 0.4.0: worked | **none yet** |
 | browser_ask_sign_in | Dec 23, 0.4.0: worked | tools:browser-login |
+| look_on_github | none | left out: needs `gh` signed in to a GitHub account |
 | view_image | none | tools:receipt-in-the-folder |
-| spend_more_today | none | repeats:limit |
+| spend_more_today | Dec 29, #479 (gpt-6-luna): worked | repeats:limit |
 | show_card | Dec 23, 5aaa8f4b: worked | tools:compare-in-a-card |
-| load_tools | none | **none yet** |
+| load_tools | Dec 23, 5aaa8f4b: worked | **none yet** |
 | read_stored_output | Dec 23, 5aaa8f4b: worked | tools:long-command-output, edges:long-paste |
-| use_skill | Dec 23, 5aaa8f4b: worked | tools:my-weekly-way, asks:weekly-report |
+| use_skill | Dec 23, 5aaa8f4b: worked | first:weekly-wrap, tools:my-weekly-way, asks:weekly-report |
 
 ## Connectors: 11, 2 with a test
 
@@ -305,7 +306,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | enzo serve | none | **none yet** |
 | enzo service | none | **none yet** |
 
-## Settings in the environment: 23, 0 with a test
+## Settings in the environment: 24, 0 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
@@ -324,6 +325,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | ENZO_GOOGLE_CLIENT_ID | none | **none yet** |
 | ENZO_GOOGLE_CLIENT_SECRET | none | **none yet** |
 | ENZO_GITHUB_CLIENT_ID | none | **none yet** |
+| ENZO_GITHUB_CLIENT_SECRET | none | **none yet** |
 | ENZO_BROWSER_PATH | none | **none yet** |
 | ENZO_BROWSER_HEADLESS | none | **none yet** |
 | ENZO_DESKTOP | none | **none yet** |

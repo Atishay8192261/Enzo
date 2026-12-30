@@ -21,8 +21,12 @@ from enzo.desktop.base import App, Combo, DesktopError, Node, Tree, parse_combo
 from enzo.desktop.rules import (
     blocked_key,
     click_risk,
+    covered_by,
     field_lines,
+    hidden_risk,
     key_risk,
+    menu_items,
+    menu_key_risk,
     refused,
     secret_of,
     target_at,
@@ -244,6 +248,15 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             raise DesktopError(msg)
         return found
 
+    def uncovered(tree: Tree | None, node: Node, x: float, y: float) -> None:
+        """Stops a click on ``node`` that an open menu would take."""
+        if tree is not None and (item := covered_by(tree.nodes, node, x, y)) is not None:
+            msg = (
+                f"an open menu covers it there (“{plain_words(item.name, 40)}”): press escape to "
+                "close the menu, or click the menu's own item"
+            )
+            raise DesktopError(msg)
+
     async def prepare_start(args: StartParams) -> Prepared[StartParams]:
         ready = await desktops.readiness()
         if (problem := ready.problem()) is not None:
@@ -334,19 +347,22 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         if window is None or owner is None:
             msg = "there is no window at that point; look at the screen again"
             raise DesktopError(msg)
-        if owner.pid == app.pid and node is None and tree is not None:
-            node = target_at(tree.nodes, x, y)
+        nodes = tree.nodes if tree is not None and owner.pid == app.pid else ()
+        if node is None:
+            node = target_at(nodes, x, y)
+        elif owner.pid == app.pid:
+            uncovered(tree, node, x, y)
         label = plain_words((node.name if node else "") or args.element, 60)
         count = 2 if args.double else 1
         place = (round(x), round(y), args.button, count)
         if owner.pid != app.pid:
             pin = t.pin("click", owner.pid, window.title, place)
             return pin, label, None, None, owner
-        why = click_risk(node, args.element)
+        why = click_risk(node, args.element) or hidden_risk(nodes, x, y)
         fields = field_lines(tree.nodes) if tree is not None and why else []
         target = (node.key, node.role, node.name, node.rect) if node else None
         content = [(n.key, n.value) for n in tree.nodes if n.editable] if tree and why else []
-        pin = t.pin("click", app.pid, tree.window if tree else "", target, place, content)
+        pin = t.pin("click", app.pid, tree.window if tree else "", target, place, content, why)
         detail = "\n".join([f"The window “{tree.window}” holds:" if tree else "", *fields])
         return pin, label, why, detail.strip() or None, owner
 
@@ -417,6 +433,10 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             if node is not None and not (node.editable or node.secure):
                 msg = f"{args.ref} is not a field that takes text; type into a text field"
                 raise DesktopError(msg)
+            if (
+                node is not None and not node.focused and node.rect is not None
+            ):  # it is clicked first
+                uncovered(tree, node, *node.rect.center)
         elif tree is not None:
             node = next((n for n in tree.nodes if n.focused), None)
             if node is None and tree.nodes:
@@ -431,7 +451,8 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             msg = "replace works on a one-line field: select the text to replace first"
             raise DesktopError(msg)
         ident = (node.key, node.role, node.name, node.rect) if node else None
-        pin = t.pin("type", app.pid, tree.window if tree else "", ident, args.text, args.replace)
+        window, menu = (tree.window, menu_items(tree.nodes)) if tree else ("", [])
+        pin = t.pin("type", app.pid, window, ident, args.text, args.replace, menu)
         return pin, node, app
 
     async def prepare_type(args: TypeParams) -> Prepared[TypeParams]:
@@ -455,6 +476,8 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
             if secret_reason(args.text)
             else None
         )
+        if why is None and t.tree is not None and {" ", "\n"} & set(args.text):
+            why = menu_key_risk(Combo(frozenset(), "space"), t.tree.nodes)  # it hears each letter
         if why is None:
             return Prepared(pinned)
         return Prepared(
@@ -517,12 +540,12 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         nodes = tree.nodes if tree else ()
         focus = next((n for n in nodes if n.focused), None)
         default = next((n for n in nodes if n.default), None)
-        risk = key_risk(combo, focus, default)
+        risk = key_risk(combo, focus, default) or menu_key_risk(combo, nodes)
         content = [(n.key, n.value) for n in nodes if n.editable] if risk else []
         ident = (focus.key, focus.role, focus.name) if focus else None
         pin = t.pin("press", app.pid, tree.window if tree else "", ident, args.keys, args.times)
         where = plain_words(focus.name, 60) if focus and focus.name else app.name
-        return t.pin(pin, content), risk, where, app.name
+        return t.pin(pin, content, menu_items(nodes), risk), risk, where, app.name
 
     async def prepare_press(args: PressParams) -> Prepared[PressParams]:
         t = task()

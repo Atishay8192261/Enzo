@@ -60,7 +60,6 @@ from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
     BrowserInUse,
     ComputerInUse,
-    StepSays,
     conversation_var,
     notice_var,
     origin_var,
@@ -102,6 +101,7 @@ from enzo.store.turns import (
     Turns,
 )
 from enzo.today import user_today
+from enzo.tools.addresses import exact, named_in
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
@@ -222,7 +222,6 @@ type ServiceEvent = (
     | TakenBack
     | BrowserInUse
     | ComputerInUse
-    | StepSays
 )
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
@@ -347,7 +346,7 @@ class ConversationService:
         people: People | None = None,
         tracked: Tracked | None = None,
         index: SemanticIndex | None = None,
-        max_steps: int = 16,
+        max_steps: int | None = None,
         outputs: OutputStore | None = None,
         hooks: Sequence[TurnHooks] = (),
         discretion: Discretion | None = None,
@@ -403,13 +402,13 @@ class ConversationService:
         #: turn ended is written down (a helper's report, a scheduled run's result).
         self._tasks: dict[asyncio.Task[None], uuid.UUID] = {}
         self._stops: dict[uuid.UUID, asyncio.Event] = {}
+        #: Steps running now, by chat, and the chats to stop once their running steps end.
+        self._acting: dict[uuid.UUID, int] = {}
+        self._gentle: set[uuid.UUID] = set()
         #: The words each running turn is saying (ADR 0116).
         self._saying: dict[uuid.UUID, _Said] = {}
         #: Per chat: the id of the turn that runs, which is what a window follows and stops.
         self._doing: dict[uuid.UUID, uuid.UUID] = {}
-        #: Steps running now, by chat, and the chats to stop once their running steps end.
-        self._acting: dict[uuid.UUID, int] = {}
-        self._gentle: set[uuid.UUID] = set()
         self._waiting: Counter[uuid.UUID] = Counter()
         #: Per chat: the turn the user's answer set going, until the app follows it.
         self._answered: dict[uuid.UUID, LiveTurn[ServiceEvent]] = {}
@@ -721,13 +720,21 @@ class ConversationService:
             if self._waiting[conversation_id]:
                 self._next(conversation_id)
 
-    def _drop(self, conversation_id: uuid.UUID) -> None:
-        """Nothing is left of what waited here: whoever follows it hears that it is over."""
+    def _drop(self, conversation_id: uuid.UUID, *, but: uuid.UUID | None = None) -> None:
+        """Nothing is left of what waited here: whoever follows it hears that it is over.
+        ``but``: the turn that still runs."""
         for turn, live in list(self._turns.items()):
-            if live.chat == conversation_id:
+            if live.chat == conversation_id and turn != but:
                 live.put(TurnFailed("This chat was deleted."))
                 live.end()
                 del self._turns[turn]
+
+    async def drop_waiting(self, conversation_id: uuid.UUID) -> None:
+        """The chat is about to be deleted: nothing that waits in it starts any more, not even
+        after a restart. What runs goes on (see ``stop_between_steps``)."""
+        await self.line.clear(conversation_id)
+        self._waiting.pop(conversation_id, None)
+        self._drop(conversation_id, but=self._doing.get(conversation_id))
 
     async def deleted(self, chats: Sequence[uuid.UUID]) -> None:
         """These chats are gone for good: nothing goes on in them."""
@@ -938,7 +945,20 @@ class ConversationService:
             other_chats_only=True,
             by_meaning_only=True,
         )
-        return [PastExcerpt(h.text, where(h), h.conversation_id) for h in hits]
+        found = []
+        for h in hits:
+            known = await self._others_wrote(h.text, h.conversation_id)
+            found.append(PastExcerpt(h.text, where(h), h.conversation_id, known))
+        return found
+
+    async def _others_wrote(self, text: str, chat: uuid.UUID | None) -> tuple[str, ...]:
+        """The addresses in an excerpt that needed no yes in the chat it is from (ADR 0104)."""
+        named = [exact(a if "://" in a else f"https://{a}") for a in named_in(text)]
+        if not named or chat is None:
+            return ()
+        history = await self.store.history(chat)
+        outside = self.registry.read_outside_content(history)
+        return tuple(a for a in named if not self.registry.made_up(a, history, outside))
 
     async def _documents(self, text: str) -> list[DocumentHint]:
         """Library documents this message is about, by meaning only, named but never quoted:
@@ -1305,10 +1325,10 @@ class ConversationService:
             self._running.pop(conversation_id, None)
             self._stops.pop(conversation_id, None)
             self._saying.pop(conversation_id, None)
-            if self._doing.pop(conversation_id, None) is not None:
-                self._changed(conversation_id)
             self._acting.pop(conversation_id, None)
             self._gentle.discard(conversation_id)
+            if self._doing.pop(conversation_id, None) is not None:
+                self._changed(conversation_id)
 
     async def _drive(  # noqa: PLR0913, PLR0917 - one turn's parts
         self,

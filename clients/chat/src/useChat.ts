@@ -148,6 +148,17 @@ export interface ChatOptions {
    * pile up (#57). New chats started later are made the same way.
    */
   start?: Start;
+  /**
+   * Keeps what was sent until Enzo has it, for a surface that can be reloaded (the web app, case
+   * A7). `keep` hears each message as it is sent; `received` that it is not only here any more.
+   */
+  outbox?: Outbox;
+}
+
+export interface Outbox {
+  /** `text` is what goes to Enzo, `draft` what the user wrote. */
+  keep: (chat: string, message: { id: string; text: string; draft: MessageDraft }) => void;
+  received: (id: string) => void;
 }
 
 export const HEALTH_EVERY_MS = 3000;
@@ -223,13 +234,20 @@ export function useChat(
   client: ChatClient,
   memory: ConversationMemory,
   device: string,
-  { healthEveryMs = HEALTH_EVERY_MS, start = "last" }: ChatOptions = {},
+  { healthEveryMs = HEALTH_EVERY_MS, start = "last", outbox }: ChatOptions = {},
 ) {
   const [state, dispatch] = useReducer(reduce, initialState);
   // The first open succeeded (a fresh chat has no id yet and is still open).
   const connected = state.status !== "connecting" && state.status !== "offline";
   const latest = useRef(state);
   latest.current = state;
+  const box = useRef(outbox);
+  box.current = outbox;
+  /** A temporary chat keeps nothing outside itself, and a new one has no id to keep it under. */
+  const keepSent = useCallback((id: string, text: string, draft: MessageDraft) => {
+    const { conversationId, temporary } = latest.current;
+    if (conversationId && !temporary) box.current?.keep(conversationId, { id, text, draft });
+  }, []);
 
   // The chat on screen, in step with the gateway: the reply that runs and what waits (ADR 0117).
   const live = useMemo(
@@ -239,6 +257,7 @@ export function useChat(
         dispatch,
         async (found) => ({ ...(await load(client, found)), brains: latest.current.brains }),
         () => ({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, device }),
+        (id) => box.current?.received(id),
       ),
     [client, device],
   );
@@ -304,6 +323,7 @@ export function useChat(
       if (!connected || (!text.trim() && images.length === 0)) return;
       dispatch({ type: "user_sent", text, at: Date.now(), images, id });
       const written = draft ?? { text, chosen: [], images: [] };
+      keepSent(id, text, written);
       await live.send({ id, text, images, later: false, draft: written }, async () => {
         if (state.conversationId) return state.conversationId;
         // A fresh chat becomes real with its first message, with any model chosen before it.
@@ -323,7 +343,7 @@ export function useChat(
         }
       });
     },
-    [client, live, memory, connected, state.conversationId, state.brain, state.temporary],
+    [client, live, memory, connected, state.conversationId, state.brain, state.temporary, keepSent],
   );
 
   /**
@@ -336,9 +356,11 @@ export function useChat(
       const images = draft.images.map(({ image }) => image.id);
       if (live.free) return void send(text, images, draft);
       if (!text.trim() && images.length === 0) return;
-      live.queue({ id: newId(), text, images, later, draft });
+      const id = newId();
+      keepSent(id, text, draft);
+      live.queue({ id, text, images, later, draft });
     },
-    [live, send],
+    [live, send, keepSent],
   );
 
   /** What went wrong with something the user pressed, said in the chat. */

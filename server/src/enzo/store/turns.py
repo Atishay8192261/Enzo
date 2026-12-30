@@ -268,6 +268,16 @@ class Turns:
             )
             return Asked.of(body) if body is not None else None
 
+    async def clear(self, conversation_id: uuid.UUID) -> None:
+        """Nothing that waits here goes any more; what runs goes on."""
+        async with self._sessions.begin() as session:
+            await session.get(Conversation, conversation_id, with_for_update=True)
+            await session.execute(
+                delete(TurnRow).where(
+                    TurnRow.conversation_id == conversation_id, TurnRow.state == "waiting"
+                )
+            )
+
     async def change(
         self,
         conversation_id: uuid.UUID,
@@ -291,15 +301,24 @@ class Turns:
             return True
 
     async def reorder(self, conversation_id: uuid.UUID, order: Sequence[uuid.UUID]) -> None:
-        """Put the messages that still wait in this order; one that is not named keeps its
-        place after them. One put behind a message that goes later goes later too."""
+        """Put the messages that still wait in this order. One put behind a message that goes
+        later goes later too. One that is not named was not moved: the window that asks had not
+        heard of it yet, so it still goes when it was sent to go."""
         async with self._sessions.begin() as session:
             await session.get(Conversation, conversation_id, with_for_update=True)
             open_rows = await self._open(session, conversation_id)
             rows = _in_order(r for r in open_rows if _takeable(r))
             places = sorted(r.seq for r in rows)
             at = {turn: n for n, turn in enumerate(order)}
-            rows.sort(key=lambda r: at.get(r.id, len(at)))
+            named = sorted((r for r in rows if r.id in at), key=lambda r: at[r.id])
+            others = [r for r in rows if r.id not in at]
+            joins = list(takewhile(lambda r: not r.later, named))
+            rows = [
+                *joins,
+                *(r for r in others if not r.later),
+                *named[len(joins) :],
+                *(r for r in others if r.later),
+            ]
             later = False
             for row, place in zip(rows, places, strict=True):
                 later = later or row.later

@@ -44,7 +44,7 @@ async def test_two_messages_sent_at_once_never_run_at_once(store: Store) -> None
     history = await store.history(cid)
     assert [m.role for m in history] == ["user", "assistant"] * (len(history) // 2)
     asked = [p.text for m in history[::2] for p in m.parts[:1] if isinstance(p, TextPart)]
-    # Sent at the same moment, either may come first.
+    # Sent at the same moment, so either can be saved first.
     assert sorted("\n\n".join(asked).split("\n\n")) == ["a", "b"]
 
 

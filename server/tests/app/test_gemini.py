@@ -20,6 +20,7 @@ def test_a_key_connects_gemini_and_every_kind_of_message_goes_there(
     page = open_enzo(DESKTOP)
     _accounts(page)
     card = page.locator("li.account").filter(has_text="Gemini")
+    card.get_by_role("button", name="Connect Gemini").click()  # this branch hides key boxes until asked
     expect(card).to_contain_text("with a free key, Google may read")
     assert card.get_by_role("link", name="Get a key").get_attribute("href") == (
         "https://aistudio.google.com/apikey"

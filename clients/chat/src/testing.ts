@@ -9,6 +9,7 @@ import {
   type WaitingMessage,
 } from "@enzo/sdk";
 import type { ChatClient } from "./chat.ts";
+import { moved } from "./live.ts";
 
 /** For tests only: one chat of a gateway with its waiting line (ADR 0117), in memory. A test
  * plays Enzo: `say`, `step`, `stepDone`, `finish`. */
@@ -222,14 +223,7 @@ export class FakeLine {
       },
       reorderWaiting: async (_chat, order) => {
         line.#up();
-        const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
-        let later = false; // one put behind a message for later goes later too
-        line.waiting = [...line.waiting]
-          .sort((a, b) => place(a.id) - place(b.id))
-          .map((w) => {
-            later ||= w.later;
-            return { ...w, later };
-          });
+        line.waiting = moved(line.waiting, order);
         line.#changed();
       },
       live: async function* (_chat, messages) {

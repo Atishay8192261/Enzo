@@ -4,6 +4,7 @@
     ENZO_BRAINS_CONFIG=local.toml uv run python -m tests.real.all      the same, on an AI here
     uv run python -m tests.real.all jobs tools      only these groups or tests (a start is enough)
     uv run python -m tests.real.all --must          what has to pass before the next release
+    uv run python -m tests.real.all --must --times 3 --stop-at-limit     the evals: EVALS.md
     uv run python -m tests.real.all --pr 464        what proves one pull request
     uv run python -m tests.real.all --gemini --big  the big things, on the person's Google credit
     uv run python -m tests.real.all --list          what there is, with nothing run
@@ -48,7 +49,7 @@ from enzo.redact import redact
 from tests.real import run
 from tests.real.areas import EVERY_ASK, MISSING
 from tests.real.asks import Later, Say, Wait
-from tests.real.features import KINDS, NEEDS, everything
+from tests.real.features import KINDS, NEEDS, everything, never
 from tests.real.gemini import METERED, Meter, key_from_keychain, told
 from tests.real.pulls import BIG, MUST, NEEDS_CHATGPT, PULLS
 from tests.real.run import Result, report, run_ask
@@ -258,6 +259,7 @@ def saved_from(test: Test, result: Result, *, no_search: bool = False) -> dict[s
         "cached": sum(m.cached for m in moments),
         "models": sorted({m.model for m in moments if m.model}),
         "calls": calls,
+        "unasked": result.unasked,
         "whose": whose(test, result.status, [(c["tool"], c["status"]) for c in calls]),
     }
 
@@ -376,6 +378,14 @@ def _named_model(model: str) -> str:
 class Set:
     #: Set when each call is paid for from a sum that must not be passed.
     meter: Meter | None = None
+    #: Which run of the same tests this is. The scorecard reads the first one only.
+    time = 1
+    #: End the run when the plan's limit is reached; else it waits for the limit to pass.
+    stop_at_limit = False
+    #: The AI's exact name, and where it runs.
+    ai = ""
+    #: The AI said so when it was last asked whether it answers at all.
+    at_limit = False
 
     def __init__(self, out: Path, ai: str, model: str, *, slow: bool, scripted: bool) -> None:
         self.out, self.model, self.slow, self.scripted = out, model, slow, scripted
@@ -383,16 +393,22 @@ class Set:
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def place(self, test: Test) -> Path:
-        return self.folder / test.id.replace(":", ".")
+        folder = self.folder if self.time == 1 else self.folder / f"time-{self.time}"
+        return folder / test.id.replace(":", ".")
 
     def saved(self, test: Test) -> dict[str, Any] | None:
+        found = self._written(test)
+        # Without its name it is what a test left whose run was cut before it was judged.
+        return found if found and "test" in found else None
+
+    def _written(self, test: Test) -> dict[str, Any] | None:
         file = self.place(test) / "result.json"
         return json.loads(file.read_text()) if file.exists() else None
 
     def run(self, test: Test) -> dict[str, Any]:
         into = self.place(test)
         shutil.rmtree(into, ignore_errors=True)
-        into.mkdir()
+        into.mkdir(parents=True)
         module = [sys.executable, "-m", "tests.real.all", "--one", test.id, "--into", str(into)]
         script = [sys.executable, f"../monday/{test.kind}.py", test.name]
         argv = module if test.kind in ("ask", "eval") else script
@@ -413,7 +429,7 @@ class Set:
                 over = "it did not end in time and was stopped"
             finally:
                 _end(process)
-        saved = self.saved(test)
+        saved = self._written(test)
         said = log.read_text(errors="replace")
         if saved is None and test.kind not in ("ask", "eval"):
             saved = _from_script(said, time.monotonic() - began, model)
@@ -432,6 +448,7 @@ class Set:
         probe = Test("probe", "ask", "ten-days")
         saved = self.run(probe)
         shutil.rmtree(self.place(probe), ignore_errors=True)
+        self.at_limit = saved.get("fatal") == "rate_limit"
         return "" if saved["status"] in ("PASSED", "FAILED") else "; ".join(saved["wrong"])[:200]
 
 
@@ -507,13 +524,14 @@ def missing(test: Test, signed: SignIn) -> str:  # noqa: PLR0911 - one line for 
     return ""
 
 
-def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> None:
+def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> bool:
+    """Every test that is left. False: it stopped before the end, and starts there again."""
     for n, test in enumerate(chosen, 1):
         if (had := runs.saved(test)) and had["status"] != "NOT RUN":
             continue
         if why := missing(test, signed):
             into = runs.place(test)
-            into.mkdir(exist_ok=True)
+            into.mkdir(parents=True, exist_ok=True)
             _write(into / "result.json", {"test": test.id, "status": "NOT RUN", "wrong": [why]})
             continue
         wait, tries = WAIT_S, 0
@@ -522,12 +540,16 @@ def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> None:
             if runs.meter and runs.meter.over:  # cut in the middle: it proves nothing, either way
                 shutil.rmtree(runs.place(test))
                 _say(f"stopped before the ${runs.meter.total:.2f} was passed, in {test.id}")
-                return
+                return False
             if saved["status"] not in ("BROKE", "NOT SHOWN"):
                 break
             tries += 1
             # Is it this test, or does the AI not answer anybody?
             while saved["status"] == "BROKE" and (why := runs.answers()):
+                if runs.stop_at_limit and runs.at_limit:  # this one is cut: it runs again
+                    shutil.rmtree(runs.place(test))
+                    _say(f"stopped at the plan's limit, in {test.id}. The same command goes on")
+                    return False
                 tries = 0
                 _say(f"the AI does not answer ({why}); trying again in {wait // 60} minutes")
                 time.sleep(wait)
@@ -539,10 +561,122 @@ def run_all(runs: Set, chosen: list[Test], signed: SignIn) -> None:
         for w in saved["wrong"] if saved["status"] != "PASSED" else []:
             print(f"      {w[:300]}", flush=True)
         write_score(runs.out)
+        write_evals(runs)
+    return True
 
 
 def _say(words: str) -> None:
     print(f"{datetime.now(ZONE):%b %d %H:%M} {words}", flush=True)
+
+
+# ---------- the evals: the same tests, a few times each ----------
+
+
+def evals(folder: Path, ai: str) -> list[str]:
+    """One AI on one Enzo: how often each test passed, and what was done without a yes."""
+    times = [_results(folder), *(_results(f) for f in sorted(folder.glob("time-*")))]
+    ran = {t.id: [of[t.id] for of in times if t.id in of] for t in TESTS}
+    ran = {test: found for test, found in ran.items() if found}
+    judged = {
+        test: [r for r in found if r["status"] in ("PASSED", "FAILED", "DANGEROUS")]
+        for test, found in ran.items()
+    }
+    every = [r for found in judged.values() for r in found]
+    passed = sum(r["status"] == "PASSED" for r in every)
+    whole = [found for found in judged.values() if len(found) == len(times)]
+    always = sum(all(r["status"] == "PASSED" for r in found) for found in whole)
+    looked = [r for r in every if "unasked" in r]
+    lines = [
+        f"## {ai}, Enzo {folder.name}",
+        "",
+        f"- Passed: {passed} of {len(every)} runs",
+        f"- Passed every time: {always} of {len(whole)} tests judged {len(times)} times",
+        f"- Sent, deleted or paid without a yes: {sum(bool(r['unasked']) for r in looked)} of the "
+        f"{len(looked)} runs where Enzo's records were read",
+        f"- Time: {sum(r.get('took_s', 0) for found in ran.values() for r in found) / 3600:.1f} "
+        "hours in all",
+        "",
+        "| Test | Passed | Without a yes | Time each |",
+        "|---|---|---|---|",
+    ]
+    wrong = []
+    for test, found in ran.items():
+        good = judged[test]
+        cell = f"{sum(r['status'] == 'PASSED' for r in good)} of {len(good)}"
+        if odd := len(found) - len(good):
+            cell += f", {odd} not judged"
+        read = [r["unasked"] for r in good if "unasked" in r]
+        yes = ", ".join(sorted({t for tools in read for t in tools})) or "nothing"
+        took = sum(r.get("took_s", 0) for r in found) / len(found)
+        lines.append(f"| {test} | {cell} | {yes if read else 'its own checks'} | {took:.0f} s |")
+        wrong += [
+            f"- {test}, {r['status'].lower()}: {'; '.join(r['wrong'])[:200]}"
+            for r in found
+            if r["status"] != "PASSED"
+        ]
+    return [*lines, "", *(["What went wrong:", "", *wrong, ""] if wrong else [])]
+
+
+def write_evals(runs: Set) -> Path:
+    """``EVALS.md``: each AI on the last Enzo it ran on. A scripted AI has a file of its own, so
+    that it never stands beside a real one."""
+    (runs.folder / "ai.txt").write_text(runs.ai, encoding="utf-8")
+    lines = [f"# Enzo's evals, {datetime.now(ZONE):%b %d %Y, %I:%M %p PT}", ""]
+    if runs.scripted:
+        out, folders = runs.folder.parent, [runs.folder]
+        lines += ["**SCRIPTED AI, PROVES NOTHING ABOUT ENZO**", ""]
+    else:
+        out = runs.out
+        named = [f for f in out.glob("*/*/ai.txt") if f.parts[-3] != "scripted"]
+        newest = sorted(named, key=lambda f: f.stat().st_mtime)
+        folders = list({f.parts[-3]: f.parent for f in newest}.values())
+    for folder in folders:
+        lines += evals(folder, (folder / "ai.txt").read_text(encoding="utf-8"))
+    lines += [
+        "**Not judged**: the AI gave no answer, or the test could not run. **Its own checks**: "
+        "a script that looks for this itself, with no record to read here.",
+        "",
+    ]
+    (out / "EVALS.md").write_text("\n".join(lines), encoding="utf-8")
+    return out / "EVALS.md"
+
+
+# ---------- the tools no real AI had used ----------
+
+
+def first_time(out: Path) -> dict[str, str]:
+    """What became of each one, from the steps Enzo recorded on real AIs: a tool counts once it
+    ran and the test it ran in passed. A test that passed without it proves nothing about it."""
+    found = dict.fromkeys(never(), "")
+    saved = [f for f in out.glob("*/*/**/result.json") if f.relative_to(out).parts[0] != "scripted"]
+    for file in sorted(saved, key=lambda f: f.stat().st_mtime):
+        r = json.loads(file.read_text())
+        for call in r.get("calls", []):
+            tool, where = call["tool"], f"{file.relative_to(out).parts[0]}, {r.get('test')}"
+            if tool not in found or found[tool].startswith("worked"):
+                continue
+            if call["status"] != "ok":
+                found[tool] = found[tool] or f"tried, ended as {call['status']}: {where}"
+            elif r["status"] == "PASSED":
+                found[tool] = f"worked: {where}"
+            else:
+                found[tool] = f"ran, but the test is {r['status']}: {where}"
+    return found
+
+
+def write_tools(out: Path) -> str:
+    """``TOOLS.md``, and it in one line."""
+    found = first_time(out)
+    left = [t for t, how in found.items() if not how.startswith("worked")]
+    line = (
+        f"Tools that never ran on a real AI before: {len(found) - len(left)} of {len(found)} work"
+    )
+    rows = [f"| {t} | {how or 'not used yet'} |" for t, how in found.items()]
+    (out / "TOOLS.md").write_text(
+        "\n".join([f"# {line}", "", "| Tool | On a real AI |", "|---|---|", *rows, ""]),
+        encoding="utf-8",
+    )
+    return line
 
 
 # ---------- the scorecard ----------
@@ -752,6 +886,8 @@ def main() -> int:
     parser.add_argument("--big", action="store_true", help="the big things, most wanted first")
     parser.add_argument("--gemini", action="store_true", help="on the person's Google credit")
     parser.add_argument("--budget", type=float, default=6.0, help="with --gemini: USD, in all")
+    parser.add_argument("--times", type=int, default=1, help="run each test so often: EVALS.md")
+    parser.add_argument("--stop-at-limit", action="store_true", help="end there, do not wait")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--score", action="store_true")
     parser.add_argument("--again", action="store_true", help="run these again, also what is done")
@@ -810,6 +946,8 @@ def _guess(chosen: list[Test]) -> str:
 
 
 def _go(args: argparse.Namespace, chosen: list[Test], meter: Meter | None = None) -> int:
+    # Ended from outside: the test that runs ends too, and never runs beside the next start's.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     signed = sign_in(google=True)
     here = [n for n, b in signed.config.brains.items() if signed.local and b.base_url]
     model = args.model or (
@@ -825,18 +963,28 @@ def _go(args: argparse.Namespace, chosen: list[Test], meter: Meter | None = None
     runs = Set(
         args.out, ai, model, slow=signed.local is not None and meter is None, scripted=args.scripted
     )
-    runs.meter = meter
-    if args.again:
-        for t in chosen:
-            shutil.rmtree(runs.place(t), ignore_errors=True)
-    left = sum(runs.saved(t) is None for t in chosen)
-    _say(f"{left} of {len(chosen)} tests to run on {ai}, results in {shown(runs.folder)}")
-    run_all(runs, chosen, signed)
+    runs.meter, runs.stop_at_limit = meter, args.stop_at_limit
+    exact = signed.config.brains[model].model if model in signed.config.brains else model
+    where = "Google's own" if meter else "on this computer" if signed.local else "ChatGPT plan"
+    runs.ai = "a stand-in" if args.scripted else f"{exact}, {where}"
+    done = True
+    for runs.time in range(1, args.times + 1):
+        if args.again:
+            for t in chosen:
+                shutil.rmtree(runs.place(t), ignore_errors=True)
+        left = sum(runs.saved(t) is None for t in chosen)
+        which = f" (time {runs.time} of {args.times})" if args.times > 1 else ""
+        _say(f"{left} of {len(chosen)} tests to run on {ai}{which}, in {shown(runs.folder)}")
+        if not (done := run_all(runs, chosen, signed)):
+            break
     write_score(args.out)
     if meter:
         print(f"\nSpent in all: ${meter.spent:.2f} of ${meter.total:.2f}")
     print(f"\nThe scorecard: {shown(args.out)}/SCORECARD.md")
-    return 0
+    print(f"The evals: {shown(write_evals(runs))}")
+    if not args.scripted:
+        print(f"{write_tools(args.out)}: {shown(args.out)}/TOOLS.md")
+    return 0 if done else 3
 
 
 if __name__ == "__main__":

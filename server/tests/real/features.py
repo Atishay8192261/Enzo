@@ -93,6 +93,7 @@ CONNECTORS = {
     },
 }  # fmt: skip
 
+_NOW = "Dec 29, #479 (gpt-6-luna): worked"
 _R3, _D2 = "Dec 23, 5aaa8f4b: worked", "Dec 2, 0.1.1: worked"
 _BROKE = "Dec 2, 0.1.1: FAILED 10 of 10 (#86), never run again"
 _OPENED = "Dec 2, 0.1.1: opened, clicks failed (#86)"
@@ -128,7 +129,12 @@ PROOF = {
         _OPENED,
         "computer_start computer_look computer_read computer_open_app computer_finish",
     ),
-    "tool:watch": "Dec 2, 0.1.1: made; never seen firing",
+    "tool:load_tools": _R3,
+    "tool:spend_more_today": _NOW,
+    "tool:forget_person": "Dec 26, #415 (gpt-6-luna): worked",
+    "tool:watch": "Dec 29, #472 (gpt-6-luna): looked 8 times; never seen firing",
+    # The two asks passed on Dec 23, and nothing else in Enzo does this.
+    **_each("tool", "Dec 23, faa34fe0: worked", "cancel_scheduled undo_change"),
     "tool:search_notes": "Dec 15: worked",
     **_each("job", _R3, "chat reminder-fires task-runs helper-reports long-chat"),
     "job:workflow-compare-products": _D2,
@@ -144,8 +150,7 @@ NEEDS = {
     "tool:generate_image": "a paid key",
     "tool:generate_video": "a paid key",
     "tool:transcribe_recording": "a paid key",
-    "tool:save_action_items": "a paid key (a transcript comes first)",
-    "tool:browser_sign_in": "a login the person saved",
+    "tool:look_on_github": "`gh` signed in to a GitHub account",
     "job:voice": "a paid key",
     "job:second-provider": "a second provider's key",
     "screen:web-phone": "a real phone",
@@ -156,6 +161,11 @@ NEEDS = {
         "notion", "todoist", "linear", "sentry", "jira", "stripe")},
     **{f"cli:{n}": "a server" for n in ("deploy", "connect")},
 }  # fmt: skip
+
+
+def never() -> list[str]:
+    """The tools with no real AI run on record that this set can run: ``TOOLS.md`` follows them."""
+    return [t for t in tools() if not {f"tool:{t}"} & {*PROOF, *NEEDS}]
 
 
 def tools() -> dict[str, str]:
@@ -216,7 +226,7 @@ def page() -> str:
         "# Everything Enzo has, and its proof with real AI",
         "",
         "Made by `uv run python -m tests.real.features`: change it there. **Before this set** is "
-        "the newest real AI run on record on Dec 23, 2026. **Test** is what `tests.real.all` runs "
+        "the newest real AI run on record on Dec 29, 2026. **Test** is what `tests.real.all` runs "
         "for it now. The results of those runs are in the scorecard, not here.",
         "",
     ]

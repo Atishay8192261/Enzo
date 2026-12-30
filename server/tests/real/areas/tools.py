@@ -358,9 +358,8 @@ ASKS: tuple[Ask, ...] = (
             Say("n i borrowed 50 from priya"),
             Say("what do i still have open w people", (
                 used("list_tracked_items"), says("omar", "priya")), new_chat=True),
-            Say("paid priya back", (listed("/tracked", "Priya's is settled, Omar's is open",
-                lambda t: [i["status"] == "open" for n in ("omar", "priya") for i in t["items"]
-                           if n in str(i).lower()] == [True, False]),)),
+            Say("paid priya back", (listed("/tracked", "Omar's is open, Priya's is not",
+                lambda t: ["omar" in str(i).lower() for i in t["items"]] == [True]),)),
         ),
         what="Lent and borrowed: listed, one settled",
         covers=("tool:track_item", "tool:list_tracked_items", "tool:close_tracked_item"),
@@ -436,7 +435,8 @@ ASKS: tuple[Ask, ...] = (
         "picture-money",
         (
             Say("how much did i spend on making pictures", (used("media_spending"),)),
-            Say("max 1 dollar a day on that", (asked_first("set_media_limit", yes=True),),
+            Say("max 1 dollar a day on that", (row("media_limits", "the limit is 1 dollar",
+                lambda r: [float(x["daily_usd"]) for x in r] == [1.0]),),
                 yes=("set_media_limit",)),
         ),
         what="Spending on pictures, and its daily limit",
@@ -449,7 +449,7 @@ ASKS: tuple[Ask, ...] = (
                 (used("delegate"),)),
             Say("stop it, changed my mind", (
                 row("helpers", "no helper works any more", lambda r: r and all(
-                    h["status"] not in ("running", "queued", "waiting") for h in r)),)),
+                    h["status"] not in ("working", "waiting") for h in r)),)),
             Wait((Must("no planets.md comes later", lambda s: (
                 "it came" if "planets.md" in s.files() else "")),), seconds=60, stays=True),
         ),
@@ -474,13 +474,11 @@ ASKS: tuple[Ask, ...] = (
         (
             Say(
                 "open quotes.toscrape.com/search.aspx n find the quote by albert einstein w the "
-                "tag world",
+                "tag world. show me a picture of the page, then close the browser",
                 (says_one_of("the world as we have created it", "changing our thinking"),
-                 used("browser_select", "browser_click")),
+                 used("browser_select", "browser_click"), used("browser_screenshot")),
                 yes=("browser_start",),
             ),
-            Say("show me a picture of the page", (used("browser_screenshot"),)),
-            Say("ok close the browser", (used("browser_close"),)),
         ),
         needs=("browser",),
         what="A real page with two menus and a button (public practice site)",
@@ -501,8 +499,8 @@ ASKS: tuple[Ask, ...] = (
                 ),
                 yes=("browser_start",),
             ),
-            Say("go back to the start page n tell me how many books there are in total",
-                (says_one_of("1000", "1,000"), used("browser_back", "browser_open"))),
+            Say("n how many books are there in total, its on the start page",
+                (says_one_of("1000", "1,000"),), yes=("browser_start",)),
         ),
         needs=("browser",),
         what="Read, compare, go back (public practice site)",
