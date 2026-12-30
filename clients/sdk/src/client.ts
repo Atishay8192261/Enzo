@@ -368,6 +368,14 @@ export interface GoalList {
   file: string | null;
 }
 
+/** The daily spending limit for models; null: no limit. */
+export interface DailyLimit {
+  daily_usd: number | null;
+  /** Today's, with what the user allowed on a card. */
+  today_usd: number | null;
+  spent_usd: number;
+}
+
 /** A way to make images or videos with one of the user's accounts (ADR 0045). */
 export interface MediaMaker {
   name: string;
@@ -875,6 +883,8 @@ export interface ConnectorSignInStatus {
   message: string | null;
   /** Once connected (a new server): its tools, for the user to confirm the reads. */
   preview: ConnectorPreview | null;
+  /** The connector, when it was added at once: a service Enzo offers (ADR 0120). */
+  added?: Connector | null;
 }
 
 /** One of a server's tools, as the user is shown it. */
@@ -1435,6 +1445,8 @@ export interface ProviderConnection {
   sign_in_app?: "enzo" | "yours" | "configured" | null;
   /** GitHub, through Enzo's own app: where the user chooses the repositories Enzo may use. */
   repositories_url?: string | null;
+  /** GitHub: signing in opens GitHub's page and comes back to Enzo, with no code to type. */
+  one_click?: boolean;
 }
 
 /** A Sign in with ChatGPT attempt: open `url` in the browser, then poll by `login_id`. */
@@ -1482,9 +1494,14 @@ export interface TavilySignInStatus {
   message: string | null;
 }
 
-/** A GitHub browser sign-in attempt (device flow): show `user_code` and `verification_url`, then poll by `login_id`. */
+/**
+ * A GitHub sign-in attempt: open `url` in the browser. Without one, GitHub can't come back to this
+ * Enzo: show `user_code` and `verification_url` instead. Then poll by `login_id`.
+ */
 export interface GitHubSignInStart {
   login_id: string;
+  /** One click: a local address on the gateway that forwards to GitHub's page. */
+  url?: string | null;
   verification_url: string;
   user_code: string;
   interval: number;
@@ -1492,9 +1509,10 @@ export interface GitHubSignInStart {
 }
 
 export interface GitHubSignInStatus {
+  /** Still "pending" with an `install_url`: signed in, and choosing repositories in the browser. */
   status: "pending" | "connected" | "failed";
   message: string | null;
-  /** Connected, but no repository chosen yet: GitHub's page where the user picks them. */
+  /** Signed in, but no repository chosen yet: GitHub's page where the user picks them. */
   install_url?: string | null;
 }
 
@@ -2153,9 +2171,19 @@ export class GatewayClient {
     return this.#json("POST", `/connectors/${enc(name)}/check`) as Promise<Connector>;
   }
 
-  /** Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. */
-  startConnectorSignIn(spec: ConnectorSpec): Promise<ConnectorSignInStart> {
-    return this.#json("POST", "/connectors/sign-in", spec) as Promise<ConnectorSignInStart>;
+  /**
+   * Start signing in to a server that is not saved yet (ADR 0098); poll `connectorSignIn`. `add`:
+   * Connect was pressed for a service Enzo offers, so it is added once signed in (ADR 0120).
+   */
+  startConnectorSignIn(
+    spec: ConnectorSpec,
+    { add = false }: { add?: boolean } = {},
+  ): Promise<ConnectorSignInStart> {
+    return this.#json(
+      "POST",
+      "/connectors/sign-in",
+      add ? { ...spec, add } : spec,
+    ) as Promise<ConnectorSignInStart>;
   }
 
   /** Sign in again to a saved server whose sign-in ran out (what `/connectors check` does). */
@@ -2322,9 +2350,14 @@ export class GatewayClient {
     ) as Promise<TavilySignInStatus>;
   }
 
-  /** Start GitHub browser sign-in (device flow): returns a code and link, then poll by `login_id`. */
-  startGitHubSignIn(): Promise<GitHubSignInStart> {
-    return this.#json("POST", "/connections/github/sign-in") as Promise<GitHubSignInStart>;
+  /**
+   * Start Sign in with GitHub, then poll by `login_id`. `browser`: the user's browser runs on the
+   * computer running Enzo, so GitHub can send it back there; otherwise the answer is a code to type.
+   */
+  startGitHubSignIn(browser = false): Promise<GitHubSignInStart> {
+    return this.#json("POST", "/connections/github/sign-in", {
+      browser,
+    }) as Promise<GitHubSignInStart>;
   }
 
   gitHubSignIn(loginId: string): Promise<GitHubSignInStatus> {
@@ -2572,6 +2605,16 @@ export class GatewayClient {
   spending(zone: string, days = 30): Promise<Spending> {
     const q = new URLSearchParams({ zone, days: String(days) });
     return this.#json("GET", `/usage?${q}`) as Promise<Spending>;
+  }
+
+  /** The most Enzo spends on models in a day before it asks (ADR 0125). */
+  dailyLimit(): Promise<DailyLimit> {
+    return this.#json("GET", "/usage/limit") as Promise<DailyLimit>;
+  }
+
+  /** Sets it in US dollars; null turns it off. */
+  setDailyLimit(dailyUsd: number | null): Promise<DailyLimit> {
+    return this.#json("PUT", "/usage/limit", { daily_usd: dailyUsd }) as Promise<DailyLimit>;
   }
 
   /** The user saw the feed up to `until` (the newest item shown): what came later stays new. */

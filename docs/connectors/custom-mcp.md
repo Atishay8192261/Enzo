@@ -40,7 +40,8 @@ copy); once you allow it, Enzo lists the tools and you confirm the reads as usua
 - The sign-in (tokens) lives in the vault entry `connector:<name>`, not in `mcp-servers.json`. Enzo refreshes it by
   itself and keeps the new one.
 - If the server stops accepting it (you revoked Enzo's access, or the refresh is refused), the connector pauses with
-  "sign in again". `/connectors check <name>` (web: **Sign in again**) signs in again.
+  "sign in again". `/connectors check <name>` (web: **Sign in again**) signs in again. A check of one that was only out
+  of reach doesn't ask for a new sign-in.
 - Enzo never opens a browser by itself in the background.
 
 Web: Settings → Connections → Connectors: a name, the address or command, the key if it needs one (or Sign in), then
@@ -55,7 +56,11 @@ nothing but your account there.
   tab, paste the link Enzo shows.
 - Terminal: the name is enough, for example `/connectors add notion`.
 
-You still see its tools and press **Add** before anything is saved. A service already added drops off the web list.
+That is all: once you signed in, it is connected, also when you closed Enzo's window meanwhile (ADR 0120). Enzo then
+says how many tools it has. What the service marks as only reading runs by itself; everything else asks you first. A
+service already added drops off the web list. **Cancel** (Esc in the terminal) ends a sign-in that waits. A service at
+any other address shows its tools first, and you press **Add**.
+
 The addresses are in `clients/chat/src/popular.json`. `scripts/check_sign_ins.py` tries each one as far as it goes
 without an account: it registers Enzo there and opens the sign-in page once. A service goes on the list only after that
 passes.

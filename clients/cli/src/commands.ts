@@ -11,6 +11,7 @@ import {
   commandWords,
   contextLines,
   DEFAULT_NAME,
+  dailyLimitWords,
   dayWords,
   describeCatalog,
   describeChoice,
@@ -60,6 +61,7 @@ import {
   TAVILY_MANUAL,
   type TrashClient,
   toolsWord,
+  typedLimit,
   type WorkflowsClient,
 } from "@enzo/chat";
 import type {
@@ -195,8 +197,8 @@ export interface CommandContext {
   signInWithTavily(): Promise<Reply>;
   /** Ask for the user's own Google client at the hidden prompt, then sign in with it. */
   ownGoogleSetup(): Reply;
-  /** Sign in with GitHub in the browser (device flow). Shows code and link itself. */
-  signInWithGitHub(): Promise<Reply>;
+  /** Sign in with GitHub in the browser. Shows the link itself, or the code to type. */
+  signInWithGitHub(code?: boolean): Promise<Reply>;
   /** Open a picker (Up/Down and Enter) instead of typing the argument. */
   pick(kind: PickerKind): void;
   /** Copy the last reply, or its last code block, to the clipboard. */
@@ -433,6 +435,7 @@ export function trashReply(chats: readonly { title: string | null }[]): Reply {
     ...lines,
     "Bring one back with /trash restore <number>.",
     "Delete one for good with /trash delete <number>, or all of them with /trash empty.",
+    "Deleting for good also removes the helpers and workflow runs that chat started.",
     "What Enzo made from a chat stays (memories, goals, tasks, Library files), as do backups.",
   ].join("\n");
 }
@@ -493,7 +496,15 @@ export const COMMANDS: Record<string, Command> = {
     summary: "your ChatGPT plan, Google, or a key (hidden)",
     args: 1,
     optional: true,
-    also: ["chatgpt new", "google read", "google own", "google enzo", "github token", "tavily key"],
+    also: [
+      "chatgpt new",
+      "google read",
+      "google own",
+      "google enzo",
+      "github code",
+      "github token",
+      "tavily key",
+    ],
     // A key typed on the command line is on screen and may land in history: refuse it.
     tooMany:
       "Never type a key on the command line. Run /login <provider> and paste it at the hidden prompt.",
@@ -515,15 +526,15 @@ export const COMMANDS: Record<string, Command> = {
         return ctx.signInWithGoogle("full");
       }
       const connections = await ctx.client.connections();
-      if (provider === "github" || provider === "github token") {
+      if (provider === "github" || provider === "github code" || provider === "github token") {
         const github = connections.find((c) => c.provider === "github");
         if (!github) {
           return error(
             `Unknown provider: github. Providers: ${connections.map((c) => c.provider).join(", ")}`,
           );
         }
-        if (provider === "github" && github.methods.includes("github")) {
-          return ctx.signInWithGitHub();
+        if (provider !== "github token" && github.methods.includes("github")) {
+          return ctx.signInWithGitHub(provider === "github code");
         }
         ctx.startLogin("github");
         const oauth = github.methods.includes("github")
@@ -1073,10 +1084,20 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "/usage": {
-    usage: "/usage",
-    summary: "what Enzo spent on models: today, this week, by model and chat",
-    args: 0,
-    async run(ctx) {
+    usage: "/usage [limit <dollars>|off]",
+    summary: "what Enzo spent on models, and the daily limit where it pauses and asks",
+    args: 1,
+    optional: true,
+    rest: true,
+    async run(ctx, arg) {
+      const [word, amount, ...extra] = (arg ?? "").split(/\s+/).filter(Boolean);
+      if (word) {
+        const to = word === "limit" && !extra.length ? typedLimit(amount ?? "") : undefined;
+        if (to === undefined)
+          return error("Usage: /usage limit <dollars> (0 to 1000), or /usage limit off");
+        const set = await ctx.client.setDailyLimit?.(to);
+        return set ? dailyLimitWords(set) : error("This Enzo has no daily limit yet.");
+      }
       return spendingReply(await ctx.client.spending(localZone() ?? "UTC"));
     },
   },
@@ -1622,6 +1643,14 @@ export function signInWords(name: string, url: string, tip: string | null = null
 export function finishWords(name: string, url: string): string {
   return `Finish signing in with ${name} in your browser (Esc cancels). If no page opened, go to:\n${url}`;
 }
+
+/** GitHub's own page, and the way on when this computer has no browser that can come back. */
+export function gitHubWords(url: string): string {
+  return `${finishWords("GitHub", url)}\nNo browser on this computer? Press Esc, then: /login github code`;
+}
+
+/** Whether the terminal is on another computer than the user's browser: GitHub can't come back. */
+export const farFromBrowser = (): boolean => Boolean(process.env.SSH_CONNECTION);
 
 /** GitHub's code and link while the user signs in, each on a line of its own. */
 export function codeWords(code: string, url: string): string {

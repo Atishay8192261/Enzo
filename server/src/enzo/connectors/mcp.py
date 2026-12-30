@@ -226,6 +226,9 @@ class McpServer:
     #: Server-side tools that may run without asking (with the server's read-only mark too);
     #: None: every tool it marks read-only. A server the user added is pinned to what they saw.
     reads: frozenset[str] | None = None
+    #: Server-side tools that change something: they always ask (§12.3), also when the server marks
+    #: them as only reading.
+    writes: frozenset[str] = frozenset()
     #: A third party: a read's text is checked for private details like a web search, and every
     #: text a call sends is checked, whatever its field is called (§12.5, ADR 0062).
     check_reads: bool = False
@@ -352,12 +355,12 @@ def _error_words(response: httpx2.Response) -> str:
         else:  # OAuth's form, or a plain one
             found = (body.get(k) for k in ("error_description", "message", "detail", "error"))
             words = next((w for w in found if isinstance(w, str) and w), "")
-    if not words and not _is_page(response):
+    if not words and not is_page(response):
         words = response.text[:300]
     return " ".join(f"{scope_error} {words}".split())[:500]
 
 
-def _is_page(response: httpx2.Response) -> bool:
+def is_page(response: httpx2.Response) -> bool:
     """A web page (a proxy's error page): its code is no words for anyone."""
     kind = response.headers.get("content-type", "").lower()
     return "html" in kind or response.text.lstrip()[:1] == "<"
@@ -420,11 +423,14 @@ class McpConnector:
         clock: Callable[[], float] = time.monotonic,
         ready: Callable[[], Awaitable[None]] | None = None,
         secrets: Sequence[str] | Callable[[], Sequence[str]] = (),
+        changed: Callable[[], None] | None = None,
     ) -> None:
         """``ready`` runs before each use, e.g. to renew a sign-in; it raises ConnectorError.
         ``secrets`` (the server's key, or its sign-in's tokens now: they change) never reach a
-        result, an error or a listing, even if the server repeats them."""
+        result, an error or a listing, even if the server repeats them. ``changed`` hears that a
+        tool Enzo offers is gone from the server: its list is out of date."""
         self.server = server
+        self._changed = changed
         self._connect = connect
         self._given = secrets
         self._clock = clock
@@ -539,10 +545,13 @@ class McpConnector:
         mark = _HTTP_FAILURES.set(seen)
         result: types.CallToolResult | types.InputRequiredResult | None = None
         sent = False
+        reads: bool | None = True
         try:
             async with self._connect() as client:
                 # Raised only after the session closes: inside, it reaches here as a group.
-                if not still_reads or await _marked_read_only(client, name):
+                if still_reads:
+                    reads = await _marked_read_only(client, name)
+                if reads:
                     sent = changes
                     result = await self._send(client, name, arguments, answer)
         except Exception as exc:
@@ -551,6 +560,8 @@ class McpConnector:
             log.info("mcp session closed badly after its answer", extra={"tool": name})
         finally:
             _HTTP_FAILURES.reset(mark)
+        if reads is None:
+            raise self._gone()
         if result is None:
             msg = (
                 f"{self.server.label} no longer marks this tool as only reading, so it was not "
@@ -560,7 +571,19 @@ class McpConnector:
             raise ConnectorError(msg)
         if isinstance(result, types.InputRequiredResult):
             raise self._asks(name, arguments, result)
+        return self._answer(result, seen, name, arguments)
+
+    def _answer(
+        self,
+        result: types.CallToolResult,
+        seen: Sequence[HttpFailure],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> McpResult:
+        """What the server said to a call; its own error is raised."""
         text = _text(result)
+        if result.is_error and _unknown(name, text):
+            raise self._gone()
         if result.is_error:
             stop = self._notice_failure(text, seen)
             msg = f"{self.server.label} said: {text[:500]}"
@@ -576,6 +599,15 @@ class McpConnector:
                 data = _hide_json(data, secrets)
         return McpResult(text=text, data=data)
 
+    def _gone(self) -> ConnectorError:
+        """The server renamed or dropped a tool since it was listed."""
+        label = self.server.label
+        msg = f"{label} no longer has this tool, so nothing was done"
+        if self._changed is None:
+            return ConnectorError(msg)
+        self._changed()
+        return ConnectorError(f"{msg}. Enzo is getting {label}'s new list now")
+
     def _failed(
         self,
         exc: Exception,
@@ -587,6 +619,8 @@ class McpConnector:
     ) -> ConnectorError:
         """No answer to a call, in plain words. ``sent``: a change that may have been done."""
         label = self.server.label
+        if _unknown(name, " ".join([str(leaf(exc)), *(f.text for f in seen)])):
+            return self._gone()
         stop = self._notice_failure(str(exc), seen)
         if seen:
             last = seen[-1]
@@ -699,8 +733,10 @@ class McpConnector:
             log.warning("skipped tool with an unusable name", extra={"tool": remote.name})
             return None
         notes = remote.annotations
-        read_only = bool(notes and notes.read_only_hint) and (
-            self.server.reads is None or remote.name in self.server.reads
+        read_only = (
+            bool(notes and notes.read_only_hint)
+            and remote.name not in self.server.writes
+            and (self.server.reads is None or remote.name in self.server.reads)
         )
         title = (notes.title if notes else None) or remote.title or remote.name.replace("_", " ")
         description = f"{self.server.label}: {remote.description or title}"
@@ -873,8 +909,15 @@ def _hide_json(value: JsonValue, secrets: Sequence[str]) -> JsonValue:
     return value
 
 
-async def _marked_read_only(client: Client, name: str) -> bool:
-    """The server marks this tool read-only now (listed in the same session as the call)."""
+def _unknown(name: str, words: str) -> bool:
+    """The server's words say that it has no tool of this name."""
+    lowered = words.lower()
+    return name.lower() in lowered and any(p in lowered for p in ("unknown tool", "tool not found"))
+
+
+async def _marked_read_only(client: Client, name: str) -> bool | None:
+    """The server marks this tool read-only now (listed in the same session as the call); None:
+    it has no such tool any more."""
     cursor: str | None = None
     while True:
         page = await client.list_tools(cursor=cursor)
@@ -883,7 +926,7 @@ async def _marked_read_only(client: Client, name: str) -> bool:
                 return bool(tool.annotations and tool.annotations.read_only_hint)
         cursor = page.next_cursor
         if not cursor:
-            return False
+            return None
 
 
 def _target(args: dict[str, Any]) -> str:

@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from enzo import __version__, disk
+from enzo import __version__, auto_backup, disk
 from enzo.about import About
 from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
@@ -32,6 +32,8 @@ from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
+from enzo.awake import Awake
+from enzo.boxes.manager import Boxes
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
@@ -45,6 +47,7 @@ from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
 from enzo.connectors.again import KEEPS_TRYING, TryAgain, busy, why_not
 from enzo.connectors.custom import RESERVED, CustomServers
+from enzo.connectors.gh import gh_tools
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
 from enzo.connectors.maps import maps_tools
@@ -143,6 +146,7 @@ from enzo.semantic import LocalEmbedder, Off, SemanticIndex
 from enzo.signin import SignInResume
 from enzo.skills.learn import Coach
 from enzo.skills.user import Playbooks, playbook_tools
+from enzo.spending_limit import SpendingLimit
 from enzo.store.repository import Store
 from enzo.subagents import HelperStore, Subagents, subagent_tools
 from enzo.tools.cards import card_tools
@@ -348,7 +352,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(mcp_sign_in_routes())
     app.include_router(chatgpt_routes(auth, cfg.port))
     app.include_router(google_routes(auth, cfg.port))
-    app.include_router(github_routes(auth))
+    app.include_router(github_routes(auth, cfg.port))
     app.include_router(tavily_routes(auth, cfg.port))
     app.include_router(setup_routes(auth, cfg))
     app.include_router(feed_routes(auth, cfg))
@@ -484,6 +488,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
         discretion=discretion,
         images=images,
         workspace=cfg.workspace_dir,
+        limit=SpendingLimit(store.engine, cfg.config_dir / "spending.json"),
     )
     service.add_notes(memory.name_note)  # what the user is called, with every message
     _surfaces(app, service, store, cfg, images)
@@ -507,11 +512,17 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
+    await app.state.projects.all()  # no program of Enzo's own comes from one (enzo.programs)
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    gone = await Boxes(private=(cfg.config_dir,)).recover()  # commands an Enzo that died left
+    if not gone.sure:
+        log.warning("boxes.unsure", extra={"left": list(gone.unsure)})
     # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
     unsure = await service.recover(await helpers.chats())
     runner.unsure = unsure
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
+    awake = Awake(lambda: bool(service.working()))  # a Mac does not sleep in the middle of a job
+    awake.start()
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
     await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
@@ -532,6 +543,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
             app.state.background.close,  # watches and briefs
             functools.partial(_close_apps, browsers, desktops),
             connectors.close,
+            awake.stop,
             http.aclose,
             web.aclose,
             store.close,
@@ -790,7 +802,9 @@ def _browsers(cfg: Settings, notify: Notify) -> Browsers:
 def _projects(app: FastAPI, store: Store, cfg: Settings) -> Projects:
     """Granted project folders; Enzo's own folders are never one."""
     app.state.projects = projects = Projects(
-        store.engine, own=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir())
+        store.engine,
+        own=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir()),
+        workspace=cfg.workspace_dir,
     )
     return projects
 
@@ -884,15 +898,18 @@ def _background(  # noqa: PLR0913 - what watches and briefs read, and the runner
     runner.add(briefs)
     # Deleted days after their last message, with the images only they held (ADR 0065).
     runner.add(TemporaryChats(store, stored, images=images))
-    return Background(schedule, runner.bus, runner, watcher, briefs), watcher
+    backups = None
+    if auto_backup.enabled() and not cfg.demo:
+        runner.add(backups := auto_backup.AutoBackup(store.engine, notify))
+    return Background(schedule, runner.bus, runner, watcher, briefs, backups), watcher
 
 
 def enable_github(acct: AccountsService, cfg: Settings, http: httpx2.AsyncClient) -> None:
     """Sign in with GitHub, through the user's own OAuth App when they set one, else Enzo's App."""
     if cfg.github_client_id and cfg.github_client_id.strip():
         acct.enable_github(cfg.github_client_id, http)
-    elif (app := shipped.GITHUB_APP) is not None:
-        acct.enable_github(app.client_id, http, app=app)
+    elif (app := shipped.shipped_github(cfg.github_client_secret)) is not None:
+        acct.enable_github(app.client_id, http, app=app, port=cfg.port)
 
 
 def _google_client(cfg: Settings) -> GoogleClient | None:
@@ -987,8 +1004,12 @@ class Connectors:
         else:
             return
         if self._latest[name] == run:  # else a later change (a disconnect) decides
-            self._registry.replace_group(name, loaded)
             problem = None if loaded or name == "google" else self._accounts.problem(name)
+            own_gh = name == "github" and not loaded and failed is None and problem is None
+            if own_gh:
+                # No account connected: the user's own gh, never both (ADR 0132).
+                loaded = gh_tools()
+            self._registry.replace_group(name, loaded, always=own_gh)
             if failed is not None:
                 why, passes = why_not(_LABELS[name], failed)
                 if passes:

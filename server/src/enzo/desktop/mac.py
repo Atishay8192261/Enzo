@@ -23,7 +23,6 @@ import functools
 import io
 import logging
 import os
-import subprocess
 import tempfile
 import threading
 import time
@@ -38,6 +37,7 @@ import psutil
 import Quartz
 from PIL import Image
 
+from enzo import programs
 from enzo.desktop.base import (
     App,
     Button,
@@ -52,6 +52,7 @@ from enzo.desktop.base import (
     app_key,
 )
 from enzo.desktop.mac_windows import window_of
+from enzo.desktop.walk import Element, walk
 
 log = logging.getLogger("enzo.desktop")
 
@@ -155,7 +156,10 @@ _ATTRS = [
     "AXSize",
     "AXChildren",
     "AXTitleUIElement",
+    "AXSelected",
 ]
+#: Holds a menu that shows only while it is open (the element is then selected).
+_FOLDS = {"AXMenuBarItem", "AXMenuItem"}
 
 
 def _ax_value(value: Any) -> Any:
@@ -250,7 +254,7 @@ class MacBackend:
         screen = self.screen()
         with tempfile.TemporaryDirectory(prefix="enzo-shot-") as folder:
             path = Path(folder) / "screen.png"
-            done = subprocess.run(  # noqa: S603 - Apple's own tool, fixed arguments
+            done = programs.run(
                 ["/usr/sbin/screencapture", "-x", "-m", "-t", "png", str(path)],
                 capture_output=True,
                 timeout=15,
@@ -312,7 +316,7 @@ class MacBackend:
                 return
             time.sleep(0.05)
         target = ["-b", app.bundle] if app.bundle else ["-a", app.name]
-        subprocess.run(["/usr/bin/open", *target], capture_output=True, timeout=15, check=False)  # noqa: S603
+        programs.run(["/usr/bin/open", *target], capture_output=True, timeout=15, check=False)
 
     # -- apps that are not running --------------------------------------------------------------
 
@@ -336,7 +340,7 @@ class MacBackend:
         found = self.installed(name)
         if found is None:
             return False
-        done = subprocess.run(  # noqa: S603 - Apple's own tool
+        done = programs.run(
             ["/usr/bin/open", "-a", found], capture_output=True, timeout=15, check=False
         )
         return done.returncode == 0
@@ -357,28 +361,33 @@ class MacBackend:
             return None if _attr(element, "AXRole") is None else Tree(app, "", ())
         focus = _attr(element, "AXFocusedUIElement")
         default = _attr(window, "AXDefaultButton")
-        nodes: list[Node] = []
-        cut = False
 
-        def visit(el: Any, depth: int, path: str) -> None:
-            nonlocal cut
-            if len(nodes) >= limit:
-                cut = True
-                return
+        def read(el: Any, depth: int, path: str) -> Element[Any] | None:
             err, values = AX.AXUIElementCopyMultipleAttributeValues(el, _ATTRS, 0, None)
             if err != AX.kAXErrorSuccess or values is None:
-                return
+                return None
             got = dict(zip(_ATTRS, (_ax_value(v) for v in values), strict=False))
             node = _node(got, el, depth, path, focus, default)
             if node is None:
-                return
-            nodes.append(node)
-            for i, child in enumerate(got.get("AXChildren") or ()):
-                visit(child, depth + 1, f"{path}/{i}")
+                return None
+            role = got.get("AXRole")
+            return Element(
+                node,
+                tuple(got.get("AXChildren") or ()),
+                scrolls=role == "AXScrollArea",
+                folded=role in _FOLDS and not got.get("AXSelected"),
+            )
 
-        visit(window, 0, "")
-        title = nodes[0].name if nodes else ""
-        return Tree(app, title, tuple(nodes), cut)
+        found = walk([window, *self._menus(element)], read, limit)
+        title = found.nodes[0].name if found.nodes else ""
+        return Tree(app, title, found.nodes, found.cut, found.more)
+
+    def _menus(self, app: Any) -> list[Any]:
+        """The app's menus in the menu bar: they belong to the app, not to its window. The first,
+        Apple's, is the computer's own (Sleep, Shut Down): left out."""
+        bar = _attr(app, "AXMenuBar")
+        items: Any = (_attr(bar, "AXChildren") or ()) if bar is not None else ()
+        return list(items)[1:]
 
     # -- input ------------------------------------------------------------------------------
 

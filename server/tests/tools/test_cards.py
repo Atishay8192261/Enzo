@@ -187,3 +187,9 @@ async def test_cards_ride_on_the_turn_s_last_reply_with_words() -> None:
     [(at, cards)] = cards_per_message(history).items()
     assert at == 1
     assert cards[0].title == "Kettles under £40"
+
+
+async def test_a_shown_card_says_that_nothing_was_done_or_asked() -> None:
+    """Real AI drew a card for "open an issue" and said that the approval card was ready."""
+    shown = await ToolRegistry(card_tools()).execute(show("k1", KETTLES))
+    assert "nobody was asked" in json.loads(shown.result.content)["note"]

@@ -60,6 +60,7 @@ from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
     BrowserInUse,
     ComputerInUse,
+    StepSays,
     conversation_var,
     notice_var,
     origin_var,
@@ -85,6 +86,7 @@ from enzo.semantic import SemanticIndex
 from enzo.semantic.tools import where
 from enzo.skills import playbook_run, run_note
 from enzo.skills.user import Playbooks
+from enzo.spending_limit import SpendingLimit
 from enzo.steer import STEER_NOTE, last_turn
 from enzo.store.repository import ApprovalError, ConversationInfo, Recalled, Store
 from enzo.store.schema import ApprovalRow
@@ -100,6 +102,7 @@ from enzo.store.turns import (
     Turns,
 )
 from enzo.today import user_today
+from enzo.tools.addresses import exact, named_in
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
@@ -220,6 +223,7 @@ type ServiceEvent = (
     | TakenBack
     | BrowserInUse
     | ComputerInUse
+    | StepSays
 )
 #: Who wrote a turn's new message: the user, a scheduled task's run (ADR 0022), a helper's brief
 #: (the first message of a helper's own chat), a handoff (helpers' reports, ADR 0028) or the
@@ -344,13 +348,15 @@ class ConversationService:
         people: People | None = None,
         tracked: Tracked | None = None,
         index: SemanticIndex | None = None,
-        max_steps: int = 16,
+        max_steps: int | None = None,
         outputs: OutputStore | None = None,
         hooks: Sequence[TurnHooks] = (),
         discretion: Discretion | None = None,
         images: ImageStore | None = None,
         workspace: Path | None = None,
+        limit: SpendingLimit | None = None,
     ) -> None:
+        self.limit = limit
         self.store = store
         self.router = router
         self.registry = registry
@@ -398,6 +404,9 @@ class ConversationService:
         #: turn ended is written down (a helper's report, a scheduled run's result).
         self._tasks: dict[asyncio.Task[None], uuid.UUID] = {}
         self._stops: dict[uuid.UUID, asyncio.Event] = {}
+        #: Steps running now, by chat, and the chats to stop once their running steps end.
+        self._acting: dict[uuid.UUID, int] = {}
+        self._gentle: set[uuid.UUID] = set()
         #: The words each running turn is saying (ADR 0116).
         self._saying: dict[uuid.UUID, _Said] = {}
         #: Per chat: the id of the turn that runs, which is what a window follows and stops.
@@ -713,13 +722,21 @@ class ConversationService:
             if self._waiting[conversation_id]:
                 self._next(conversation_id)
 
-    def _drop(self, conversation_id: uuid.UUID) -> None:
-        """Nothing is left of what waited here: whoever follows it hears that it is over."""
+    def _drop(self, conversation_id: uuid.UUID, *, but: uuid.UUID | None = None) -> None:
+        """Nothing is left of what waited here: whoever follows it hears that it is over.
+        ``but``: the turn that still runs."""
         for turn, live in list(self._turns.items()):
-            if live.chat == conversation_id:
+            if live.chat == conversation_id and turn != but:
                 live.put(TurnFailed("This chat was deleted."))
                 live.end()
                 del self._turns[turn]
+
+    async def drop_waiting(self, conversation_id: uuid.UUID) -> None:
+        """The chat is about to be deleted: nothing that waits in it starts any more, not even
+        after a restart. What runs goes on (see ``stop_between_steps``)."""
+        await self.line.clear(conversation_id)
+        self._waiting.pop(conversation_id, None)
+        self._drop(conversation_id, but=self._doing.get(conversation_id))
 
     async def deleted(self, chats: Sequence[uuid.UUID]) -> None:
         """These chats are gone for good: nothing goes on in them."""
@@ -930,7 +947,20 @@ class ConversationService:
             other_chats_only=True,
             by_meaning_only=True,
         )
-        return [PastExcerpt(h.text, where(h), h.conversation_id) for h in hits]
+        found = []
+        for h in hits:
+            known = await self._others_wrote(h.text, h.conversation_id)
+            found.append(PastExcerpt(h.text, where(h), h.conversation_id, known))
+        return found
+
+    async def _others_wrote(self, text: str, chat: uuid.UUID | None) -> tuple[str, ...]:
+        """The addresses in an excerpt that needed no yes in the chat it is from (ADR 0104)."""
+        named = [exact(a if "://" in a else f"https://{a}") for a in named_in(text)]
+        if not named or chat is None:
+            return ()
+        history = await self.store.history(chat)
+        outside = self.registry.read_outside_content(history)
+        return tuple(a for a in named if not self.registry.made_up(a, history, outside))
 
     async def _documents(self, text: str) -> list[DocumentHint]:
         """Library documents this message is about, by meaning only, named but never quoted:
@@ -1168,6 +1198,28 @@ class ConversationService:
         stopped = [await hook.stop(conversation_id) for hook in self._hooks]
         return stop is not None or any(stopped)
 
+    def stop_between_steps(self, conversation_id: uuid.UUID) -> bool:
+        """Stop the running turn, but never in the middle of a step: a step that already started
+        (an approved action) finishes, and the turn stops before anything else starts. False:
+        nothing was running."""
+        stop = self._stops.get(conversation_id)
+        if stop is None:
+            return False
+        if self._acting.get(conversation_id):
+            self._gentle.add(conversation_id)
+        else:
+            stop.set()
+        return True
+
+    async def finished(self, conversation_id: uuid.UUID, within: float) -> bool:
+        """Whether nothing goes on in the chat, waiting up to ``within`` seconds: its turn has
+        ended, and how it ended is written down."""
+        tasks = {task for task, chat in self._tasks.items() if chat == conversation_id}
+        if not tasks:
+            return True
+        _, going_on = await asyncio.wait(tasks, timeout=within)
+        return not going_on
+
     async def cancel(self, conversation_id: uuid.UUID) -> None:
         """End a running turn on the spot, saving nothing more (the gateway is shutting down).
         What it saved step by step stays, so it can pick up from there after a restart."""
@@ -1255,12 +1307,28 @@ class ConversationService:
             return TurnPlan()
         return await self.planner.plan(conversation_id, message=message)
 
+    def _acted(self, conversation_id: uuid.UUID, event: object) -> None:
+        """Count the steps running now; a gentle stop waits for the last to finish."""
+        if isinstance(event, ToolStarted):
+            self._acting[conversation_id] = self._acting.get(conversation_id, 0) + 1
+        elif isinstance(event, ToolFinished):
+            left = max(self._acting.get(conversation_id, 0) - 1, 0)
+            self._acting[conversation_id] = left
+            if (
+                not left
+                and conversation_id in self._gentle
+                and (stop := self._stops.get(conversation_id))
+            ):
+                stop.set()
+
     def _release(self, conversation_id: uuid.UUID, task: "asyncio.Task[Any] | None") -> None:
         """The turn is over: the chat is free (a newer turn's entry is never touched)."""
         if task is not None and self._running.get(conversation_id) is task:
             self._running.pop(conversation_id, None)
             self._stops.pop(conversation_id, None)
             self._saying.pop(conversation_id, None)
+            self._acting.pop(conversation_id, None)
+            self._gentle.discard(conversation_id)
             if self._doing.pop(conversation_id, None) is not None:
                 self._changed(conversation_id)
 
@@ -1359,6 +1427,7 @@ class ConversationService:
             checkpoint=checkpoint,
             before_calls=keep,  # if it fails, nothing runs
             steer=steer if steers else None,
+            limit=self.limit,
             granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
@@ -1449,7 +1518,9 @@ class ConversationService:
         )
 
     async def _on_record(self, conversation_id: uuid.UUID, event: AgentEvent) -> None:
-        """A call the user's session rule lets through is on record before it runs (ADR 0049)."""
+        """A call the user's session rule lets through is on record before it runs (ADR 0049).
+        Every event also counts the steps running now (``stop_between_steps``)."""
+        self._acted(conversation_id, event)
         if not isinstance(event, SessionApproved):
             return
         request = event.request

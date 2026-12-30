@@ -308,7 +308,7 @@ async def test_a_crash_after_the_commit_leaves_a_list_the_next_start_finishes(
     images, stored = ImageStore(tmp_path / "images"), tmp_path / "context"
     chat, image = await _trashed_chat(store, images, tmp_path / "images")
     folder = _folder(stored, chat)
-    gone, _loose = await store.erase_trashed(chat)  # committed; the process "stops" here
+    gone, _loose = await store.erase_trashed([chat])  # committed; the process "stops" here
     assert gone == [chat]
     assert {(k, t) for k, t, _n in await _pending(store)} == {
         ("folder", str(chat)),
@@ -554,7 +554,7 @@ async def test_a_picture_named_only_in_what_stays_is_kept(
     }[where]
     async with AsyncSession(store.engine) as session, session.begin():
         session.add(row)
-    erased, loose = await store.erase_trashed(chat)
+    erased, loose = await store.erase_trashed([chat])
     assert erased == [chat]
     assert loose == set()  # held, so not even listed
     await remove_pending(store, stored=None, images=images, now=datetime.now(UTC))
@@ -580,7 +580,7 @@ async def test_a_fresh_picture_is_not_searched_for_on_every_tick(
         return await real(kind, target)
 
     monkeypatch.setattr(store, "removal_still_needed", counted)
-    await store.erase_trashed(chat)
+    await store.erase_trashed([chat])
     now = datetime.now(UTC)
     for minute in range(0, 24 * 60, 30):  # a day of ticks (every 30 minutes here)
         await remove_pending(store, stored=None, images=images, now=now + timedelta(minutes=minute))

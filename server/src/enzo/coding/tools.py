@@ -6,7 +6,7 @@
 - Every change asks with its exact diff on the card (one card per change), pinned to the file as
   it was shown: if the file changed since, nothing is written and Enzo looks again.
 - Every command asks with its exact text (``run_command``'s rules: no secrets in its settings, its
-  own process group, stopped with the turn). Pushing is never done from Enzo in this version.
+  own process group, stopped with the turn). Pushing is ``run_command``'s (ADR 0132 #4).
 - git: status, diff and log run on their own; a commit asks with its message, files and diff.
 - Each change is noted outside the project, so "undo that" can take it back (ADR 0056 #10).
 """
@@ -26,6 +26,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from enzo.boxes.manager import Boxes
 from enzo.coding.git import git, head, is_repo
 from enzo.coding.notes import ProjectNotes, read_notes
 from enzo.coding.projects import Project, ProjectError, Projects, inside, secret_file
@@ -33,6 +34,7 @@ from enzo.coding.search import Hit, find, grep, ripgrep
 from enzo.coding.undo import ProjectChanges
 from enzo.context import turn_var
 from enzo.paths import shown
+from enzo.tools.gh_git import refuse_setup
 from enzo.tools.registry import (
     AlwaysAsks,
     Outgoing,
@@ -44,12 +46,26 @@ from enzo.tools.registry import (
 )
 from enzo.tools.shell import (
     DEFAULT_COMMAND_TIMEOUT_S,
+    HIDDEN,
+    INTERNET,
     MAX_COMMAND_CHARS,
     MAX_COMMAND_TIMEOUT_S,
+    OUTSIDE_SANDBOX,
+    THIS_COMPUTER,
+    WHY_OUTSIDE,
     CommandResult,
+    call_run_command,
+    card_words,
+    check_opens,
     command_rule,
+    how_it_ended,
+    last_way_out,
+    needed,
+    opened,
+    refuse_hidden,
     refuse_private,
     run,
+    space_for,
 )
 
 MAX_READ_BYTES = 5_000_000
@@ -100,7 +116,10 @@ class ProjectOut(BaseModel):
 
 class ProjectList(BaseModel):
     projects: list[ProjectOut]
-    note: str = "Only these folders can be worked in. Ask to grant another one if needed."
+    note: str = (
+        "Only these folders on this computer can be worked in. Ask to grant another one if needed. "
+        "A repository's issues, pull requests and checks are on GitHub, not here: look there."
+    )
 
 
 class FindParams(_Params):
@@ -220,6 +239,13 @@ class CommandParams(_Params):
     )
     folder: str = Field(default=".", max_length=500, description="Folder inside the project.")
     timeout_s: int = Field(default=DEFAULT_COMMAND_TIMEOUT_S * 5, ge=1, le=MAX_COMMAND_TIMEOUT_S)
+    internet: bool = INTERNET
+    this_computer: bool = THIS_COMPUTER
+    hidden: list[str] = HIDDEN
+    outside_sandbox: bool = OUTSIDE_SANDBOX
+    why_outside: str | None = WHY_OUTSIDE
+    opens: SkipJsonSchema[list[str] | None] = None
+    github: SkipJsonSchema[bool] = False
 
 
 class DiffParams(_Params):
@@ -270,6 +296,7 @@ def code_tools(  # noqa: PLR0915 - closures
     for undo, outside the projects. ``private``: folders a command may never name (Enzo's
     settings, where the user's playbooks are; ADR 0050)."""
     rg = ripgrep()
+    boxes = Boxes(private=private)
     #: Per turn, the projects whose notes went with a step already (the latest turns only).
     noted: OrderedDict[str, set[int]] = OrderedDict()
 
@@ -565,36 +592,55 @@ def code_tools(  # noqa: PLR0915 - closures
         project = await projects.find(args.project)
         folder = _folder(project, args.folder)
         refuse_private(args.command, private)
+        refuse_setup(args.command)
         if pushes(args.command):
+            there = f"cd {shlex.quote(str(folder))} && {args.command}"
             msg = (
-                "Enzo does not push from a project; tell the user the commits are ready and "
-                "let them push"
+                "run_in_project does not push. If the user asked for the push, "
+                + call_run_command(there)
             )
             raise ProjectError(msg)
-        return Prepared(args, session=command_rule(args.command, folder))
+        last_way_out(args)
+        args = args.model_copy(update=await needed(args, folder))
+        refuse_hidden(args, folder, project.path, private)
+        opens = opened(args, folder)
+        return Prepared(
+            args.model_copy(update={"opens": opens}),
+            summary=card_words(_where(args), args, folder, project.path, private),
+            session=command_rule(args, folder),
+        )
 
     @tool(
         name="run_in_project",
         description=(
             "Run a shell command in a granted project (tests, a build, a linter) and return "
-            "its output and exit code. The user approves the exact command each time. Never "
-            "for pushing."
+            "its output and exit code. The user approves the exact command each time. To push, "
+            "or open a pull request, use run_command (files toolbox)."
         ),
         requires_approval=True,
         timeout_s=MAX_COMMAND_TIMEOUT_S + 30,
         untrusted_output=True,
         local_output=True,
-        summary=lambda a: f"Run this command in {_where(a)}: {a.command}",
+        summary=lambda a: f"Run this in {_where(a)}: {a.command}",
         activity=lambda a: plain_words(f"Running {a.command.strip().splitlines()[0][:80]}"),
+        ended=how_it_ended,
+        line=boxes.line.place,
         prepare=prepare_command,
         outbound=lambda a: [Outgoing(text=a.command, channel="message")],
     )
     async def run_in_project(args: CommandParams) -> ProjectCommand:
         project = await projects.find(args.project)
         if pushes(args.command):
-            msg = "Enzo does not push from a project"
+            msg = "run_in_project does not push"
             raise ProjectError(msg)
-        ran = await run(args.command, _folder(project, args.folder), args.timeout_s)
+        folder = _folder(project, args.folder)
+        check_opens(args.opens, args, folder)
+        ran = await run(
+            args.command,
+            folder,
+            args.timeout_s,
+            await space_for(args, boxes, folder, project.path),
+        )
         return ProjectCommand(**ran.model_dump(), project_notes=notes_once(project))
 
     # -- git --------------------------------------------------------------------------------

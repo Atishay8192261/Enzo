@@ -18,8 +18,8 @@ from pydantic import SecretStr
 
 from enzo.accounts.chatgpt import PROVIDER as CHATGPT_PROVIDER
 from enzo.accounts.chatgpt import ChatGPTSignIn
+from enzo.accounts.github import HOME_PORT, GitHubApp, GitHubSignIn
 from enzo.accounts.github import PROVIDER as GITHUB_PROVIDER
-from enzo.accounts.github import GitHubApp, GitHubSignIn
 from enzo.accounts.google import PROVIDER as GOOGLE_PROVIDER
 from enzo.accounts.google import ClientSource, GoogleClient, GoogleSignIn, describe_access
 from enzo.accounts.revoke import Revocation
@@ -97,6 +97,8 @@ class ProviderStatus:
     sign_in_app: ClientSource | None = None
     #: Signed in with Enzo's GitHub App: where the user chooses its repositories (ADR 0113).
     repositories_url: str | None = None
+    #: GitHub only: signing in opens GitHub's page and comes back, with no code (ADR 0127).
+    one_click: bool = False
 
 
 #: A saved GitHub sign-in this Enzo cannot use (issue #233): it has no OAuth client ID.
@@ -178,10 +180,15 @@ class AccountsService:
         self._github_configured = configured
 
     def enable_github(
-        self, client_id: str, http: httpx2.AsyncClient, *, app: GitHubApp | None = None
+        self,
+        client_id: str,
+        http: httpx2.AsyncClient,
+        *,
+        app: GitHubApp | None = None,
+        port: int = HOME_PORT,
     ) -> GitHubSignIn | None:
-        """Turn on Sign in with GitHub device flow. None without a vault or client ID.
-        ``app``: Enzo's own GitHub App, when the client ID is its."""
+        """Turn on Sign in with GitHub. None without a vault or client ID. ``app``: Enzo's own
+        GitHub App, when the client ID is its. ``port``: where this gateway answers."""
         cleaned = client_id.strip()
         if not cleaned or GITHUB_PROVIDER not in self._accounts:
             return None
@@ -193,6 +200,7 @@ class AccountsService:
             cleaned,
             http,
             app=app,
+            port=port,
             on_change=lambda: self._changed(GITHUB_PROVIDER),
         )
         return self.github
@@ -282,6 +290,11 @@ class AccountsService:
                     sign_in_app=self._sign_in_app(name),
                     repositories_url=(
                         github_app.install_url if name == GITHUB_PROVIDER and github_app else None
+                    ),
+                    one_click=(
+                        name == GITHUB_PROVIDER
+                        and self.github is not None
+                        and self.github.one_click
                     ),
                 )
             )

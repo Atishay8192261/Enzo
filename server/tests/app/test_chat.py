@@ -1,6 +1,6 @@
 """A first chat, as someone new has it: the real app, gateway and database, and a scripted model."""
 
-from playwright.sync_api import Page
+from playwright.sync_api import Browser, Page, expect
 
 from tests.app import model
 from tests.app.conftest import DESKTOP, PHONE, Enzo, Open
@@ -98,3 +98,50 @@ def test_deleting_a_file_waits_for_a_yes(open_enzo: Open, enzo: Enzo) -> None:
     page.get_by_text("Done with that.").nth(1).wait_for()
     with enzo.http() as http:
         assert http.get("/files/old.md").status_code == 404
+
+
+def test_words_enzo_never_got_are_back_after_the_tab_was_closed(
+    enzo: Enzo, chrome: Browser
+) -> None:
+    """Half-typed, or sent while Enzo could not be reached: nothing a person wrote is lost, and a
+    message goes once. (Its own context: a request that fails is part of it.)"""
+    context = chrome.new_context(viewport=DESKTOP)
+    context.set_default_timeout(10_000)
+    page = context.new_page()
+    with enzo.http() as http:
+        code = http.post("/auth/web-code").raise_for_status().json()["code"]
+    page.goto(f"{enzo.url}/auth/web?code={code}")
+    _new_chat(page)
+    page.get_by_role("textbox", name="Message", exact=True).fill("half a thought")
+    page.wait_for_function("Object.values(localStorage).some((v) => v.includes('half a thought'))")
+
+    def again(page: Page) -> Page:
+        chat = page.evaluate("localStorage.getItem('enzo.conversation')")
+        page.close()
+        page = context.new_page()
+        page.goto(enzo.url)
+        page.get_by_role("button", name="Settings", exact=True).wait_for()
+        assert page.evaluate("localStorage.getItem('enzo.conversation')") == chat
+        return page
+
+    page = again(page)
+    box = page.get_by_role("textbox", name="Message", exact=True)
+    expect(box).to_have_value("half a thought")
+
+    context.route("**/turns", lambda route: route.abort())
+    _send(page, "never got there")
+    expect(box).to_have_value("")
+    page = again(page)
+    box = page.get_by_role("textbox", name="Message", exact=True)
+    expect(box).to_have_value("never got there")
+
+    context.unroute("**/turns")
+    _send(page, "never got there")
+    _reply(page, "You said: never got there")
+    page = again(page)
+    expect(page.get_by_role("textbox", name="Message", exact=True)).to_have_value("")
+    page.get_by_role("button", name="Projects", exact=True).click()
+    page.locator(".projects-page .room").filter(has_text="never got there").first.click()
+    _reply(page, "You said: never got there")
+    assert page.locator(".items .bubble-row.right").count() == 1
+    context.close()

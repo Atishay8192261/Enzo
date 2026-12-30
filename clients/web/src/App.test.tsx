@@ -35,6 +35,7 @@ import {
   type GatewayClient,
   GatewayError,
   type GatewayEvent,
+  GatewayUnreachableError,
   type Idea,
   type ImportRow,
   type PersonaEdit,
@@ -51,6 +52,7 @@ import type { HomeBoardClient } from "./HomeBoard.tsx";
 import type { PreviewClient } from "./PanelPreview.tsx";
 import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
+import { fakeTab, signInFake } from "./signIn.testing.ts";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
 
@@ -155,7 +157,7 @@ type Client = ChatClient &
     | "endWebSession"
     | "endOtherWebSessions"
   > &
-  Partial<Pick<GatewayClient, "setup" | "name">>;
+  Partial<Pick<GatewayClient, "setup" | "name" | "image">>;
 
 /** An idea as the gateway sends it (ADR 0059). */
 const IDEA: Idea = {
@@ -1275,6 +1277,7 @@ describe("App", () => {
     ];
     render(<App client={fakeClient({ brains, connections })} />);
     await walk.openSettings("Accounts");
+    fireEvent.click(await screen.findByRole("button", { name: "Connect xAI" }));
     fireEvent.change(await screen.findByLabelText("xai API key"), {
       target: { value: "fake-xai-000000000000" },
     });
@@ -1461,7 +1464,7 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
-  it("tells web users to open Settings, not to type /login (#25)", async () => {
+  it("gives web users a button to connect a model, not /login to type (#25)", async () => {
     const client = fakeClient({
       send: () =>
         events({
@@ -1484,7 +1487,8 @@ describe("App", () => {
     expect(screen.queryByText(/\/login/)).toBeNull();
     expect(screen.getByText("no charge")).toBeDefined();
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Use another account or an API key" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
@@ -1575,7 +1579,8 @@ describe("App", () => {
     expect(await screen.findByText("Hi, I'm Enzo.")).toBeDefined();
     expect(screen.getByText(/First I need a model account/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "What's in the news today?" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Connect a model account" }));
+    expect(screen.getByRole("button", { name: "Continue with ChatGPT" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Use another account or an API key" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toBeDefined();
   });
 
@@ -1597,6 +1602,26 @@ describe("App", () => {
     expect(finishSetup).toHaveBeenCalled();
     expect(await screen.findByRole("button", { name: "What's in the news today?" })).toBeDefined();
     expect(screen.queryByText("Hi, I'm Enzo.")).toBeNull();
+  });
+
+  it("signs in to Google from the welcome, then stops asking (ADR 0130)", async () => {
+    const { tab, open } = fakeTab();
+    const signIn = signInFake();
+    let step: "google" | null = "google";
+    const home = vi.fn(async () => ({
+      ...walk.EMPTY_HOME,
+      setup: step && { step, text: "Connect Google.", connect: [] },
+    }));
+    render(<App client={fakeClient({ home, ...signIn })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in to Google" }));
+    await screen.findByText(/Finish signing in with Google in the new tab/);
+    expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/google/1");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+    step = null;
+    signIn.finish();
+    // The welcome is over, without a reload.
+    await screen.findByRole("button", { name: "What's in the news today?" }, { timeout: 4000 });
+    open.mockRestore();
   });
 
   it("turns Send into Stop while Enzo writes, and keeps what arrived (#46)", async () => {
@@ -3225,5 +3250,219 @@ describe("the top of the screen as the page scrolls under it", () => {
     expect(px(band, /transparent (\d+)px/)).toBeLessThanOrEqual(px(page, /padding: (\d+)px/));
     // Solid behind Search, the capsule and Settings (16px down, 44px tall).
     expect(px(band, /#000 (\d+)px/)).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe("an unsent draft survives a reload (case A7)", () => {
+  const attach = (files: File[]) =>
+    fireEvent.change(screen.getByLabelText("Image or document file"), { target: { files } });
+  const typeAndAttach = async () => {
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(input, { target: { value: "half a thought about Friday's dinner" } });
+    attach([
+      new File(["png"], "menu.png", { type: "image/png" }),
+      new File(["%PDF"], "plan.pdf", { type: "application/pdf" }),
+    ]);
+    const images = await screen.findByRole("list", { name: "Images to send" });
+    const docs = await screen.findByRole("list", { name: "Documents to send" });
+    await waitFor(() => {
+      expect(images.querySelector(".uploading")).toBeNull();
+      expect(docs.querySelector(".uploading")).toBeNull();
+    });
+  };
+  const uploadDocument = vi.fn(async (_data: unknown, o: { name: string }) => ({
+    path: `Documents/${o.name}`,
+    name: o.name,
+    location: `~/Enzo/Documents/${o.name}`,
+    bytes: 4,
+    media_type: "application/pdf",
+  }));
+
+  it("comes back with its words, picture and document", async () => {
+    URL.createObjectURL ??= () => "blob:x";
+    URL.revokeObjectURL ??= () => {};
+    localStorage.setItem("enzo.conversation", "c1");
+    render(<App client={fakeClient({ uploadDocument })} />);
+    await typeAndAttach();
+    cleanup(); // the tab closes (or reloads)
+    const image = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+    render(<App client={fakeClient({ uploadDocument, image })} />);
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe("half a thought about Friday's dinner"));
+    const images = screen.getByRole("list", { name: "Images to send" });
+    expect(within(images).getByRole("button", { name: "Remove menu.png" })).toBeTruthy();
+    // Its preview is read back from the gateway, which kept the picture when it was attached.
+    await waitFor(() => expect(image).toHaveBeenCalledWith("img_0123456789abcdef"));
+    await waitFor(() => expect(within(images).getByRole("img", { name: "menu.png" })).toBeTruthy());
+    const docs = screen.getByRole("list", { name: "Documents to send" });
+    expect(within(docs).getByText(/plan\.pdf/)).toBeTruthy();
+  });
+
+  const answered: GatewayClient["send"] = (_chat, _text, _context, _signal, opened) => {
+    opened?.(); // Enzo has it
+    return events(
+      { type: "text", text: "Noted" },
+      {
+        type: "done",
+        stop: "final_answer",
+        text: "Noted",
+        steps: 1,
+        cost_usd: null,
+        brain: null,
+        model: null,
+        failure: null,
+        plan: false,
+        usage: NO_USAGE,
+      },
+    );
+  };
+
+  it("is forgotten once Enzo has the message, and a removed picture stays removed", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    render(<App client={fakeClient({ uploadDocument })} />);
+    await typeAndAttach();
+    fireEvent.click(screen.getByRole("button", { name: "Remove menu.png" }));
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe("half a thought about Friday's dinner"));
+    expect(screen.queryByRole("list", { name: "Images to send" })).toBeNull();
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument, send: answered })} />);
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).not.toBe(""),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Noted");
+    await waitFor(() => expect(localStorage.getItem("enzo.draft.c1")).toBeNull());
+    expect(localStorage.getItem("enzo.unsent.c1")).toBeNull();
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const again = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    expect(again.value).toBe("");
+    expect(screen.queryByRole("list", { name: "Documents to send" })).toBeNull();
+  });
+
+  it("comes back if Enzo was down when it was sent", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const down = () => {
+      throw new GatewayUnreachableError("http://127.0.0.1:8787");
+    };
+    render(<App client={fakeClient({ uploadDocument, send: down })} />);
+    await typeAndAttach();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const input = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe(""));
+    cleanup(); // reloaded while Enzo is still down
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const back = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(back.value).toBe("half a thought about Friday's dinner"));
+    expect(screen.getByRole("button", { name: "Remove menu.png" })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Documents to send" })).getByText(/plan\.pdf/));
+    // Kept once, as the draft: another reload doesn't double it.
+    await waitFor(() => expect(localStorage.getItem("enzo.unsent.c1")).toBeNull());
+    cleanup();
+    render(<App client={fakeClient({ uploadDocument })} />);
+    const again = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(again.value).toBe("half a thought about Friday's dinner"));
+  });
+
+  it("is not put back when Enzo had it after all", async () => {
+    localStorage.setItem("enzo.conversation", "c1");
+    const m = (id: string, text: string) => ({
+      id,
+      sent: text,
+      text,
+      chosen: [],
+      images: [],
+      docs: [],
+    });
+    localStorage.setItem(
+      "enzo.unsent.c1",
+      JSON.stringify([m("m1", "in the chat"), m("m2", "in the line"), m("m3", "never got there")]),
+    );
+    const found = await fakeClient().conversation("c1");
+    const line = {
+      id: "m2",
+      text: "in the line",
+      images: [],
+      since: "2026-12-24T00:00:00Z",
+      later: false,
+    };
+    render(
+      <App
+        client={fakeClient({
+          conversation: async () => ({ ...found, waiting: [line] }),
+          messages: async (): Promise<StoredMessage[]> => [
+            { role: "user", parts: [{ type: "text", text: "in the chat" }] },
+            { role: "assistant", parts: [{ type: "text", text: "Yes." }] },
+          ],
+        })}
+      />,
+    );
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+    await waitFor(() => expect(input.value).toBe("never got there"));
+    await waitFor(() => expect(localStorage.getItem("enzo.unsent.c1")).toBeNull());
+  });
+
+  it("goes when this browser is signed out", async () => {
+    const kept = JSON.stringify({ text: "words", chosen: [], images: [], docs: [] });
+    localStorage.setItem("enzo.draft.c1", kept);
+    localStorage.setItem(
+      "enzo.unsent.c1",
+      JSON.stringify([{ ...JSON.parse(kept), id: "m1", sent: "words" }]),
+    );
+    const refused = new GatewayError("/brains failed: HTTP 401: missing or wrong token", 401);
+    render(<App client={fakeClient({ brains: () => Promise.reject(refused) })} />);
+    await screen.findByText(/Open Enzo from your terminal/);
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("enzo."))).not.toContain(
+      "enzo.draft.c1",
+    );
+    expect(localStorage.getItem("enzo.unsent.c1")).toBeNull();
+  });
+
+  it("is never kept for a temporary chat", async () => {
+    const createConversation = vi.fn(
+      async (_kind?: string, _b?: unknown, _c?: unknown, t?: boolean) => ({
+        ...CONVERSATION,
+        id: t ? "t1" : "c1",
+        temporary: t ?? false,
+      }),
+    );
+    render(<App client={fakeClient({ createConversation })} />);
+    await screen.findByRole("region", { name: "Welcome" });
+    await walk.startTemporary();
+    await screen.findByText(/Temporary chat: Enzo won't remember it/);
+    const input = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    fireEvent.change(input, { target: { value: "a secret plan" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("enzo.draft."))).toEqual([]);
+  });
+
+  it("goes when its chat is gone for good, and stays while the chat is in the trash", async () => {
+    const kept = JSON.stringify({ text: "words", chosen: [], images: [], docs: [] });
+    localStorage.setItem("enzo.draft.gone", kept);
+    localStorage.setItem("enzo.draft.binned", kept);
+    localStorage.setItem("enzo.draft.c1", kept);
+    const conversation = vi.fn(async (id: string) => {
+      if (id === "c1") return CONVERSATION;
+      throw new GatewayError(`HTTP 404: no chat ${id}`, 404);
+    });
+    const trashedConversations = vi.fn(async () => [
+      {
+        id: "binned",
+        title: null,
+        brain: null,
+        created_at: "2026-12-20T10:00:00Z",
+        last_active: "2026-12-20T10:00:00Z",
+        messages: 1,
+        pinned: false,
+        trashed_at: "2026-12-21T10:00:00Z",
+      },
+    ]);
+    render(<App client={fakeClient({ conversation, trashedConversations })} />);
+    await waitFor(() => expect(localStorage.getItem("enzo.draft.gone")).toBeNull());
+    expect(localStorage.getItem("enzo.draft.binned")).toBe(kept);
+    expect(localStorage.getItem("enzo.draft.c1")).not.toBeNull();
   });
 });

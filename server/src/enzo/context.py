@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Literal
 
 conversation_var: ContextVar[str | None] = ContextVar("enzo_conversation", default=None)
 turn_var: ContextVar[str | None] = ContextVar("enzo_turn", default=None)
@@ -31,7 +32,9 @@ brain_var: ContextVar[str | None] = ContextVar("enzo_brain", default=None)
 approved_var: ContextVar[bool | None] = ContextVar("enzo_approved", default=None)
 #: Set while a chat's step runs: the chat read outside content (ADR 0104), so work it hands on
 #: (a helper's brief) carries that mark.
-outside_var: ContextVar[bool] = ContextVar("enzo_outside", default=False)
+outside_var: ContextVar[Literal["remote", "local"] | None] = ContextVar(
+    "enzo_outside", default=None
+)
 
 
 def current_conversation() -> uuid.UUID | None:
@@ -53,7 +56,15 @@ class ComputerInUse:
     app: str | None
 
 
-type Notice = BrowserInUse | ComputerInUse
+@dataclass(frozen=True, slots=True)
+class StepSays:
+    """A running step's line in the chat now reads ``label`` (it waits in line, ADR 0118)."""
+
+    call_id: str
+    label: str
+
+
+type Notice = BrowserInUse | ComputerInUse | StepSays
 
 #: Sends a live notice to the chat whose run this is, beside the turn's own events (the "Enzo is
 #: using your browser" sign). Set per run by the conversation service; None outside a run.

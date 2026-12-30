@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.goals.store import Closed, Goal, GoalRefusedError, Goals
 from enzo.today import user_today
+from enzo.tools.addresses import named_in_all
 from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
@@ -175,6 +176,10 @@ def _after_progress(g: Goal) -> str:
     )
 
 
+def _said(p: ProgressParams) -> list[str]:
+    return [w for w in (*p.add_steps, p.evidence, p.source) if w]
+
+
 def goal_tools(goals: Goals) -> list[Tool]:  # type: ignore[type-arg]
     def creating(p: CreateParams) -> str:
         return f"Tracking a goal: {plain_words(p.title, ACTIVITY_CHARS)}"
@@ -219,6 +224,10 @@ def goal_tools(goals: Goals) -> list[Tool]:  # type: ignore[type-arg]
             "done, close it with close_goal."
         ),
         activity=recording,
+        summary=lambda p: f"Note on goal #{p.goal}: “{'; '.join(_said(p))}”",
+        # A record comes with every later message, so an address Enzo made up asks before it is
+        # kept (ADR 0104).
+        address=lambda p: named_in_all(p.model_dump(mode="json")),
     )
     async def record_goal_progress(p: ProgressParams) -> GoalOut:
         try:

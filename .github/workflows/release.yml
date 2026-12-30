@@ -253,6 +253,11 @@ jobs:
           ENZO_GOOGLE_CLIENT_ID: ${{ secrets.ENZO_GOOGLE_CLIENT_ID }}
           ENZO_GOOGLE_CLIENT_SECRET: ${{ secrets.ENZO_GOOGLE_CLIENT_SECRET }}
         run: python3 .github/release/pin_sign_in.py
+      - name: Check the GitHub App's client secret with GitHub, and put it in the package (or stop)
+        if: github.ref_type == 'tag'
+        env:
+          ENZO_GITHUB_CLIENT_SECRET: ${{ secrets.ENZO_GITHUB_CLIENT_SECRET }}
+        run: python3 .github/release/pin_github_secret.py
       - name: Build
         working-directory: server
         run: uv build --out-dir ../dist/python

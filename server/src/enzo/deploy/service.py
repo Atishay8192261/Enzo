@@ -32,7 +32,7 @@ from typing import Literal, Protocol
 
 import httpx2
 
-from enzo import __version__, launcher, logs
+from enzo import __version__, launcher, logs, programs
 from enzo.accounts.vault import VaultUnavailableError, create_key_file, read_key_file
 from enzo.config import Settings
 from enzo.paths import data_dir, private_dir, state_dir
@@ -112,9 +112,7 @@ class Manager(Protocol):
 def run(
     argv: list[str], *, env: dict[str, str] | None = None, timeout: float = 60
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed service-manager commands
-        argv, capture_output=True, text=True, timeout=timeout, check=False, env=env
-    )
+    return programs.run(argv, capture_output=True, text=True, timeout=timeout, check=False, env=env)
 
 
 def _home() -> Path:
@@ -210,7 +208,7 @@ class Systemd:
     def problem(self) -> str | None:
         # systemctl can be installed where systemd did not start the machine (WSL without
         # systemd, a container): then no user manager will ever answer, however one logs in.
-        if shutil.which("systemctl") is None or not SYSTEMD_BOOTED.is_dir():
+        if programs.find("systemctl") is None or not SYSTEMD_BOOTED.is_dir():
             return (
                 "This machine doesn't run systemd, which Enzo needs to stay on (most Linux "
                 "distributions do: Ubuntu, Debian, Fedora…). On WSL, turn it on: add "
@@ -265,7 +263,7 @@ class Systemd:
         if self.linger():
             return True, None
         run(["loginctl", "enable-linger", self.user])
-        if not self.linger() and shutil.which("sudo"):
+        if not self.linger() and programs.find("sudo"):
             # Only without a password prompt (-n): Enzo never asks for or handles a password.
             run(["sudo", "-n", "loginctl", "enable-linger", self.user])
         if self.linger():
@@ -327,7 +325,7 @@ class Launchd:
         self.target = f"{self.domain}/{LABEL}"
 
     def problem(self) -> str | None:
-        if shutil.which("launchctl") is None:
+        if programs.find("launchctl") is None:
             return "launchctl is missing on this Mac."
         if run(["launchctl", "print", self.domain]).returncode != 0:
             return (
@@ -630,7 +628,7 @@ def this_enzo() -> Path:
     """The `enzo` command this process runs as: what the service starts."""
     exe = Path(os.path.abspath(sys.argv[0]))
     if exe.name != "enzo" or not os.access(exe, os.X_OK):
-        found = shutil.which("enzo")
+        found = programs.find("enzo")
         if found is None:
             msg = "Can't find the enzo command to run as a service: run ~/.local/bin/enzo service"
             raise ServiceError(msg)

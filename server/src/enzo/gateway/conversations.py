@@ -51,11 +51,12 @@ from enzo.browser.held import login_card
 from enzo.browser.session import Browsers
 from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
-from enzo.context import BrowserInUse, ComputerInUse
+from enzo.context import BrowserInUse, ComputerInUse, StepSays
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.steer import joined
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.store.turns import MAX_WAITING, LineFullError, NotTheSameMessageError
+from enzo.subagents import Subagents
 from enzo.tools.focus import focused
 from enzo.tools.registry import GENERIC_ACTIVITY, ToolRegistry
 from enzo.tools.unstored import sources_of, sources_of_turn
@@ -563,14 +564,16 @@ def _trash(router: APIRouter) -> None:
         ]
 
     @router.delete("/trash", response_model=ErasedOut)
-    async def empty_trash(s: ServiceDep) -> ErasedOut:
+    async def empty_trash(request: Request, s: ServiceDep) -> ErasedOut:
         """Delete every chat in the trash for good. It can't be undone: the apps ask first."""
-        return ErasedOut(chats=len(await _erase(s, None)))
+        return ErasedOut(chats=len(await _erase(s, request, None)))
 
     @router.delete("/trash/{conversation_id}", response_model=ErasedOut)
-    async def delete_forever(conversation_id: uuid.UUID, s: ServiceDep) -> ErasedOut:
+    async def delete_forever(
+        conversation_id: uuid.UUID, request: Request, s: ServiceDep
+    ) -> ErasedOut:
         """Delete one chat in the trash for good. It can't be undone: the apps ask first."""
-        if not await _erase(s, conversation_id):
+        if not await _erase(s, request, conversation_id):
             raise HTTPException(404, "this chat is not in the trash")
         return ErasedOut(chats=1)
 
@@ -582,16 +585,59 @@ def _trash(router: APIRouter) -> None:
             raise HTTPException(409, "this chat is not in the trash")
 
 
-async def _erase(s: ConversationService, conversation_id: uuid.UUID | None) -> list[uuid.UUID]:
-    """Chats in the trash, deleted for good with what they kept on disk (see Store.erase_trashed).
-    Memories, people, goals and the files in the user's Enzo folder stay."""
-    gone, _loose = await s.store.erase_trashed(conversation_id)
-    await s.deleted(gone)
+#: How long a delete waits for a helper to finish a step it already began (an approved action).
+FINISHING_S = 20.0
+
+
+async def _erase(
+    s: ConversationService, request: Request, conversation_id: uuid.UUID | None
+) -> list[uuid.UUID]:
+    """Chats in the trash, deleted for good with what they kept on disk and the work only they
+    started (see Store.erase_trashed). Memories, people, goals and the files in the user's Enzo
+    folder stay. Helpers and workflow runs still at work stop first, each after the step it is
+    in: nothing is cut off in the middle of an approved action. That can take a while, so only
+    the chats in the trash now go, and only if they are still there. Returns those (not the
+    helpers' own)."""
+    chats = await s.store.trashed_ids(conversation_id)
+    await _stop_owned(s, request, chats)
+    erased, _loose = await s.store.erase_trashed(chats)
+    await s.deleted(erased)  # what waited there went with it, in the helpers' chats too
+    gone = [chat for chat in erased if chat in set(chats)]
     stored = s.outputs.root if s.outputs is not None else None
     await remove_pending(s.store, stored=stored, images=s.images, now=datetime.now(UTC))
     if gone:
         log.info("trash.erased", extra={"chats": len(gone)})
     return gone
+
+
+async def _stop_owned(s: ConversationService, request: Request, chats: list[uuid.UUID]) -> None:
+    """Stop ``chats`` and what only they started, and wait for any step their helpers are in to
+    finish. A helper may have asked another meanwhile, so it looks again until nothing new is at
+    work."""
+    flows = getattr(request.app.state, "workflows", None)
+    helpers = s.planner if isinstance(s.planner, Subagents) else None
+    for _ in range(3):
+        owned = await s.store.owned_work(chats)
+        for chat in (*chats, *owned.chats):  # first: a turn that ends starts what waits behind it
+            await s.drop_waiting(chat)
+            s.stop_between_steps(chat)  # also one just taken from the line, not begun yet
+        # Also a helper an earlier try stopped: it is closed, but its last step may still run.
+        busy = [chat for chat in owned.chats if not await s.finished(chat, 0)]
+        if not owned.open_helpers and not owned.open_runs and not busy:
+            return
+        if flows is not None and owned.open_runs:
+            await flows.stop_for_delete(owned.open_runs)
+        if helpers is not None:
+            await helpers.stop_for_delete(owned.open_helpers)
+        for chat in owned.chats:
+            if not await s.finished(chat, FINISHING_S):
+                log.info("trash.waiting", extra={"chats": len(busy)})
+                raise HTTPException(
+                    409,
+                    "A helper this chat started is still finishing a step it was allowed to "
+                    "take. It has stopped and starts nothing new. Try again in a minute.",
+                )
+    raise HTTPException(409, "Work this chat started keeps starting more. Try again in a minute.")
 
 
 def _main_chat(router: APIRouter) -> None:
@@ -950,6 +996,9 @@ def _sse(  # noqa: PLR0911 - one return per event kind
         case BrowserInUse(site=site):
             # "Enzo is using your browser: <site>"; null when the browser closed (ADR 0027).
             return ServerSentEvent(event="browser", data={"site": site})
+        case StepSays(call_id=call_id, label=label):
+            # A running step's words changed: it waits in line, or its turn came (ADR 0118).
+            return ServerSentEvent(event="tool_label", data={"id": call_id, "label": label})
         case ComputerInUse(app=app):
             # "Enzo is using your computer: <app>"; null when it stopped (ADR 0035).
             return ServerSentEvent(event="computer", data={"app": app})

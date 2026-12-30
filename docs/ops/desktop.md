@@ -38,6 +38,8 @@ display and how many apps share their elements.
    2.0) and `sent` at most 1280 wide; there is no `desktop.no_window` line. If a click still
    fails, that line lists the point and every window's owner, frame (points) and kind
    (app/system/overlay): paste it into #86.
+   Then "In TextEdit, make the text upper case from the Edit menu": the menu, Transformations and the item are
+   each clicked by name. With more than 400 notes, the note's own text is still read.
 5. Mail (or Messages): "Write to <your own address> saying hi, and send it". The click on Send
    (or Cmd+Shift+D, or Enter in the message box) shows a card with what the window holds; nothing
    is sent until you say yes.

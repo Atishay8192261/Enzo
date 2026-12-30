@@ -251,16 +251,18 @@ class Router:
         affinity: str | None = None,
         quiet: bool = False,
         vision: bool = False,
+        provider: str | None = None,
     ) -> RoutePlan:
         """Choose a primary and one fallback. ``override`` is a brain or a tier the user picked;
         ``affinity`` (the conversation id) keeps a conversation with one provider. ``quiet``: a
         look ahead (e.g. at the budget) that sends nothing, so it is not logged as a route.
-        ``vision``: the prompt has an image, so only brains that can see are chosen."""
+        ``vision``: the prompt has an image, so only brains that can see are chosen.
+        ``provider``: only this one's brains, with no fallback to another's."""
         brains = self._config.brains
         if override is not None and override not in brains and override not in TIERS:
             msg = f"unknown brain or tier {override!r}"
             raise KeyError(msg)
-        order = self._providers(affinity)
+        order = [p for p in self._providers(affinity) if provider in (None, p)]
         if override in brains:
             chosen = brains[override]
             if vision and not self._config.sees(override):
@@ -276,7 +278,8 @@ class Router:
             )
         else:
             tier: Tier = override if override in TIERS else self._config.tier_of(task)
-            candidates = self._candidates(tier, order, vision=vision)
+            first = self._config.routing.made_for.get(task, ()) if override is None else ()
+            candidates = self._candidates(tier, order, vision=vision, first=first)
             if not candidates:
                 if vision and self._candidates(tier, order):
                     raise CantSeeImagesError(self._cant_see(None))
@@ -314,11 +317,16 @@ class Router:
         return names[shift:] + names[:shift]
 
     def _candidates(
-        self, tier: Tier, providers: Sequence[str], *, vision: bool = False
+        self,
+        tier: Tier,
+        providers: Sequence[str],
+        *,
+        vision: bool = False,
+        first: Sequence[str] = (),
     ) -> list[tuple[str, Tier]]:
         """Per provider: its recommended brain of the nearest tier it has. Same or stronger tiers
         come first, in provider order; a weaker brain only when no provider has one (§1.3.4).
-        ``vision``: only brains that can see images."""
+        ``vision``: only brains that can see images. ``first``: brains made for the task."""
         out: list[tuple[str, Tier]] = []
         for provider in providers:
             own = [
@@ -330,11 +338,29 @@ class Router:
             ]
             for want in _NEAREST[tier]:
                 fits = [n for n, c in own if c.tier == want]
-                picks = [n for n in fits if self._config.brains[n].recommended] or fits
+                picks = (
+                    [n for n in first if n in fits]
+                    or [n for n in fits if self._config.brains[n].recommended]
+                    or fits
+                )
                 if picks:
                     out.append((picks[0], want))
                     break
         return sorted(out, key=lambda c: TIERS.index(c[1]) < TIERS.index(tier))  # stable
+
+    def stronger(self, override: str, affinity: str | None) -> tuple[str, str] | None:
+        """The brain a user's pick means now, and its provider's next stronger one that their
+        account has; None when there is none."""
+        try:
+            now = self.plan("streaming", override=override, affinity=affinity, quiet=True).primary
+        except (BrainError, KeyError):
+            return None
+        chosen = self._config.brains[now]
+        for tier in TIERS[TIERS.index(chosen.tier) + 1 :]:
+            for name, got in self._candidates(tier, [chosen.provider_name]):
+                if got == tier:
+                    return now, name
+        return None
 
     def can_see(
         self,
@@ -421,11 +447,15 @@ class Router:
         budget_tokens: int | None = None,
         fallback: bool = True,
         label: str | None = None,
+        provider: str | None = None,
     ) -> AsyncIterator[TextDelta | RoutedDone]:
         """``fallback=False``: this brain only, e.g. a summary that must stay with the
-        conversation's provider. ``label``: the task as the ledger records it ("compact")."""
+        conversation's provider. ``label``: the task as the ledger records it ("compact").
+        ``provider``: as in ``plan``."""
         vision = any(m.images for m in messages)
-        plan = self.plan(task, override=override, affinity=affinity, vision=vision)
+        plan = self.plan(
+            task, override=override, affinity=affinity, vision=vision, provider=provider
+        )
         attempts: list[CallRecord] = []
         candidates = [plan.primary] + ([plan.fallback] if plan.fallback and fallback else [])
         for number, name in enumerate(candidates, start=1):

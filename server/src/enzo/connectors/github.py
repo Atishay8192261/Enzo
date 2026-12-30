@@ -26,6 +26,7 @@ from mcp import Client
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from enzo import __version__
+from enzo.accounts.revoke import REQUEST_TIMEOUT
 from enzo.brain.errors import (
     AuthError,
     BrainError,
@@ -93,6 +94,23 @@ ALLOWED = frozenset(
         "get_job_logs",
         "list_releases",
         "list_tags",
+    }
+)
+
+
+#: What changes something always asks, whatever GitHub marks it as.
+WRITES = frozenset(
+    {
+        "create_branch",
+        "create_or_update_file",
+        "push_files",
+        "create_repository",
+        "issue_write",
+        "add_issue_comment",
+        "create_pull_request",
+        "update_pull_request",
+        "merge_pull_request",
+        "add_reply_to_pull_request_comment",
     }
 )
 
@@ -205,6 +223,7 @@ def github_server(install_url: str | None = None) -> McpServer:
         name="github",
         label="GitHub",
         allow=ALLOWED - {"create_repository"} if install_url else ALLOWED,
+        writes=WRITES,
         prepare={"merge_pull_request": pin_merge},
         explain=partial(explain_app_refusal, install_url) if install_url else explain_refusal,
     )
@@ -251,7 +270,7 @@ async def github_tools(
         except RateLimitError as exc:
             raise ConnectorError(str(exc), stop="rate_limited", status=429, temporary=True) from exc
         except BrainError as exc:
-            msg = f"could not reach GitHub to renew the sign-in ({exc.kind}); nothing was done"
+            msg = f"{str(exc).rstrip('.')}. Nothing was done."  # Enzo's own words
             raise ConnectorError(msg, temporary=True) from exc
 
     auth = Bearer(require_token)
@@ -308,6 +327,28 @@ async def app_installed(token: str, http_client: httpx2.AsyncClient) -> bool | N
         return None
     total = body.get("total_count") if isinstance(body, dict) else None
     return total > 0 if isinstance(total, int) else None
+
+
+async def end_app_access(
+    http_client: httpx2.AsyncClient, app: tuple[str, str], token: str
+) -> httpx2.Response:
+    """GitHub's "Delete an app authorization" (docs.github.com/en/rest/apps/oauth-applications, read
+    2026-12-24), signed with the app's client ID and secret: every token the app has for this
+    user ends, on any computer. 204 is success."""
+    return await http_client.request(
+        "DELETE",
+        f"{REST}/applications/{app[0]}/grant",
+        json={"access_token": token},
+        auth=app,
+        headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION},
+        timeout=REQUEST_TIMEOUT,
+    )
+
+
+async def token_refused(http_client: httpx2.AsyncClient, token: str) -> bool:
+    """Whether GitHub says a token no longer works: a 401. A 403 can be a limit instead."""
+    response = await _request(http_client, token, "GET", "/user")
+    return response.status_code == httpx2.codes.UNAUTHORIZED
 
 
 async def check_github_token(

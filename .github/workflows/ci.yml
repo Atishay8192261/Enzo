@@ -71,7 +71,10 @@ jobs:
           cache-dependency-glob: server/uv.lock
       - run: uv sync --locked
       # How a command is started and stopped differs on a Mac; nothing here needs a database.
-      - run: uv run pytest tests/tools/test_shell.py
+      # One that hangs says which test it was, and where every thread stood.
+      - run: uv run pytest tests/boxes tests/tools/test_shell.py -v -o faulthandler_timeout=60 -o faulthandler_exit_on_timeout=true
+      # What holds a Mac awake is a macOS command.
+      - run: uv run pytest tests/test_awake.py -v
       # The Postgres Enzo ships runs on people's Macs, not only on Linux.
       - run: uv run pytest tests/test_bundled_db.py -v
 

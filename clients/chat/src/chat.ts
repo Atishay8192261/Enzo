@@ -2,6 +2,7 @@ import type {
   AgentEvent,
   Brain,
   Card,
+  Connector,
   ConnectorPreview,
   ConnectorSignInStart,
   ContextUse,
@@ -19,7 +20,7 @@ import type {
   WaitingMessage,
   WorkflowNotice,
 } from "@enzo/sdk";
-import { reasonOf } from "./present.ts";
+import { connectedWords, reasonOf } from "./present.ts";
 import { type WaitOptions, waitForSignIn } from "./signIn.ts";
 import { usedWords } from "./used.ts";
 
@@ -147,7 +148,13 @@ export interface ConnectorSignInOptions extends WaitOptions {
 }
 
 export type ConnectorSignInResult =
-  | { ok: true; loginId: string; preview: ConnectorPreview | null }
+  | {
+      ok: true;
+      loginId: string;
+      preview: ConnectorPreview | null;
+      /** Added already: a service Enzo offers (ADR 0120). `text` says what it can do. */
+      added?: { connector: Connector; text: string };
+    }
   | { ok: false; text: string; cancelled?: true };
 
 /**
@@ -177,7 +184,13 @@ export async function signInToConnector(
       options,
     );
     if (!waited.ok) return waited;
-    return { ok: true, loginId: login_id, preview: waited.attempt.preview };
+    const { preview, added, message } = waited.attempt;
+    return {
+      ok: true,
+      loginId: login_id,
+      preview,
+      ...(added ? { added: { connector: added, text: connectedWords(added, message) } } : {}),
+    };
   } catch (e: unknown) {
     return { ok: false, text: reasonOf(e) };
   }
@@ -923,6 +936,12 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       });
       return { ...state, items, draft: "", working: state.working + 1 };
     }
+    case "tool_label": {
+      const items = state.items.map((i) =>
+        i.role === "step" && i.callId === event.id ? { ...i, text: event.label } : i,
+      );
+      return { ...state, items };
+    }
     case "tool_finished": {
       const status = stepStatus(event.status);
       const index = state.items.findIndex((i) => i.role === "step" && i.callId === event.id);
@@ -939,7 +958,9 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         return { ...state, items: [...state.items, step] };
       }
       const items = [...state.items];
-      items[index] = { ...(items[index] as ChatItem), status, ms: event.latency_ms };
+      // Its last words count: a command may add how it ended (ADR 0118).
+      const text = event.label;
+      items[index] = { ...(items[index] as ChatItem), text, status, ms: event.latency_ms };
       return { ...state, items, working: Math.max(0, state.working - 1) };
     }
     case "approval_needed": {

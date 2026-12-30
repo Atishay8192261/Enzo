@@ -23,6 +23,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from enzo import programs
 from enzo.paths import shown
 from enzo.store.schema import ProjectRow
 
@@ -102,8 +103,18 @@ def _within(path: Path, base: Path | str) -> bool:
     return p == b or p.startswith(f"{b}/") or b == ""
 
 
-def check_folder(raw: str, *, own: Sequence[Path] = (), home: Path | None = None) -> Path:
-    """The real folder ``raw`` names, if Enzo may be granted it; else a ``ProjectError``."""
+_OWN = "Enzo keeps its own files there (your memory, settings and chats)"
+
+
+def check_folder(
+    raw: str,
+    *,
+    own: Sequence[Path] = (),
+    workspace: Path | None = None,
+    home: Path | None = None,
+) -> Path:
+    """The real folder ``raw`` names, if Enzo may be granted it; else a ``ProjectError``.
+    ``workspace``: the Enzo folder, one of ``own``, where the file tools work without a grant."""
     if "\x00" in raw or not raw.strip():
         msg = "that is not a folder path"
         raise ProjectError(msg)
@@ -117,6 +128,12 @@ def check_folder(raw: str, *, own: Sequence[Path] = (), home: Path | None = None
         msg = f"{shown(folder)} is not a folder on this computer"
         raise ProjectError(msg)
     why = _never(folder, home, own)
+    if why == _OWN and workspace and _within(folder, workspace.expanduser().resolve()):
+        msg = (
+            f"{shown(folder)} needs no grant: it is in the Enzo folder, where Enzo already works. "
+            "Its files toolbox reads and changes files there, and runs commands"
+        )
+        raise ProjectError(msg)
     if why is not None:
         msg = f"Enzo does not work in {shown(folder)}: {why}"
         raise ProjectError(msg)
@@ -138,7 +155,7 @@ def _never(folder: Path, home: Path, own: Sequence[Path]) -> str | None:  # noqa
     for mine in own:
         real = mine.expanduser().resolve()
         if _within(folder, real) or _within(real, folder):
-            return "Enzo keeps its own files there (your memory, settings and chats)"
+            return _OWN
     return None
 
 
@@ -181,15 +198,19 @@ def secret_file(path: str) -> bool:
 class Projects:
     """The granted folders, kept in the database."""
 
-    def __init__(self, engine: AsyncEngine, *, own: Sequence[Path] = ()) -> None:
+    def __init__(
+        self, engine: AsyncEngine, *, own: Sequence[Path] = (), workspace: Path | None = None
+    ) -> None:
         self._session = async_sessionmaker(engine, expire_on_commit=False)
         self.own = tuple(own)
+        self.workspace = workspace
 
     def check(self, raw: str) -> Path:
-        return check_folder(raw, own=self.own)
+        return check_folder(raw, own=self.own, workspace=self.workspace)
 
     async def grant(self, raw: str) -> Project:
         folder = self.check(raw)
+        programs.works_in(folder)
         async with self._session() as s:
             found = await s.scalar(select(ProjectRow).where(ProjectRow.path == str(folder)))
             if found is not None:
@@ -209,7 +230,10 @@ class Projects:
     async def all(self) -> list[Project]:
         async with self._session() as s:
             rows = await s.scalars(select(ProjectRow).order_by(ProjectRow.id))
-            return [_project(r) for r in rows]
+            projects = [_project(r) for r in rows]
+        for project in projects:
+            programs.works_in(project.path)
+        return projects
 
     async def find(self, which: str) -> Project:
         """A granted project by its number, name or folder path."""

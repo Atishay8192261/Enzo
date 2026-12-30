@@ -96,7 +96,7 @@ describe("/connectors --sign-in (ADR 0098)", () => {
 
   it("opens the link, shows the tools after the sign-in, and adds with the attempt's id", async () => {
     const spec = { name: "notes", url: "https://notes.example/mcp", sign_in: true };
-    const startConnectorSignIn = mock(async (_spec: ConnectorSpec) => ({
+    const startConnectorSignIn = mock(async (_spec: ConnectorSpec, _how?: { add?: boolean }) => ({
       login_id: "l1",
       url: "http://127.0.0.1:8787/auth/mcp/l1",
     }));
@@ -117,7 +117,7 @@ describe("/connectors --sign-in (ADR 0098)", () => {
     await enter(s, "/connectors add notes https://notes.example/mcp --sign-in");
     const shown = await until(s, "Add this connector?");
     expect(opened).toEqual(["http://127.0.0.1:8787/auth/mcp/l1"]);
-    expect(startConnectorSignIn).toHaveBeenCalledWith(spec);
+    expect(startConnectorSignIn).toHaveBeenCalledWith(spec, { add: false });
     expect(connectorSignIn).toHaveBeenCalledWith("l1");
     expect(checkConnector).not.toHaveBeenCalled(); // no key to try: the sign-in listed them
     expect(shown).toContain("Notes offers 2 tools: 1 only reads, 1 changes things");
@@ -126,6 +126,24 @@ describe("/connectors --sign-in (ADR 0098)", () => {
     await press(s, "RETURN");
     await until(s, "Added Notes: 2 tools.");
     expect(addConnector).toHaveBeenCalledWith({ ...spec, login_id: "l1" }, null, ["search_notes"]);
+  });
+
+  it("adds a service Enzo offers once signed in, with nothing more to answer (ADR 0120)", async () => {
+    const startConnectorSignIn = mock(async () => ({ login_id: "l1", url: "http://x/auth" }));
+    const connectorSignIn = mock(async (_id: string) => ({
+      status: "connected" as const,
+      message: null,
+      preview: null,
+      added: working({ name: "notion", label: "Notion", has_key: false, sign_in: true }),
+    }));
+    await using s = await screen(fakeClient({ startConnectorSignIn, connectorSignIn }));
+    await enter(s, "/connectors add notion");
+    const shown = await until(s, "Connected Notion: 2 tools.");
+    expect(shown).not.toContain("Add this connector?");
+    expect(startConnectorSignIn).toHaveBeenCalledWith(
+      { name: "notion", url: "https://mcp.notion.com/mcp", sign_in: true },
+      { add: true },
+    );
   });
 
   it("says why a sign-in did not finish, and adds nothing", async () => {

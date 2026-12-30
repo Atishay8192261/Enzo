@@ -7,10 +7,10 @@ the chat and on any open app.
 
 import asyncio
 import logging
-import shutil
 import sys
 from collections.abc import Awaitable, Callable
 
+from enzo import programs
 from enzo.tools.registry import plain_words
 
 log = logging.getLogger("enzo.schedule")
@@ -50,10 +50,10 @@ _SCRIPT = [
 def command(title: str, body: str, platform: str | None = None) -> list[str] | None:
     """The command that shows the notification here, or None when there is none."""
     title, body = plain_words(title, 60), plain_words(body, 200)  # no escape codes, one line
-    if (platform or sys.platform) == "darwin" and shutil.which("osascript"):
+    if (platform or sys.platform) == "darwin" and programs.find("osascript"):
         script = [arg for line in _SCRIPT for arg in ("-e", line)]
         return ["osascript", *script, title, body]
-    if shutil.which("notify-send"):
+    if programs.find("notify-send"):
         return ["notify-send", "--app-name=Enzo", title, body]
     return None
 
@@ -63,7 +63,7 @@ async def desktop(title: str, body: str) -> bool:
     if argv is None:
         return False
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await programs.start(
             *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
         )
         async with asyncio.timeout(5):

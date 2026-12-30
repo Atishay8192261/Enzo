@@ -484,7 +484,7 @@ def killed_with_psql_running(args, **options):
 if event == "psql is running":
     real = backup._load
     def load(*args):
-        backup.subprocess.run = killed_with_psql_running
+        backup.programs.run = killed_with_psql_running
         real(*args)
     backup._load = load
 else:

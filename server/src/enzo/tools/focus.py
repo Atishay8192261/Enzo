@@ -32,7 +32,7 @@ LOAD_TOOLS = "load_tools"
 #: What each toolbox is for, in the catalog the brain reads. A connector's toolbox is its group.
 TOOLBOXES: dict[str, str] = {
     "files": "Files in the user's Enzo folder: list, read, create, edit and delete them, undo "
-    "Enzo's last change to one; run a command there",
+    "Enzo's last change to one; run a command there (git and gh too)",
     "documents": "Documents: read PDFs, Word files, decks and others; make a Word (.docx) or PDF "
     "document from headings, text, lists, tables and images, change one Enzo made, or turn a "
     "Markdown file into one; make or change a PowerPoint deck (.pptx) from slides; make sheets "
@@ -126,10 +126,14 @@ NOT_CONNECTED = {
 
 
 def load_tool(
-    catalog: Mapping[str, Sequence[str]], unusable: Mapping[str, str] | None = None
+    catalog: Mapping[str, Sequence[str]],
+    unusable: Mapping[str, str] | None = None,
+    ready: Mapping[str, Sequence[str]] | None = None,
 ) -> Tool[LoadParams, Loaded]:
     """The ``load_tools`` tool over ``catalog`` (toolbox → its tools' names, in order).
-    ``unusable``: connectors whose account is saved but cannot be used now, and why (#233)."""
+    ``unusable``: connectors whose account is saved but cannot be used now, and why (#233).
+    ``ready``: groups offered already, without loading: asking for one says so."""
+    known = {**(ready or {}), **catalog}
     why = {b: r for b, r in (unusable or {}).items() if b not in catalog}
     lines = [
         f"- {box}: {TOOLBOXES.get(box, f'{box} tools')} ({', '.join(names)})"
@@ -138,7 +142,7 @@ def load_tool(
     lines += [
         f"- {box}: {TOOLBOXES[box]} ({how})"
         for box, how in NOT_CONNECTED.items()
-        if box not in catalog and box not in why
+        if box not in known and box not in why
     ]
     description = (
         "Load more of Enzo's tools. Only the core ones are offered at first; the rest come in "
@@ -154,7 +158,7 @@ def load_tool(
 
     @tool(name=LOAD_TOOLS, description=description, activity=loading, reads=True)
     async def load_tools(p: LoadParams) -> Loaded:
-        unknown = list(dict.fromkeys(b for b in p.toolboxes if b not in catalog))
+        unknown = list(dict.fromkeys(b for b in p.toolboxes if b not in known))
         if unknown:
             said = [why.get(b) or NOT_CONNECTED.get(b) for b in unknown]
             rest = [b for b, s in zip(unknown, said, strict=True) if s is None]
@@ -164,7 +168,7 @@ def load_tool(
                 )
             raise ValueError(" ".join(s for s in said if s))
         boxes = list(dict.fromkeys(p.toolboxes))
-        return Loaded(loaded=boxes, tools=[n for b in boxes for n in catalog[b]])
+        return Loaded(loaded=boxes, tools=[n for b in boxes for n in known[b]])
 
     return replace(load_tools, keep_whole=True)
 
@@ -198,7 +202,11 @@ def focused(registry: ToolRegistry, loaded: Sequence[str]) -> ToolRegistry:
         return registry
     tools = registry.all()
     offered = [t for t in tools if t.toolbox is None and t.name != LOAD_TOOLS]
-    offered.append(load_tool(boxes, registry.unusable))
+    ready: dict[str, list[str]] = {}
+    for t in offered:
+        if t.group is not None:
+            ready.setdefault(t.group, []).append(t.name)
+    offered.append(load_tool(boxes, registry.unusable, ready))
     chosen = [b for b in dict.fromkeys(loaded) if b in boxes]
     offered += [t for b in chosen for t in tools if t.toolbox == b]
     return registry.offering(offered)

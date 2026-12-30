@@ -80,7 +80,15 @@ async def test_sign_in_endpoints_require_auth(tmp_path: Path) -> None:
         started = await c.post("/connections/github/sign-in", headers=auth_headers)
         assert started.status_code == 200
         body = started.json()
-        assert set(body) == {"login_id", "verification_url", "user_code", "interval", "expires_in"}
+        assert set(body) == {
+            "login_id",
+            "url",
+            "verification_url",
+            "user_code",
+            "interval",
+            "expires_in",
+        }
+        assert body["url"] is None  # the app did not ask for the browser: a code to type
         assert "device_code" not in started.text
 
 

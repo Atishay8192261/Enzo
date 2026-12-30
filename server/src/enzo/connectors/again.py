@@ -53,6 +53,11 @@ class TryAgain:
         self._waiting: dict[str, asyncio.Task[None]] = {}
         self._tries: dict[str, int] = {}
 
+    def now(self, name: str) -> None:
+        """Its tools changed at the service: list them again, once this step is over."""
+        if name not in self._waiting:
+            self._waiting[name] = asyncio.get_running_loop().create_task(self._after(name, 0))
+
     def later(self, name: str, *, busy: bool = False) -> None:
         tries = self._tries.get(name, 0)
         self._tries[name] = tries + 1
