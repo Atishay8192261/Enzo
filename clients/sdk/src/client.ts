@@ -145,6 +145,9 @@ export interface Remembered {
   source: string;
   /** The user asked Enzo not to bring it up unasked (ADR 0094). */
   quiet: boolean;
+  /** Why it comes with every message, whatever it is about (ADR 0121): an allergy, what they eat,
+   * their language, how to answer. Null: only when a message is about it; absent: older gateways. */
+  always?: "safety" | "diet" | "self" | "manner" | null;
 }
 
 export interface MemoryList {
@@ -1878,6 +1881,11 @@ export class GatewayClient {
     return this.#json("PUT", `/memory/${id}/quiet`, { quiet }) as Promise<Remembered>;
   }
 
+  /** A memory that comes with every message, or only when one is about it: the user's own action. */
+  setMemoryAlways(id: number, always: boolean): Promise<Remembered> {
+    return this.#json("PUT", `/memory/${id}/always`, { always }) as Promise<Remembered>;
+  }
+
   /** The memory that says what the user is called, or null when they haven't said. */
   async name(): Promise<Remembered | null> {
     const { memory } = (await this.#json("GET", "/memory/name")) as { memory: Remembered | null };
@@ -2021,8 +2029,9 @@ export class GatewayClient {
   }
 
   /** Stop the reply being written in this conversation (#46). False: none was running. */
-  async stop(id: string): Promise<boolean> {
-    const out = (await this.#json("POST", `/conversations/${enc(id)}/stop`)) as {
+  async stop(id: string, { replyOnly = false } = {}): Promise<boolean> {
+    const body = replyOnly ? { reply_only: true } : undefined;
+    const out = (await this.#json("POST", `/conversations/${enc(id)}/stop`, body)) as {
       stopping: boolean;
     };
     return out.stopping;

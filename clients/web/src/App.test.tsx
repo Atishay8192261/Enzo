@@ -283,6 +283,7 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     memories: vi.fn(async () => ({ memories: [], file: null })),
     forgetMemory: vi.fn(),
     setMemoryQuiet: vi.fn(),
+    setMemoryAlways: vi.fn(),
     readImport: vi.fn(async () => []),
     saveImport: vi.fn(async () => ({ memories: 0, people: 0, skipped: [] })),
     playbook: vi.fn(),
@@ -1890,7 +1891,7 @@ describe("a message sent while Enzo works, and playbooks as commands (ADR 0060)"
     expect(screen.queryByText(/Waiting to send/)).toBeNull();
     await typeAndEnter("shorter please!");
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    expect(stop).toHaveBeenCalledWith("c1");
+    expect(stop).toHaveBeenCalledWith("c1", { replyOnly: true }); // helpers go on
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1]?.[1]).toBe("shorter please!");
   });

@@ -42,6 +42,9 @@ from enzo.connectors.mcp import (
     McpConnector,
     McpServer,
     http_transport,
+    may_be_done,
+    never_sent,
+    unreachable,
 )
 from enzo.tools.registry import Outgoing, Prepared, Tool, tool
 
@@ -580,7 +583,8 @@ async def _json(
     try:
         response = await _request(http, key, method, path, body)
     except httpx2.HTTPError as exc:
-        msg = f"could not reach GitHub ({type(exc).__name__})"
+        lost = method != "GET" and not never_sent(exc)
+        msg = unreachable("GitHub", exc, lost=lost) or "could not reach GitHub"
         raise ConnectorError(msg) from exc
     if response.status_code == 204:
         return {}
@@ -601,6 +605,8 @@ async def _json(
         raise ConnectorError(msg)
     if response.status_code >= 400:
         msg = f"GitHub answered HTTP {response.status_code} for {method} {path}"
+        if method != "GET" and response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
+            msg = may_be_done("GitHub", msg)
         raise ConnectorError(msg)
     data = response.json()
     return data if isinstance(data, dict) else {"items": data}
