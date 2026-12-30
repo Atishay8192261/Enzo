@@ -1277,6 +1277,7 @@ describe("App", () => {
     ];
     render(<App client={fakeClient({ brains, connections })} />);
     await walk.openSettings("Accounts");
+    fireEvent.click(await screen.findByRole("button", { name: "Connect xAI" }));
     fireEvent.change(await screen.findByLabelText("xai API key"), {
       target: { value: "fake-xai-000000000000" },
     });
