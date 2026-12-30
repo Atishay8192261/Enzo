@@ -30,6 +30,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from textwrap import shorten
 from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -389,12 +390,12 @@ def command_rule(asked: Asked, folder: Path) -> SessionRule | AlwaysAsks:
         return AlwaysAsks("reads hidden files")
     if why := risk(text):
         return AlwaysAsks(why)
-    first = text.splitlines()[0][:120] if text else ""
+    first = shorten(text, 60, placeholder=" …")  # the card has just shown all of it
     pins = "".join(f"\n{p}:{_digest(p)}" for p in _named_files(text, folder))
     network = _network(asked)
     return SessionRule(
         key=f"command\n{folder}\n{text}{pins}" + (f"\n{network}" if network else ""),
-        words=f"{first} in {shown(folder)}{network}",
+        words=f"{first} in {shown(folder)}{network.replace(_SENDS, '')}",
     )
 
 
@@ -514,6 +515,7 @@ def card_words(
 
 
 _ALL = "it can reach your whole computer"
+_SENDS = " (it could send files out)"
 
 
 def _listed(paths: Sequence[Path]) -> str:
@@ -528,7 +530,7 @@ def _network(asked: Asked) -> str:
     if not (asked.internet or (asked.this_computer and not MAC)):
         return ", with access to programs on this computer" if local else ""
     also = " and programs on this computer" if local else ""
-    return f", with internet (it could send files out){also}"
+    return f", with internet{_SENDS}{also}"
 
 
 #: Commands that failed in the sandbox though neither a path nor the internet would help, per

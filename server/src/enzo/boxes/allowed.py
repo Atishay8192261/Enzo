@@ -169,7 +169,7 @@ GIT, GH = _table(_GIT), _table(_GH)
 _HEADER = re.compile(r"(accept|x-github-api-version):[^\r\n]*", re.IGNORECASE)
 _NAME = r"(?!\.+(?:git)?(?:/|$))[\w.-]+"
 _ONE_REPO = re.compile(
-    rf"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:)?{_NAME}/{_NAME}/?", re.ASCII
+    rf"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:)?(?:{_NAME}/)?{_NAME}/?", re.ASCII
 )
 _ON_GITHUB = re.compile(
     rf"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:){_NAME}/{_NAME}/?", re.ASCII
