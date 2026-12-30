@@ -114,9 +114,9 @@ def attach(
 
 
 def release(state: Path, port: int | None = None, *, say: Callable[[str], None] = print) -> None:
-    """This app is closing. If it was the last, stop the gateway the launcher started, unless
-    reminders are still to come: then it stays on in the background to deliver them, and stops
-    itself once none are left (spec §9.2)."""
+    """This app is closing. If it was the last, stop the gateway the launcher started, unless it
+    still works on something or reminders are to come: then it stays on in the background, and
+    stops itself once nothing is left (spec §9.2)."""
     with _locked(state):
         (state / "clients" / str(os.getpid())).unlink(missing_ok=True)
         if _open_clients(state):
@@ -128,7 +128,8 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
         waiting = upcoming(port, headers) if port is not None else None
         watches = watching(port, headers) if port is not None else 0
         held = quiet_held(port, headers) if port is not None else None
-        if waiting or watches or held:
+        jobs = working(port, headers) if port is not None else 0
+        if waiting or watches or held or jobs:
             (state / BACKGROUND).touch()
             parts = []
             if waiting:
@@ -144,10 +145,10 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
                     else f"{count} quiet-hours updates (until {held[1]})"
                 )
             soonest = f" (next: {waiting[1]})" if waiting else ""
-            say(
-                f"Enzo stays on in the background for your {' and '.join(parts)}{soonest}. "
-                "`enzo stop` turns it off."
-            )
+            why = [f"for your {' and '.join(parts)}{soonest}"] if parts else []
+            if jobs:
+                why.insert(0, "to finish 1 running job" if jobs == 1 else f"to finish {jobs} jobs")
+            say(f"Enzo stays on in the background {', and '.join(why)}. `enzo stop` turns it off.")
             return
         _stop(state, pid)
 
@@ -181,6 +182,19 @@ def watching(port: int, headers: dict[str, str] | None = None) -> int:
         items = reply.json()["watches"] if reply.status_code == httpx2.codes.OK else []
         return sum(1 for w in items if w.get("status") == "on")
     except (httpx2.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return 0
+
+
+def working(port: int, headers: dict[str, str] | None = None) -> int:
+    """How many jobs run at the gateway on ``port`` right now (replies, helpers, workflow steps,
+    scheduled runs). One too busy to answer in time is working on something."""
+    try:
+        reply = httpx2.get(f"{url_for(port)}/working", headers=headers, timeout=3.0)
+        jobs = reply.json()["jobs"] if reply.status_code == httpx2.codes.OK else 0
+        return jobs if isinstance(jobs, int) else 0
+    except httpx2.ReadTimeout:
+        return 1
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
         return 0
 
 

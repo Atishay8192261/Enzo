@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from enzo.agent.service import ConversationService
-from enzo.brain import Message, RateLimitError, ToolCall
+from enzo.brain import Message, RateLimitError, ToolCall, ToolResult
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.router import Router
 from enzo.context import job_var
@@ -177,6 +177,53 @@ def plan(**args: object) -> ToolCall:
         **args,
     }
     return ToolCall(id="p1", name="schedule_task", arguments_json=json.dumps(body))
+
+
+@pytest.mark.parametrize(
+    ("wrong", "why"),
+    [({"repeat": "daily"}, "needs an end"), ({"at": "2020-01-01T07:30:00"}, "time has passed")],
+)
+async def test_no_card_for_a_task_that_cannot_be_set(
+    store: Store, schedule: Schedule, wrong: dict[str, object], why: str
+) -> None:
+    """The user said yes to a card, and only then was the task refused."""
+    brain = ScriptedBrain(
+        [Message.assistant(tool_calls=(plan(**wrong),)), Message.assistant("Until when?")]
+    )
+    svc, runner, _tasks, bus, _shown = runner_for(store, brain, schedule)
+    async with client(svc, background=Background(schedule, bus, runner)) as c:
+        cid = await new_conversation(c)
+        got = events(
+            (await c.post(f"/conversations/{cid}/turns", json={"message": "every day"})).text
+        )
+    assert "approval_needed" not in [kind for kind, _ in got]
+    (result,) = [p for p in brain.calls[-1].messages[-1].parts if isinstance(p, ToolResult)]
+    assert result.is_error
+    assert why in result.content
+
+
+async def test_a_task_the_user_said_no_to_is_not_asked_again_this_turn(
+    store: Store, schedule: Schedule
+) -> None:
+    """The check before the card must not make the same card come back after a no."""
+    again = plan(repeat="daily", times=3).model_copy(update={"id": "p2"})
+    brain = ScriptedBrain(
+        [
+            Message.assistant(tool_calls=(plan(repeat="daily", times=3),)),
+            Message.assistant(tool_calls=(again,)),
+            Message.assistant("I did not set it."),
+        ]
+    )
+    svc, runner, _tasks, bus, _shown = runner_for(store, brain, schedule)
+    async with client(svc, background=Background(schedule, bus, runner)) as c:
+        cid = await new_conversation(c)
+        got = events((await c.post(f"/conversations/{cid}/turns", json={"message": "daily"})).text)
+        card = dict(got)["approval_needed"]
+        await c.post(f"/conversations/{cid}/approvals/{card['id']}", json={"approved": False})
+        after = events((await c.post(f"/conversations/{cid}/resume")).text)
+    assert "approval_needed" not in [kind for kind, _ in after]
+    assert after[-1][1]["text"] == "I did not set it."
+    assert await schedule.active() == []
 
 
 async def test_approved_once_run_in_its_own_chat_and_reported_where_it_was_set(
