@@ -1,6 +1,7 @@
 # ADR 0024 — Context budget, compaction and stored long texts
 
 - **Status:** Accepted (2026-11-26)
+- **Amended by:** ADR 0136 (a stand-in that is too small)
 - **Spec:** §1.3.1 `count_tokens`, §1.3.5 (budget before every call), §5 (all), §6.1, §14 "Lost context"
 - **Builds on:** ADR 0002 (adapters, replay), 0003 #7 (budget check), 0004 (loop), 0007 (append-only
   prompt), 0010 (never switch provider mid-turn), 0015
