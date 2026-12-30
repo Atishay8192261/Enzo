@@ -52,7 +52,6 @@ async def test_a_search_for_a_product_is_done_by_the_connected_account(
         service = ConversationService(store, router, ToolRegistry([own_search_tool(own)]))
         chat = await store.create_conversation(brain="mac")
         done = (await say(service, chat, "which keyboards are quiet?")).outcome
-    print("MSGS", [(m.role, str(m)[:300]) for m in done.messages[-3:]])
     assert done.text.startswith("The Hush 75")
     assert not web.asked  # no public source heard it
     assert "https://reviews.example/keyboards" in str(brains["gpt"].calls[-1].messages)

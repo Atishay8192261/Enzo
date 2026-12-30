@@ -25,8 +25,8 @@ from enzo.tools.registry import Tool, ToolRegistry
 #: What a step's result says when the model, or the way it chose, was wrong. Not a no from the
 #: user, a stop, or a step cut off.
 _WRONG = {"invalid_arguments", "unknown_tool", "failed", "bad_result", "timeout", "not_run"}
-#: Of these, what only the model can get wrong.
-_MISUSED = {"invalid_arguments", "unknown_tool"}
+#: What only the model can get wrong, and what only another AI's account can do.
+_MISUSED = {"invalid_arguments", "unknown_tool", "needs_another_ai"}
 
 
 @dataclass
