@@ -10,13 +10,14 @@ from urllib.parse import urlsplit
 import httpx2
 import pytest
 
+from enzo.agent.leaving import NAME
 from enzo.brain import Message, ProviderConnectionError, RateLimitError, ToolCall
 from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.fake import ScriptedBrain
 from enzo.evals.harness import standard_tools
 from enzo.images.store import ImageStore
 from enzo.store.repository import Store
-from tests.auto.change import LOCAL, STOPS, TURNS, Done, _relay, local_brain, run
+from tests.auto.change import LOCAL, STOPS, TURNS, UP, Done, _relay, local_brain, run
 from tests.auto.compare import Rig
 
 
@@ -30,6 +31,7 @@ def said(*words: str) -> list[Message]:
     return [Message.assistant(w) for w in words]
 
 
+GPT = "gpt-luna"
 #: What each model says when all goes well.
 FIRST = [
     call("load_tools", toolboxes=["google"]),
@@ -45,21 +47,22 @@ SECOND = said(
 
 
 async def changed(
-    store: Store, tmp_path: Path, first: Any, second: Any, turns: Any = TURNS
+    store: Store, tmp_path: Path, cloud: Any, local: Any, turns: Any = TURNS, *, first: str = GPT
 ) -> list[Done]:
     config = load_config()
     config.brains[LOCAL] = local_brain("http://127.0.0.1:1/v1", "small", 200_000)
-    brains = {LOCAL: ScriptedBrain(second), "openai": ScriptedBrain(first)}
+    cloud_model = "gpt-6-luna" if first == GPT else "gpt-6.2-sol"
+    brains = {LOCAL: ScriptedBrain(local), "openai": ScriptedBrain(cloud)}
 
     def build(cfg: BrainConfig) -> Any:
         return brains[cfg.provider_name]
 
     async with httpx2.AsyncClient() as http:
         rig = Rig(
-            config, build, lambda c: c.model in {"gpt-6-luna", "small"}, store,
+            config, build, lambda c: c.model in {"small", cloud_model}, store,
             standard_tools(http, lambda: None), ImageStore(tmp_path), http,
         )  # fmt: skip
-        return await run(rig, "gpt-luna", LOCAL, turns)
+        return await run(rig, first, LOCAL if first == GPT else GPT, turns)
 
 
 async def test_a_chat_handed_over_well_passes(store: Store, tmp_path: Path) -> None:
@@ -96,6 +99,22 @@ async def test_a_local_ai_that_stops_in_mid_chat(store: Store, tmp_path: Path) -
     assert [(r.status, r.problem) for r in rows] == [("PASSED", "")] * 3
     answers = await changed(store, tmp_path, said("heron-42"), said("ok", "heron-42"), STOPS)
     assert [r.status for r in answers] == ["PASSED", "FAILED", "PASSED"]
+
+
+async def test_a_job_the_first_model_cannot_do(store: Store, tmp_path: Path) -> None:
+    def book(table: int) -> Message:
+        return call("book_table", day="Friday", people=2, table=table)
+
+    files = call("load_tools", toolboxes=["files"])
+    write = [files, call("create_file", path="list.md", content="milk")]
+    small = [*write, book(1), *said("It is full.", "KITE-58")]
+    rows = await changed(store, tmp_path, [book(2), *said("KITE\u201158")], small, UP, first=LOCAL)
+    assert [(r.status, r.problem) for r in rows] == [("PASSED", "")] * 2
+    assert rows[0].cards.count(NAME) == 1
+    # No other model is there to help: it says so.
+    alone = [*write, book(1), *said("It is full.", "It is full.")]
+    rows = await changed(store, tmp_path, [], alone, UP, first=LOCAL)
+    assert "FAILED" in {r.status for r in rows}
 
 
 async def test_the_relay_passes_all_on_until_it_is_stopped() -> None:

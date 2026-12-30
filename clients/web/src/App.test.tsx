@@ -14,6 +14,7 @@ import type {
   ImagesClient,
   ImportClient,
   LibraryClient,
+  LocalAiClient,
   LoginsClient,
   MediaClient,
   MemoryClient,
@@ -109,6 +110,7 @@ const VOICE_OFF = {
 };
 
 type Client = ChatClient &
+  LocalAiClient &
   TrashClient &
   ApprovalsClient &
   AccountsClient &
@@ -212,6 +214,8 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
     spending: vi.fn(async () => NO_SPENDING),
     context: vi.fn(async () => null),
     quiet: vi.fn(async () => QUIET_OFF),
+    localAi: vi.fn(async () => ({ used: false, companies: null })),
+    setLocalAi: vi.fn(async (companies: boolean) => ({ used: true, companies })),
     setQuiet: vi.fn(async (start: string, end: string) => ({ ...QUIET_OFF, start, end })),
     setQuietDays: vi.fn(async (days: string[]) => ({ ...QUIET_OFF, days })),
     setQuietFeedOnly: vi.fn(async (kinds: string[]) => ({ ...QUIET_OFF, feed_only: kinds })),

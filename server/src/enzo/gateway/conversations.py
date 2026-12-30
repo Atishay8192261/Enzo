@@ -27,6 +27,7 @@ from enzo.agent.loop import (
     ToolFinished,
     ToolStarted,
     TurnDone,
+    Unsaid,
 )
 from enzo.agent.service import (
     AlreadyAnswered,
@@ -856,6 +857,8 @@ def _sse(  # noqa: PLR0911 - one return per event kind
             return _line_event(event)
         case TextDelta(text=text):
             return ServerSentEvent(event="text", data={"text": text})
+        case Unsaid():
+            return ServerSentEvent(event="unsaid", data={})
         case ToolStarted(call=call, label=label):
             return ServerSentEvent(
                 event="tool_started", data={"id": call.id, "tool": call.name, "label": label}

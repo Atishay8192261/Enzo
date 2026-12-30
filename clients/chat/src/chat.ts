@@ -921,6 +921,8 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         draft: state.draft + event.text,
         firstWordAt: state.firstWordAt ?? at ?? null,
       };
+    case "unsaid":
+      return { ...state, draft: "" };
     case "tool_started": {
       // Words written before this step stay above it, in the order they happened.
       const items = keepDraft(state, [...state.items]);
