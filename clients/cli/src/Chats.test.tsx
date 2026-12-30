@@ -214,6 +214,7 @@ describe("past chats (#38)", () => {
     await using s = await screen(fakeClient({ trashedConversations, deleteForever }));
     await enter(s, "/trash");
     await until(s, "What Enzo made from a chat stays (memories, goals, tasks, Library files)");
+    await until(s, "also removes the helpers and workflow runs that chat started");
     await enter(s, "/trash delete 3");
     await until(s, "There is no chat 3 in the trash: see /trash.");
     await enter(s, "/trash delete 2");
