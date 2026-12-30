@@ -154,6 +154,7 @@ def document_tools(
         activity=_reading,
         summary=_read_summary,
         prepare=ask_outside,
+        reads=True,
     )
     async def read_document(p: ReadDocumentParams) -> DocumentOut:
         real, _ = _locate(files, p.path, private, outside_ok=outside_ok)

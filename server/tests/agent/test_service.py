@@ -5,7 +5,12 @@ import asyncio
 import uuid
 from datetime import UTC, datetime
 
-from enzo.agent.service import TurnInProgressError, TurnMeta, _sent_at
+import pytest
+from asyncpg.exceptions import DiskFullError
+from sqlalchemy.exc import DBAPIError
+
+from enzo import disk
+from enzo.agent.service import TurnFailed, TurnInProgressError, TurnMeta, _sent_at
 from enzo.brain import Message, TextPart
 from enzo.brain.fake import ScriptedBrain
 from enzo.store.repository import Store
@@ -59,3 +64,18 @@ async def test_the_brain_sees_when_a_message_was_sent_in_the_users_zone(store: S
     assert seen.text.startswith("[sent 2026-12-17T20:30:00-08:00; timezone: America/Los_Angeles;")
     # Read back as the same instant (quiet hours use it, ADR 0071).
     assert _sent_at(brain.calls[0].messages[-1]) == sent
+
+
+async def test_a_full_disk_is_said_in_plain_words(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Found on a full disk: the chat showed Postgres' error with the SQL of the insert."""
+    svc = service(store, {"m-main": ScriptedBrain([Message.assistant("ok")])})
+    cid = await store.create_conversation()
+
+    async def full(*_: object, **__: object) -> None:
+        raise DBAPIError("INSERT INTO messages …", {}, DiskFullError("could not extend file"))
+
+    monkeypatch.setattr(store, "save_turn", full)
+    events = [e async for e in await svc.send(cid, "hello")]
+    assert [e.message for e in events if isinstance(e, TurnFailed)] == [disk.FULL]
