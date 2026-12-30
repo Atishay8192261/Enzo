@@ -8,12 +8,14 @@ A change (an issue, a push, a pull request) is a ``run_command``, which asks wit
 
 import re
 import shlex
+import tempfile
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from enzo.boxes.manager import Boxes, Space
 from enzo.tools.focus import NOT_CONNECTED
 from enzo.tools.gh_git import installed
 from enzo.tools.registry import Outgoing, Tool, tool
@@ -210,7 +212,12 @@ def gh_tools() -> list[Tool[Any, Any]]:
         program = installed()
         if program is None:
             raise ValueError(NOT_CONNECTED["github"])
-        done = await run(shlex.join([program, *args]), Path.home(), _TIMEOUT_S)
+        words = shlex.join([program, *args])
+        with tempfile.TemporaryDirectory() as folder:
+            # Outside the sandbox: the words are checked above, gh itself is the user's, and it
+            # needs its own sign-in.
+            space = Space(Boxes(), Path(folder), outside_sandbox=True)
+            done = await run(words, Path.home(), _TIMEOUT_S, space)
         if done.exit_code == _NEEDS_SIGN_IN or (done.exit_code and "gh auth login" in done.output):
             raise ValueError(NOT_CONNECTED["github"])
         filtered = {"--jq", "-q"} & set(args)

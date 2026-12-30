@@ -34,7 +34,7 @@ from mcp.client.auth import OAuthFlowError, OAuthRegistrationError
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
-from enzo import __version__
+from enzo import __version__, programs
 from enzo.accounts.vault import Vault, write_private
 from enzo.connectors.limits import limit_for
 from enzo.connectors.mcp import (
@@ -301,8 +301,10 @@ def server_of(
 
 
 def child_env(spec: ServerSpec, key: str | None) -> dict[str, str]:
-    """A stdio server's environment: run_command's allowlist, and its own key if it has one."""
+    """A stdio server's environment: run_command's allowlist, and its own key if it has one. Its
+    program is looked for on this ``PATH``: only in folders no command may change."""
     env = {k: v for k in PASSED_ENV if (v := os.environ.get(k)) is not None}
+    env["PATH"] = programs.short(env.get("PATH"))
     if key and spec.env:
         env[spec.env] = key
     return env

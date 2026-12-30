@@ -12,6 +12,8 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 
+from enzo import programs
+
 log = logging.getLogger(__name__)
 
 EVERY_S = 5.0
@@ -48,7 +50,7 @@ class Awake:
             if self._working():
                 if self._held is None or self._held.returncode is not None:
                     try:
-                        self._held = await asyncio.create_subprocess_exec(*command)
+                        self._held = await programs.start(*command)
                     except OSError:  # the work goes on all the same
                         log.warning("awake.failed", exc_info=True)
                         return

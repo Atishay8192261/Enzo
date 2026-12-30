@@ -936,6 +936,12 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
       });
       return { ...state, items, draft: "", working: state.working + 1 };
     }
+    case "tool_label": {
+      const items = state.items.map((i) =>
+        i.role === "step" && i.callId === event.id ? { ...i, text: event.label } : i,
+      );
+      return { ...state, items };
+    }
     case "tool_finished": {
       const status = stepStatus(event.status);
       const index = state.items.findIndex((i) => i.role === "step" && i.callId === event.id);
@@ -952,7 +958,9 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
         return { ...state, items: [...state.items, step] };
       }
       const items = [...state.items];
-      items[index] = { ...(items[index] as ChatItem), status, ms: event.latency_ms };
+      // Its last words count: a command may add how it ended (ADR 0118).
+      const text = event.label;
+      items[index] = { ...(items[index] as ChatItem), text, status, ms: event.latency_ms };
       return { ...state, items, working: Math.max(0, state.working - 1) };
     }
     case "approval_needed": {

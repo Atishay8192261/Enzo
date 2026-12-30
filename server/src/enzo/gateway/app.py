@@ -33,6 +33,7 @@ from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
 from enzo.awake import Awake
+from enzo.boxes.manager import Boxes
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
@@ -511,7 +512,11 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
+    await app.state.projects.all()  # no program of Enzo's own comes from one (enzo.programs)
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    gone = await Boxes(private=(cfg.config_dir,)).recover()  # commands an Enzo that died left
+    if not gone.sure:
+        log.warning("boxes.unsure", extra={"left": list(gone.unsure)})
     # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
     unsure = await service.recover(await helpers.chats())
     runner.unsure = unsure

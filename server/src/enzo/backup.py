@@ -21,7 +21,6 @@ import os
 import re
 import secrets
 import shutil
-import subprocess
 import tarfile
 import tempfile
 from collections.abc import Iterator
@@ -38,7 +37,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from enzo import __version__, launcher
+from enzo import __version__, launcher, programs
 from enzo.config import Settings
 from enzo.deploy.move import Counts, MoveError, counts, dump_args, libpq, pg_env, tool
 from enzo.paths import private_dir, shown
@@ -695,7 +694,7 @@ def _dump(url: str, out: Path) -> None:
         args = dump_args(url, out)
     except MoveError as e:
         raise BackupError(str(e)) from e
-    done = subprocess.run(  # noqa: S603 - Postgres's own tool, fixed arguments
+    done = programs.run(
         args,
         capture_output=True,
         text=True,
@@ -916,7 +915,7 @@ def _load(url: str, dump: Path, pending: _Pending) -> None:
     for step in steps:
         # The tools hold the record's lock too: a restore that is killed leaves them running, and
         # nothing may settle it before they end.
-        done = subprocess.run(  # noqa: S603 - Postgres's own tools, fixed arguments
+        done = programs.run(
             step,
             capture_output=True,
             text=True,

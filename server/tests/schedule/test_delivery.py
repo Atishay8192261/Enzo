@@ -21,7 +21,7 @@ from tests.gateway.test_api import config
 
 
 def test_macos_gets_the_words_as_arguments_never_as_script(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("enzo.schedule.notify.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("enzo.schedule.notify.programs.find", lambda name: f"/usr/bin/{name}")
     argv = notify.command("Enzo reminder", 'Call "mom" \x1b[2J" & quit', platform="darwin")
     assert argv is not None
     assert argv[0] == "osascript"
@@ -32,7 +32,7 @@ def test_macos_gets_the_words_as_arguments_never_as_script(monkeypatch: pytest.M
 
 def test_linux_uses_notify_send_and_otherwise_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "enzo.schedule.notify.shutil.which",
+        "enzo.schedule.notify.programs.find",
         lambda name: "/usr/bin/notify-send" if name == "notify-send" else None,
     )
     assert notify.command("Enzo reminder", "Tea", platform="linux") == [
@@ -41,7 +41,7 @@ def test_linux_uses_notify_send_and_otherwise_nothing(monkeypatch: pytest.Monkey
         "Enzo reminder",
         "Tea",
     ]
-    monkeypatch.setattr("enzo.schedule.notify.shutil.which", lambda _name: None)
+    monkeypatch.setattr("enzo.schedule.notify.programs.find", lambda _name: None)
     assert notify.command("Enzo reminder", "Tea", platform="linux") is None
 
 

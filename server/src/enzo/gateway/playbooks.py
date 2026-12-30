@@ -3,13 +3,13 @@
 import asyncio
 import logging
 import os
-import shutil
 import sys
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, params
 from pydantic import BaseModel, ConfigDict, Field
 
+from enzo import programs
 from enzo.paths import shown
 from enzo.skills import SkillError
 from enzo.skills.user import MAX_PLAYBOOK_CHARS, Entry, PlaybookError, Playbooks
@@ -145,10 +145,10 @@ async def open_in_editor(path: str) -> bool:
     if os.environ.get("ENZO_NO_EDITOR"):
         return False
     command = ["open", "-t", path] if sys.platform == "darwin" else ["xdg-open", path]
-    if shutil.which(command[0]) is None:
+    if programs.find(command[0]) is None:
         return False
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await programs.start(
             *command,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,

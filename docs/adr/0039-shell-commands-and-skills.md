@@ -16,7 +16,7 @@ them apart is a losing game.
 
 1. **One tool, `run_command`** (`enzo.tools.shell`): `command` (sh syntax, ≤ 4,000 chars),
    `folder` (inside the Enzo folder, default the top), `timeout_s` (1–600, default 60).
-2. **Every command asks** (`requires_approval`): the card says "Run this command in your Enzo
+2. **Every command asks** (`requires_approval`): the card says "Run this in your Enzo
    folder: <exact command>". The approval covers the exact text and folder (ADR 0014): a changed
    command asks again. The command text is also checked like an outgoing message (ADR 0029), so a
    private detail in it is named on the card.
