@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
 from enzo.context import approved_var
-from enzo.tools.fence import fence, holds_fenced
+from enzo.tools.fence import fence, holds_fenced, unfence
 
 log = logging.getLogger(__name__)
 
@@ -148,7 +148,22 @@ _SHOWS_EARLIER = frozenset({"read_stored_output", "search_past_chats", "read_cha
 #: what stands before the user's own request in it.
 _HANDED = re.compile(r'<untrusted-data source="Enzo"')
 ASKED_WORDS = "The user's request, in their own words: “"
-_ADDRESS = re.compile(r"https?://[^\s<>\"'“”`]+", re.IGNORECASE)
+#: In every helper's brief, which Enzo writes.
+LIMITS_WORDS = "Limits from the user: "
+#: Text in a fence; what an earlier step of a workflow gave back is Enzo's own words.
+_ANY_FENCE = re.compile(
+    r'<untrusted-data source="[^"\n]*" id="([0-9a-f]+)">.*?</untrusted-data id="\1">', re.DOTALL
+)
+_EARLIER_STEP = re.compile(
+    r'<untrusted-data source="(?:workflow step |step )[^"\n]*" id="([0-9a-f]+)">'
+    r'.*?</untrusted-data id="\1">',
+    re.DOTALL,
+)
+_ADDRESS = re.compile(
+    # Also as people write one, when it names more than a site: evil.example/list?d=1
+    r"(?:https?://|(?<![\w.@/:-])(?:[a-z0-9-]+\.)+[a-z]{2,}/)[^\s<>\"'“”`]+",
+    re.IGNORECASE,
+)
 #: What outside content a chat read (``ToolRegistry.read_outside_content``).
 type Outside = Literal["local", "remote"] | None
 #: Why opening an address asks after outside content (ADR 0104): it may carry data out.
@@ -577,6 +592,8 @@ class ToolRegistry:
         for message in messages:
             if any(holds(text) for text in (_asked(message) if typing else _told(message))):
                 return True
+            if not typing and _named_by_user(wanted, message):
+                return True
             for part in message.parts:
                 if isinstance(part, ToolCall):
                     calls[part.id] = part
@@ -585,6 +602,8 @@ class ToolRegistry:
                 elif isinstance(part, ToolResult) and any(map(holds, self._whole(part))):
                     own = calls.get(part.call_id)
                     if own is not None and not part.is_error and self._went(own, wanted):
+                        return True
+                    if own is not None and self._found(part, own, wanted, holds):
                         return True
                     wrote = ["".join(_strings(c.arguments_json)) for c in calls.values()]
                     if not self._own_words(part.name, wanted, wrote, said):
@@ -600,6 +619,20 @@ class ToolRegistry:
                     yield self.retain.text(stored)
                 except Exception:
                     log.debug("stored text %s could not be read", stored)
+
+    def _found(
+        self, result: ToolResult, own: ToolCall, wanted: str, holds: Callable[[str], bool]
+    ) -> bool:
+        """The web itself named ``wanted``, whatever Enzo wrote before: it is the address of a
+        search's hit (never the query, which the result repeats), or it stands on a page whose own
+        address did not carry it. A page knows only what was sent to it."""
+        if result.is_error:
+            return False
+        if result.name == "read_page":
+            return _letters(wanted) not in _letters(*_strings(own.arguments_json))
+        return result.name == "web_search" and any(
+            holds(url) for text in self._whole(result) for url in _hits(text)
+        )
 
     def _own_words(self, name: str, wanted: str, wrote: list[str], said: list[str]) -> bool:
         """What the tool ``name`` showed may be only Enzo's own words."""
@@ -870,18 +903,53 @@ def _pieced(sought: str, wrote: str) -> bool:
     return covered == len(sought)
 
 
+def _hits(content: str) -> list[str]:
+    """The addresses a web search found."""
+    try:
+        found = json.loads(unfence(content)[0])["results"]
+        return [hit["url"] for hit in found]
+    except (ValueError, KeyError, TypeError):  # shortened: the whole one is read too
+        return []
+
+
 def _told(message: Message) -> Iterator[str]:
-    """What a user message says, without the notes that hold Enzo's own words from elsewhere (a
-    helper's report, an earlier chat): Enzo could have put an address there."""
-    from enzo.agent.prompt import PAST_HEADING, REPORTS_HEADING  # noqa: PLC0415 - a cycle
+    """What a user message says, without Enzo's own words from elsewhere (an earlier chat, a
+    helper's report, a workflow's result or its earlier steps): Enzo could have put an address
+    there. Of a report or a result, the pages that work opened count: Enzo's code wrote those."""
+    from enzo.agent.prompt import (  # noqa: PLC0415 - a cycle
+        OPENED,
+        PAST_HEADING,
+        REPORTS_HEADING,
+        RUNS_HEADING,
+    )
 
     if message.role != "user":
         return
     for i, part in enumerate(message.parts):
-        if isinstance(part, TextPart) and not (
-            i and part.text.startswith((PAST_HEADING, REPORTS_HEADING))
-        ):
-            yield part.text
+        if not isinstance(part, TextPart) or (i and part.text.startswith(PAST_HEADING)):
+            continue
+        if i and part.text.startswith((REPORTS_HEADING, RUNS_HEADING)):
+            after = part.text.rpartition("</untrusted-data")[2]
+            yield after.partition(f"\n{OPENED}")[2].partition("\n")[0]
+        else:
+            yield _EARLIER_STEP.sub("", part.text)
+
+
+def _named_by_user(address: str, message: Message) -> bool:
+    """The user wrote exactly this address the way people do, without its ``https://``. Only in
+    their own words: not in a fence, a helper's brief or a title in the news that one is back."""
+    from enzo.agent.prompt import REPORTS_BACK  # noqa: PLC0415 - a cycle
+
+    text = _ANY_FENCE.sub("", next(_told(message), ""))  # the notes after it are Enzo's
+    text = text.rpartition(ASKED_WORDS)[2]
+    if "://" not in address or f"\n{LIMITS_WORDS}" in text or text.startswith(REPORTS_BACK):
+        return False
+    bare = address.split("://", 1)[1].removeprefix("www.").rstrip("/")
+    named = re.compile(
+        rf"(?<![\w.@/%=&?:-])(?:https?://)?(?:www\.)?{re.escape(bare)}/?(?![\w/%=&#~@-]|[.?:]\w)",
+        re.IGNORECASE,
+    )
+    return named.search(text) is not None
 
 
 def _asked(message: Message) -> Iterator[str]:

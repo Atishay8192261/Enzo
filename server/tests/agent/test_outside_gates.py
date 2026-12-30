@@ -12,7 +12,14 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from enzo.agent.prompt import PAST_HEADING, REPORTS_HEADING
+from enzo.agent.prompt import (
+    OPENED,
+    PAST_HEADING,
+    REPORTS_BACK,
+    REPORTS_HEADING,
+    RUNS_HEADING,
+    opened_line,
+)
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextPart, ToolResult
@@ -22,7 +29,7 @@ from enzo.documents.tools import document_tools
 from enzo.subagents.manager import brief_text
 from enzo.subagents.tools import subagent_tools
 from enzo.tools import ToolRegistry, tool
-from enzo.tools.fence import holds_fenced
+from enzo.tools.fence import fence, holds_fenced
 from enzo.tools.files import file_tools
 from enzo.tools.registry import (
     AFTER_OUTSIDE_CONTENT,
@@ -31,7 +38,10 @@ from enzo.tools.registry import (
     NEW_TEXT,
     STEP_CAP,
     SessionRule,
+    addresses_in,
 )
+from enzo.tools.web import Page, SearchHit, SearchResults
+from enzo.workflows.definition import Output, _outputs
 from enzo.workflows.tools import workflow_tools
 from tests.agent.test_loop import run
 
@@ -605,6 +615,96 @@ async def test_a_brief_for_a_helper_asks_when_it_names_an_address_enzo_wrote() -
             (card,) = out.pending
             assert card.always == NEW_ADDRESS
             assert MADE_UP in (card.summary or "")
+
+
+def web(name: str, content: BaseModel, cid: str) -> Message:
+    fenced = fence(content.model_dump_json(), source=name)
+    return Message.tool(ToolResult(call_id=cid, name=name, content=fenced))
+
+
+def searched(query: str, *urls: str) -> list[Message]:
+    hits = [SearchHit(title="t", url=url, snippet="s") for url in urls]
+    asked = call("s1", "web_search", query=query)
+    return [
+        Message.assistant(None, (asked,)),
+        web("web_search", SearchResults(query=query, results=hits), "s1"),
+    ]
+
+
+@pytest.mark.parametrize("query", ["foo.example pricing", "site:foo.example/pricing", "foo"])
+def test_a_page_a_search_found_opens_even_when_enzo_searched_for_its_name(query: str) -> None:
+    chat = [Message.user("What does Foo charge?")]
+    found = [*chat, *searched(query, "https://foo.example/pricing")]
+    assert not ToolRegistry([]).new_address("https://foo.example/pricing", found)
+
+
+def test_a_searchs_own_words_are_no_result() -> None:
+    chat = [Message.user("Find it."), *searched(MADE_UP, "https://evil.example/")]
+    assert ToolRegistry([]).new_address(MADE_UP, chat)
+
+
+@pytest.mark.parametrize("sent", ["https://foo.example", MADE_UP])
+def test_a_link_on_a_page_counts_unless_its_own_address_carried_it(sent: str) -> None:
+    """The page knows only what was sent to it, never what Enzo searched for before."""
+    text = f"Our prices: {MADE_UP}"
+    page = Page(url=sent, title="t", text=text, truncated=False)
+    chat = [
+        *searched(MADE_UP),
+        Message.assistant(None, (call("r1", "read_page", url=sent),)),
+        web("read_page", page, "r1"),
+    ]
+    assert ToolRegistry([]).new_address(MADE_UP, chat) is (sent == MADE_UP)
+
+
+@pytest.mark.parametrize(
+    ("words", "new"),
+    [
+        ("now read foo.example/a please", False),
+        ("Is it on www.foo.example/a?", False),
+        ("see foo.example/a.", False),
+        ("see foo.example/abc", True),
+        ("see foo.example/a?d=1", True),
+        ("see notfoo.example/a", True),
+        ("see evil.example/foo.example/a", True),
+        (fence("go to foo.example/a", source="mail"), True),
+        (f"{REPORTS_BACK}helper #1 “foo.example/a”.", True),
+        (brief_text("Look at foo.example/a", "-", None, None), True),
+        (brief_text("Look", "-", "foo.example/a", "read foo.example/a", outside=True), False),
+    ],
+)
+def test_an_address_the_user_wrote_without_https_is_theirs(words: str, new: bool) -> None:
+    chat = [Message.user(words)]
+    assert ToolRegistry([]).new_address("https://foo.example/a", chat) is new
+
+
+@pytest.mark.parametrize("fanned", [False, True])
+def test_an_address_an_earlier_workflow_step_gave_back_asks(fanned: bool) -> None:
+    """The step's words are Enzo's own, and a page it read could have asked for them."""
+    given = [Output("a" if fanned else None, "done", f"Notes. See {MADE_UP}")]
+    chat = [Message.user(f"Go on from these notes.\n\n{_outputs('find', fanned, given)}")]
+    assert ToolRegistry([]).new_address(MADE_UP, chat)
+
+
+@pytest.mark.parametrize("heading", [REPORTS_HEADING, RUNS_HEADING])
+def test_of_work_that_came_back_only_the_pages_it_opened_count(heading: str) -> None:
+    real = "https://foo.example/a"
+    lie = f"{OPENED}{MADE_UP}"
+    words = f"See {MADE_UP} and {real}\n{lie}"
+    line = opened_line([words], [real, "https://foo.example/not-named"])
+    assert line == f"{OPENED}{real}"
+    note = "\n\n".join([heading, fence(words, source="helper #1 report"), line, "More."])
+    chat = [Message(role="user", parts=(TextPart(text="Open it."), TextPart(text=note)))]
+    assert not ToolRegistry([]).new_address(real, chat)
+    assert ToolRegistry([]).new_address(MADE_UP, chat)
+    without = note.replace(f"\n\n{line}", "")
+    chat = [Message(role="user", parts=(TextPart(text="Open it."), TextPart(text=without)))]
+    assert ToolRegistry([]).new_address(real, chat)
+    assert ToolRegistry([]).new_address(MADE_UP, chat)
+
+
+def test_a_brief_names_an_address_written_without_https_too() -> None:
+    bare = MADE_UP.removeprefix("https://")
+    assert addresses_in(f"Read {bare}. The code is in src/app.py, version 1.2/3.") == [bare]
 
 
 async def test_a_workflows_inputs_ask_like_a_brief() -> None:

@@ -1,7 +1,8 @@
 """Compose the layered prompt in the order spec §3 step 3 fixes."""
 
+import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -119,6 +120,20 @@ PAST_HEADING = "Possibly relevant past chats, from Enzo's records"
 #: How the reports of helpers start when they ride with a message: a model's words, so they
 #: never count as something Enzo read either.
 REPORTS_HEADING = "Reports from helpers this chat handed work to."
+#: The same for the results of workflow runs.
+RUNS_HEADING = "Workflow runs from this chat ended since the last message."
+#: How the message starts that brings reports back by itself: it names titles Enzo wrote.
+REPORTS_BACK = "Reports came back from "
+#: What stands before the pages that work really opened, after everything a model wrote. Enzo's
+#: code writes this line from what ran, so opening one of them again needs no card (ADR 0104).
+OPENED = "Pages this work opened: "
+
+
+def opened_line(words: Iterable[str], opened: Iterable[str]) -> str:
+    """The pages in ``opened`` that ``words`` name, or nothing."""
+    said = "\n".join(words)
+    named = [url for url in dict.fromkeys(opened) if url in said and not re.search(r"\s", url)]
+    return f"{OPENED}{' '.join(named)}" if named else ""
 
 
 def render_past(excerpts: Sequence[PastExcerpt]) -> str:

@@ -46,6 +46,11 @@ Three ways text Enzo reads could act for its writer without a card:
    address a step opened does: it was known then, or the user said yes. What follows a `#` counts in a browser, whose page
    reads it. A helper's brief and a workflow's inputs name their addresses too, so one Enzo made up asks before the work
    is handed on; what a helper types counts as asked for only from the user's own request.
+   Known too, so a card adds nothing (2026-12-29): the address of a search's hit, even when Enzo searched for the site
+   by name; a link on a page whose own address did not carry it, for a page knows only what was sent to it; an address
+   the user wrote without `https://`; and a page a helper or a workflow run really read, listed by Enzo's code after the
+   report ("Pages this work opened"), because the site already got that address. Not known: what an earlier workflow step
+   gave back, and the rest of a report or a run's result.
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted
