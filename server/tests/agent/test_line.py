@@ -527,7 +527,7 @@ async def test_a_chat_deleted_while_a_message_waits_takes_it_along(store: Store)
     await until(brain=brain, asked=1)
     waits = await svc.send(chat, "and that")
     await store.move_to_trash(chat)
-    gone, _pictures = await store.erase_trashed(chat)
+    gone, _pictures = await store.erase_trashed([chat])
     await svc.deleted(gone)
     async with asyncio.timeout(5):
         assert names([e async for e in waits]) == ["TurnFailed"]  # its window hears so
