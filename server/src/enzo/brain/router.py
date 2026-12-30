@@ -276,7 +276,8 @@ class Router:
             )
         else:
             tier: Tier = override if override in TIERS else self._config.tier_of(task)
-            candidates = self._candidates(tier, order, vision=vision)
+            first = self._config.routing.made_for.get(task, ()) if override is None else ()
+            candidates = self._candidates(tier, order, vision=vision, first=first)
             if not candidates:
                 if vision and self._candidates(tier, order):
                     raise CantSeeImagesError(self._cant_see(None))
@@ -314,11 +315,16 @@ class Router:
         return names[shift:] + names[:shift]
 
     def _candidates(
-        self, tier: Tier, providers: Sequence[str], *, vision: bool = False
+        self,
+        tier: Tier,
+        providers: Sequence[str],
+        *,
+        vision: bool = False,
+        first: Sequence[str] = (),
     ) -> list[tuple[str, Tier]]:
         """Per provider: its recommended brain of the nearest tier it has. Same or stronger tiers
         come first, in provider order; a weaker brain only when no provider has one (§1.3.4).
-        ``vision``: only brains that can see images."""
+        ``vision``: only brains that can see images. ``first``: brains made for the task."""
         out: list[tuple[str, Tier]] = []
         for provider in providers:
             own = [
@@ -330,11 +336,29 @@ class Router:
             ]
             for want in _NEAREST[tier]:
                 fits = [n for n, c in own if c.tier == want]
-                picks = [n for n in fits if self._config.brains[n].recommended] or fits
+                picks = (
+                    [n for n in first if n in fits]
+                    or [n for n in fits if self._config.brains[n].recommended]
+                    or fits
+                )
                 if picks:
                     out.append((picks[0], want))
                     break
         return sorted(out, key=lambda c: TIERS.index(c[1]) < TIERS.index(tier))  # stable
+
+    def stronger(self, override: str, affinity: str | None) -> tuple[str, str] | None:
+        """The brain a user's pick means now, and its provider's next stronger one that their
+        account has; None when there is none."""
+        try:
+            now = self.plan("streaming", override=override, affinity=affinity, quiet=True).primary
+        except (BrainError, KeyError):
+            return None
+        chosen = self._config.brains[now]
+        for tier in TIERS[TIERS.index(chosen.tier) + 1 :]:
+            for name, got in self._candidates(tier, [chosen.provider_name]):
+                if got == tier:
+                    return now, name
+        return None
 
     def can_see(
         self,
