@@ -12,10 +12,8 @@
 """
 
 import asyncio
-import contextlib
 import contextvars
 import dataclasses
-import json
 import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Coroutine, Mapping, Sequence
@@ -837,15 +835,11 @@ def helper_note(helper: Helper) -> str:
 
 
 def pages_of(arguments: str, result: str) -> list[str]:
-    """The address a page read asked for, and where it landed. The result is JSON inside its fence:
-    the page's text is a value in it, so it cannot add an address."""
-    found: list[str] = []
-    for text in (arguments, result[result.find("{") : result.rfind("}") + 1]):
-        with contextlib.suppress(ValueError):
-            values = json.loads(text)
-            url = values.get("url") if isinstance(values, dict) else None
-            found += [url] if isinstance(url, str) else []
-    return found
+    """The address a page read asked for, and where it landed."""
+    from enzo.tools.web import page_in  # noqa: PLC0415 - trafilatura is slow to import
+
+    urls = (page_in(text).get("url") for text in (arguments, result))
+    return [url for url in urls if isinstance(url, str)]
 
 
 def reports_note(reports: Sequence[Helper], opened: Sequence[str] = ()) -> str:

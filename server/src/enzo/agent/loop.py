@@ -61,6 +61,7 @@ from enzo.tools.registry import (
     Tool,
     ToolOutcome,
     ToolRegistry,
+    in_background,
     plain_words,
 )
 
@@ -572,7 +573,7 @@ async def _gate(
     return _Gate(None, gate.run, declined=gate.declined if gate.request else DECLINED, refused=True)
 
 
-async def _ask_for(
+async def _ask_for(  # noqa: PLR0912, PLR0915 - one check after the other
     registry: ToolRegistry,
     call: ToolCall,
     privacy: OutboundCheck | None = None,
@@ -605,11 +606,17 @@ async def _ask_for(
         tool is not None and (tool.address is not None or tool.asks_after_outside_content)
     )
     steps = registry.steps_taken(call, history) if tool and tool.acts and outside else 0
-    capped = steps > 0 and steps % STEP_CAP == 0
+    capped = _so_many(steps)
     unknown = tool is not None and not tool.reads and unknown_before(call, history)
     session = None
     if tool is None or not (
-        tool.requires_approval or tool.prepare or outward or tainted or wrote or capped or unknown
+        tool.requires_approval
+        or tool.prepare
+        or outward
+        or tainted
+        or wrote
+        or _so_many(steps)
+        or unknown
     ):
         return _Gate(None, call)
     checked = registry.validate(call)
@@ -628,8 +635,12 @@ async def _ask_for(
         ask, sends, session = ask or prepared.ask, prepared.sends, prepared.session
         call = ToolCall(id=call.id, name=call.name, arguments_json=args.model_dump_json())
     own = _wrote_itself(registry, tool, args, history, outside) if wrote else None
-    if own is None and capped:  # a long run of tiny steps could spell data out (decision 10)
-        own = f"Enzo has taken {steps} steps in a row without asking you"
+    if wrote and tool.reads:
+        steps = registry.links_followed(call, history)  # which ones it follows can spell, too
+        if (instead := _instead(tool, history, own, steps)) is not None:
+            return _Gate(None, call, repeat=instead)
+        capped = _so_many(steps)
+    own = own or capped
     ask = ask or own is not None
     verdict = Verdict()
     if privacy is not None and tool.outbound is not None:
@@ -665,6 +676,36 @@ async def _ask_for(
         pin=tool.pin,
     )
     return _Gate(request, call, declined=_declined(verdict, forced=forced))
+
+
+#: Told to the brain when work nobody watches would open an address it made up.
+A_GUESS = (
+    "Not run: this address is a guess. Nobody gave it, and no search or page you read shows it. "
+    "Search for the page with web_search, or open an address from its results or from the links "
+    "of a page you read, exactly as it stands there."
+)
+#: And when it only follows links, page after page.
+ENOUGH_LINKS = (
+    f"Not run: you have followed {STEP_CAP} links from page to page. Search with web_search for "
+    "what is still missing, or finish with what you have."
+)
+
+
+def _so_many(steps: int) -> str | None:
+    """Why the next of a long run of tiny steps asks: they could spell data out (decision 10)."""
+    if steps == 0 or steps % STEP_CAP:
+        return None
+    return f"Enzo has taken {steps} steps in a row without asking you"
+
+
+def _instead(
+    tool: Tool[Any, Any], history: Sequence[Message], own: str | None, followed: int
+) -> str | None:
+    """What work nobody watches is told in place of a card for a page: the card would only stop
+    it, and the page can wait. None: it opens, or it asks as usual."""
+    if tool.requires_approval or not in_background(history):
+        return None
+    return A_GUESS if own else ENOUGH_LINKS if followed >= STEP_CAP else None
 
 
 def _wrote_itself(

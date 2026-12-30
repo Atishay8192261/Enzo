@@ -116,6 +116,15 @@ Three ways text Enzo reads could act for its writer without a card:
       the calls of one reply are counted in order, so a reply cannot step over the count. Most tasks take fewer
       than 20 steps and see no new card.
 
+11. **Ordinary research asks for nothing (2026-12-29).** On real pages the AI was not shown a page's links, so it wrote
+    addresses itself and each asked. Now:
+    - `read_page` gives a page's links (at most 40, those in its text first). One opens without a card as shown, or cut
+      short at its end: without its query, or a whole folder at a time. With anything added, or cut elsewhere, it asks.
+    - A turn that opened 20 pages only because another page linked them asks once, as in decision 10. Pages the user
+      named or a search found do not count.
+    - In a helper or a workflow step nobody answers a card, so `read_page` of a guessed address is not run and not asked:
+      the AI is told to search, or to use a link it has. The same after 20 followed links. Other cards still wait there.
+
 ## Left out
 
 - Local content (a file in the user's folder, a cloned repository's README) does not end session approvals or gate

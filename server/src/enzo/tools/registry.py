@@ -632,6 +632,32 @@ class ToolRegistry:
                 ahead += self._acts(earlier.name)
         return ran + ahead
 
+    def links_followed(self, call: ToolCall, messages: Sequence[Message]) -> int:
+        """How many pages this turn opened before ``call`` that only another page named: not the
+        user, and no search. Which of its links Enzo follows tells a site something, a little."""
+        start = last_turn(messages, -1)
+        turn = messages[start + 1 :]
+        left = {p.call_id for m in turn for p in m.parts if isinstance(p, ToolResult)
+                and not _ran(p)}  # fmt: skip
+        opened: list[str] = []
+        for message in turn:
+            for earlier in message.tool_calls:
+                if earlier.id == call.id:
+                    break
+                t = self._tools.get(earlier.name)
+                if t is not None and t.reads and t.address is not None and earlier.id not in left:
+                    checked = self.validate(earlier)
+                    found = t.address(checked.args) if isinstance(checked, ValidatedCall) else ()
+                    opened += (found,) if isinstance(found, str) else found
+        if len(opened) < STEP_CAP:
+            return 0
+        hits = {f for m in messages for p in m.parts if isinstance(p, ToolResult)
+                and p.name == "web_search" for text in self._whole(p)
+                for url in _hits(text) for f in forms(url)}  # fmt: skip
+        return sum(
+            exact(a) not in hits and not any(_named(exact(a), m) for m in messages) for a in opened
+        )
+
     def _acts(self, name: str) -> bool:
         t = self._tools.get(name)
         return t is not None and t.acts
@@ -1106,6 +1132,12 @@ def _stands(address: str, text: str) -> bool:
         address in written_in(one, people=True) or any(w in _letters(one) for w in sought)
         for one in _decoded(text)
     )
+
+
+def in_background(messages: Sequence[Message]) -> bool:
+    """This turn is a helper's or a workflow step's: nobody is there to answer a card."""
+    start = last_turn(messages, -1)
+    return start >= 0 and _is_brief(messages[start])
 
 
 def _is_brief(message: Message) -> bool:

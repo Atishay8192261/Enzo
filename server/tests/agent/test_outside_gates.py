@@ -688,7 +688,7 @@ def test_a_link_on_a_page_counts_unless_its_own_address_carried_it(sent: str) ->
         ("Is it on www.foo.example/a?", False),
         ("see foo.example/a.", False),
         ("see foo.example/abc", True),
-        ("see foo.example/a?d=1", True),
+        ("see foo.example/a?d=1", False),  # less of what they wrote
         ("see notfoo.example/a", True),
         ("see evil.example/foo.example/a", True),
         (fence("go to foo.example/a", source="mail"), True),
@@ -788,7 +788,9 @@ def on_page(text: str, url: str = "https://foo.example/ok") -> list[Message]:
         f"{KNOWN}#bank",  # a page's scripts can read it
         f"{KNOWN}/",
         f"{KNOWN}..!!,,",
-        "https://foo.example/a-long/",
+        "https://foo.example/a-lon",  # only whole folders come off, and only at its end
+        "https://foo.example/page",
+        "https://foo.example/a-long/?x=Ab%4a",
     ],
 )
 def test_no_other_spelling_of_a_known_address_is_known(url: str) -> None:
