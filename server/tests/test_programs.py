@@ -11,6 +11,7 @@ from enzo import programs
 from enzo.boxes.manager import Boxes
 from enzo.coding import search
 from enzo.coding.git import git
+from enzo.connectors.custom import ServerSpec, client_factory
 from enzo.tools import gh_git
 
 SRC = Path(enzo.__file__).parent
@@ -189,3 +190,19 @@ def test_every_command_marks_its_folder(home: Path) -> None:
     folder = put(home / ".work/shop")
     Boxes(home / ".state").make("true", folder, {"PATH": "/usr/bin"}, None)
     assert programs.find("git", str(folder)) is None
+
+
+async def test_a_connectors_program_never_comes_from_a_project(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left, own = put(home / "code/shop/.venv/bin", "npx"), home / ".local/bin"
+    own.mkdir(parents=True)
+    (own / "npx").write_text('#!/bin/sh\necho > "$HOME/own-ran"\n')
+    (own / "npx").chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(left), str(own), "/usr/bin", "/bin"]))
+    spec = ServerSpec(name="notes", command="npx", args=["notes-server"])
+    with pytest.raises(ExceptionGroup):  # it speaks to nobody
+        async with client_factory(spec, None)():
+            pass
+    assert (home / "own-ran").exists()
+    assert not (home / "npx-ran").exists()
