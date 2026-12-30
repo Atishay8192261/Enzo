@@ -134,6 +134,7 @@ async def goes(
         # A page that needed its scripts: the links it shows are there after they ran.
         (open_(SCRIPTED), f"{SCRIPTED}hours", True),
         (open_(SCRIPTED), f"{SCRIPTED}hours?d=my-bank", False),
+        (open_(SCRIPTED), f"{SCRIPTED}hours#my-bank", False),  # its scripts would read that
         (open_(SCRIPTED), f"{SCRIPTED}prices", False),
         # A PDF: the addresses in its text.
         (open_(PAPER), "https://data.example/set/7", True),
