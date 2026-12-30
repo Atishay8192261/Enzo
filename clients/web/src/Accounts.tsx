@@ -11,7 +11,7 @@ import {
   TAVILY_MANUAL,
 } from "@enzo/chat";
 import type { Disconnected, ProviderConnection } from "@enzo/sdk";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { GoogleSetup } from "./GoogleSetup.tsx";
 import { type Notice, SignInNotice, useSignIn } from "./SignIn.tsx";
@@ -52,6 +52,8 @@ export function Accounts({
   const [leaving, setLeaving] = useState<string | null>(null);
   /** Google asked for the user's own OAuth client: show the setup steps and where to paste it. */
   const [needsGoogleClient, setNeedsGoogleClient] = useState(googleSetup);
+  /** The account whose key box is open: one at a time, and none until asked for. */
+  const [keyFor, setKeyFor] = useState<string | null>(null);
   const accounts = useSignIn(client, {
     onChange,
     onSignedIn: (to) => to === "google" && setNeedsGoogleClient(false),
@@ -96,6 +98,8 @@ export function Accounts({
       return { text: "Your Google setup was removed from this computer." };
     });
 
+  const toggleKey = (provider: string) =>
+    setKeyFor((open) => (open === provider ? null : provider));
   const inCard = rows?.some((r) => r.provider === noticeFor) ?? false;
 
   return (
@@ -115,9 +119,24 @@ export function Accounts({
               <div className="account-head">
                 <BrandMark name={c.provider} label={named(c.provider)} />
                 <strong>{named(c.provider)}</strong>
-                <span className="pill state" title={c.connected ? connectedHow(c) : undefined}>
-                  {c.connected ? "Connected" : "Not connected"}
-                </span>
+                {c.connected ? (
+                  <span className="pill state" title={connectedHow(c)}>
+                    Connected
+                  </span>
+                ) : (
+                  !signsIn(c) && (
+                    <button
+                      type="button"
+                      className="pill-step needs"
+                      aria-label={`${keyFor === c.provider ? "Cancel" : "Connect"} ${named(c.provider)}`}
+                      aria-expanded={keyFor === c.provider}
+                      disabled={busy !== null}
+                      onClick={() => toggleKey(c.provider)}
+                    >
+                      {keyFor === c.provider ? "Cancel" : "Connect"}
+                    </button>
+                  )
+                )}
               </div>
               <small>{c.models.length > 0 ? c.models.join(", ") : c.purpose}</small>
               {c.methods.includes("github") && c.method !== "github" && (
@@ -207,25 +226,46 @@ export function Accounts({
                       Continue with Tavily
                     </button>
                   )}
-                  <KeyForm
-                    provider={c.provider}
-                    {...(c.provider === "github"
-                      ? {
-                          label: "GitHub personal access token",
-                          placeholder: "Paste personal access token",
+                  {signsIn(c) && (
+                    <button
+                      type="button"
+                      className="link"
+                      aria-expanded={keyFor === c.provider}
+                      disabled={busy !== null}
+                      onClick={() => toggleKey(c.provider)}
+                    >
+                      {keyFor === c.provider
+                        ? "Cancel"
+                        : `Use ${c.provider === "github" ? "a token" : "an API key"} instead`}
+                    </button>
+                  )}
+                  {keyFor === c.provider && (
+                    <>
+                      <KeyForm
+                        provider={c.provider}
+                        {...(c.provider === "github"
+                          ? {
+                              label: "GitHub personal access token",
+                              placeholder: "Paste personal access token",
+                            }
+                          : {})}
+                        disabled={busy !== null}
+                        onSubmit={(key) =>
+                          run(c.provider, async () => {
+                            const out = await client.connect(c.provider, key);
+                            setKeyFor(null);
+                            if (!out.replaced) return { text: `Connected ${named(c.provider)}.` };
+                            const ended = signedOut(c.provider, out.replaced);
+                            return {
+                              ...ended,
+                              text: `Connected ${named(c.provider)}. ${ended.text}`,
+                            };
+                          })
                         }
-                      : {})}
-                    disabled={busy !== null}
-                    onSubmit={(key) =>
-                      run(c.provider, async () => {
-                        const out = await client.connect(c.provider, key);
-                        if (!out.replaced) return { text: `Connected ${named(c.provider)}.` };
-                        const ended = signedOut(c.provider, out.replaced);
-                        return { ...ended, text: `Connected ${named(c.provider)}. ${ended.text}` };
-                      })
-                    }
-                  />
-                  <GetAKey provider={c.provider} />
+                      />
+                      <GetAKey provider={c.provider} />
+                    </>
+                  )}
                 </>
               )}
               {c.repositories_url && c.repositories_url !== notice?.link?.href && (
@@ -267,6 +307,9 @@ export function Accounts({
     </section>
   );
 }
+
+/** It has a sign-in of its own; the others take a key, and only a key. */
+const signsIn = (c: ProviderConnection) => c.methods.some((m) => m !== "api_key");
 
 /** A sign-in is signed out of; a key is disconnected. */
 const leaveVerb = (c: ProviderConnection) =>
@@ -374,6 +417,8 @@ function KeyForm({
   onSubmit: (key: string) => Promise<void>;
 }) {
   const [key, setKey] = useState("");
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => box.current?.focus(), []); // opened by a press: ready to paste
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const value = key.trim();
@@ -383,6 +428,7 @@ function KeyForm({
   return (
     <form onSubmit={submit}>
       <input
+        ref={box}
         type="password"
         aria-label={label ?? `${provider} API key`}
         placeholder={placeholder}
