@@ -17,9 +17,6 @@ export type AccountsClient = Pick<
   | "cancelGoogleSignIn"
   | "setGoogleClient"
   | "forgetGoogleClient"
-  | "startTavilySignIn"
-  | "tavilySignIn"
-  | "cancelTavilySignIn"
   | "startGitHubSignIn"
   | "gitHubSignIn"
   | "cancelGitHubSignIn"
@@ -124,9 +121,7 @@ export function describeConnection(c: ProviderConnection): string {
       ? "/login google (or /login google read: reading only)"
       : c.methods.includes("github")
         ? "/login github (or /login github token)"
-        : c.methods.includes("tavily")
-          ? "/login tavily (or /login tavily key)"
-          : `/login ${c.provider}`;
+        : `/login ${c.provider}`;
   const state = c.connected ? `connected (${how})` : `not connected: ${login}`;
   const unlocks = c.models.length > 0 ? c.models.join(", ") : (c.purpose ?? c.tools.join(", "));
   const line = `${c.provider}: ${state} · ${unlocks}`;
@@ -253,38 +248,6 @@ export async function signInWithGoogle(
     );
     if (!waited.ok) return waited;
     return { ok: true, text: waited.attempt.message ?? "Signed in with Google." };
-  } catch (e: unknown) {
-    return { ok: false, text: reasonOf(e) };
-  }
-}
-
-/**
- * Sign in with Tavily (more web searches) from any surface: start, open the browser, then wait
- * for the gateway to hear back from Tavily. Never throws: the result says what happened.
- */
-export async function signInWithTavily(
-  client: Can<"startTavilySignIn" | "tavilySignIn", "cancelTavilySignIn">,
-  options: Omit<SignInOptions, "newAccount">,
-): Promise<SignInResult> {
-  try {
-    const { login_id, url } = await client.startTavilySignIn();
-    try {
-      await options.open(url);
-    } catch {
-      // No browser could be opened: the link below still works.
-    }
-    options.waiting?.(url);
-    const waited = await waitForSignIn(
-      {
-        who: "Tavily",
-        again: "Start again: /login tavily",
-        look: () => client.tavilySignIn(login_id),
-        cancel: async () => client.cancelTavilySignIn?.(login_id),
-      },
-      options,
-    );
-    if (!waited.ok) return waited;
-    return { ok: true, text: waited.attempt.message ?? "Signed in with Tavily." };
   } catch (e: unknown) {
     return { ok: false, text: reasonOf(e) };
   }

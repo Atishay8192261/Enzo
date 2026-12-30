@@ -102,8 +102,8 @@ async def test_search_uses_a_connected_key_and_passes_filters() -> None:
 @pytest.mark.parametrize(
     ("status", "key", "message"),
     [
-        (401, fake_key("tavily"), "rejected the Tavily key: run /login tavily"),
-        (429, None, "limit reached: sign in to a free Tavily account with /login tavily"),
+        (401, fake_key("tavily"), "Tavily key no longer works: run /logout tavily"),
+        (429, None, "limit reached: try again later"),
         (432, fake_key("tavily"), "web search limit reached"),
         (500, None, r"the search service failed \(HTTP 500\)"),
     ],
@@ -112,8 +112,7 @@ async def test_search_failures_say_what_to_do(status: int, key: str | None, mess
     async with client(Recorder(status, {"detail": {"error": "x"}})) as http:
         with pytest.raises(WebToolError, match=message) as exc:
             await search(SearchParams(query="q"), http=http, key=key)
-    if key:
-        assert "connect a free" not in str(exc.value)  # already has a key
+    assert "/login" not in str(exc.value)  # there is nothing to connect for it (ADR 0130)
 
 
 async def test_search_unreachable() -> None:

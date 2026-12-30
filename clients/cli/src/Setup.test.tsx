@@ -40,7 +40,6 @@ function firstRun(over: Partial<Client> = {}, mac = false) {
   const rows = [
     row("anthropic", { models: ["claude-sonnet-5-5"] }),
     row("openai", { models: ["gpt-6.2-sol"], methods: ["api_key", "chatgpt"] }),
-    row("tavily", { tools: ["web_search"] }),
     row("github", { tools: ["github"] }),
     row("google", { tools: ["gmail", "calendar"], methods: ["google"] }),
   ];
@@ -84,7 +83,7 @@ describe("guided setup (ADR 0048)", () => {
     const { client, connect } = firstRun();
     await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
     const first = await until(s, "Your model account");
-    expect(first).toContain("step 1 of 4"); // no Mac step off a Mac
+    expect(first).toContain("step 1 of 3"); // no Mac step off a Mac
     expect(first).toContain("1. Sign in with ChatGPT");
     expect(first).toContain("Claude API key");
     expect(first).toContain("Skip for now");
@@ -99,52 +98,34 @@ describe("guided setup (ADR 0048)", () => {
     expect(connect.mock.calls[0]).toEqual(["anthropic", KEY]);
     expect(checked).toContain("✓ Model");
     await pick(s, "Next step");
-    await until(s, "Web search (optional)");
-  });
-
-  it("signs in to Tavily in the browser when Enzo can, with no key to copy (ADR 0114)", async () => {
-    const { client, rows, connectNow } = firstRun();
-    const search = rows.find((r) => r.provider === "tavily");
-    if (search) search.methods = ["tavily", "api_key"];
-    client.tavilySignIn = async () => {
-      connectNow("tavily", "tavily");
-      return { status: "connected", message: "Signed in with Tavily." };
-    };
-    await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
-    await pick(s, "Skip for now");
-    const step = await until(s, "Web search (optional)");
-    expect(step).toContain("1. Sign in with Tavily");
-    expect(step).not.toContain("copy your API key");
-    await pick(s, "Paste my Tavily key"); // the other way still says where a key is
-    expect(await until(s, "Paste your Tavily API key (hidden)")).toContain("app.tavily.com");
-    await press(s, "ESCAPE");
-    await until(s, "Cancelled. Nothing was saved.");
-    await pick(s, "Sign in with Tavily");
-    await until(s, "✓ Tavily: it works.", 5000);
+    await until(s, "Gmail, Google Calendar and Drive (optional)");
   });
 
   it("a failed check says what to fix, and offers try again or skip", async () => {
     const connect = mock(async () => {
-      throw new Error("/connections/tavily failed: HTTP 422: tavily rejected this key");
+      throw new Error("/connections/github failed: HTTP 422: github rejected this key");
     });
     const { client } = firstRun({ connect });
     await using s = await screen(client, { ready: "Set up Enzo", width: 80 });
     await pick(s, "Skip for now");
-    await pick(s, "Paste my Tavily key");
+    await until(s, "Gmail, Google Calendar and Drive (optional)"); // no step for web search (ADR 0130)
+    await pick(s, "Skip");
+    await pick(s, "Paste my GitHub token");
     await paste(s, KEY);
     await press(s, "RETURN");
-    const failed = await until(s, "✗ tavily rejected this key");
+    const failed = await until(s, "✗ github rejected this key");
     expect(failed).not.toContain("HTTP 422");
-    expect(failed).toContain("Copy the whole key again from app.tavily.com");
+    expect(failed).toContain("Make sure you copied the whole token");
     expect(failed).toContain("1. Try again");
     await type(s, "1");
-    await until(s, "Paste your Tavily API key (hidden)");
+    await until(s, "Paste your GitHub token (hidden)");
     await press(s, "ESCAPE");
     await until(s, "Cancelled. Nothing was saved.");
     await pick(s, "Skip");
-    const google = await until(s, "Gmail, Google Calendar and Drive (optional)");
-    expect(google).toContain("– Model");
-    expect(google).toContain("– Search");
+    const end = await until(s, "Almost there");
+    expect(end).toContain("– Model");
+    expect(end).toContain("– GitHub");
+    expect(end).not.toContain("Search");
   });
 
   it("checks an account that is already connected as soon as its step opens", async () => {
@@ -159,7 +140,6 @@ describe("guided setup (ADR 0048)", () => {
     await using s = await screen(client, { ready: "Set up Enzo", width: 80 });
     await until(s, "✓ Claude key: it works.");
     await pick(s, "Next step");
-    await pick(s, "Skip"); // search
     await pick(s, "Skip"); // google
     const gh = await until(s, "✗ GitHub: could not check the key with github (connection)");
     expect(gh).toContain("Commit statuses: Read");
@@ -215,7 +195,6 @@ describe("guided setup (ADR 0048)", () => {
     await until(s, "Cancelled. Nothing was changed.");
     expect(client.cancelChatGPTSignIn).toHaveBeenCalledTimes(1); // ended in Enzo too
     await pick(s, "Skip for now"); // the choices are back, and the old wait never returns
-    await pick(s, "Skip");
     await pick(s, "Skip");
     await pick(s, "Continue with GitHub");
     await until(s, "Enter this code on GitHub:");
@@ -273,7 +252,7 @@ describe("guided setup (ADR 0048)", () => {
         opened.push(u);
       },
     });
-    for (const skip of ["Skip for now", "Skip", "Skip"]) await pick(s, skip);
+    for (const skip of ["Skip for now", "Skip"]) await pick(s, skip);
     await pick(s, "Continue with GitHub");
     const waiting = await until(s, "Finish signing in with GitHub in your browser");
     expect(waiting).toContain(url);
@@ -312,7 +291,6 @@ describe("guided setup (ADR 0048)", () => {
       },
     });
     await pick(s, "Skip for now"); // model
-    await pick(s, "Skip"); // search
     await pick(s, "Skip"); // google
     const step = await until(s, "1. Continue with GitHub");
     expect(step).toContain("2. Paste my GitHub token");
@@ -332,7 +310,6 @@ describe("guided setup (ADR 0048)", () => {
     if (gh2) gh2.methods = ["github", "api_key"];
     await using s2 = await screen(patRun.client, { ready: "Set up Enzo", width: 80, height: 40 });
     await pick(s2, "Skip for now");
-    await pick(s2, "Skip");
     await pick(s2, "Skip");
     await until(s2, "1. Continue with GitHub");
     await pick(s2, "Paste my GitHub token");
@@ -374,7 +351,6 @@ describe("guided setup (ADR 0048)", () => {
     });
     await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 40 });
     await pick(s, "Skip for now");
-    await pick(s, "Skip");
     const steps = await until(s, "Gmail, Google Calendar and Drive (optional)");
     // The link a user must open is whole, on a line of its own, at 80 columns.
     expect(
@@ -418,8 +394,8 @@ describe("guided setup (ADR 0048)", () => {
       height: 40,
       openUrl: async (url) => void opened.push(url),
     });
-    expect(await until(s, "step 1 of 5")).toContain("○ Mac");
-    for (const _ of [1, 2, 3, 4]) await pick(s, "Skip");
+    expect(await until(s, "step 1 of 4")).toContain("○ Mac");
+    for (const _ of [1, 2, 3]) await pick(s, "Skip");
     const off = await until(s, "✗ Screen Recording is off");
     expect(off).toContain("Accessibility: allowed");
     expect(off).toContain("If you just turned them on: quit Enzo");
@@ -442,7 +418,6 @@ describe("guided setup (ADR 0048)", () => {
     await using s = await screen(client, { ready: "Set up Enzo", width: 80 });
     await until(s, "✓ Claude key: it works.");
     await pick(s, "Next step");
-    await pick(s, "Skip");
     await until(s, "✓ Google: Gmail works.");
     await press(s, "ESCAPE"); // skip the rest
     const end = await until(s, "You're set up");
@@ -503,7 +478,7 @@ describe("guided setup (ADR 0048)", () => {
     const { client } = firstRun();
     await using s = await screen(client, { ready: "Set up Enzo", onQuit });
     await pick(s, "Skip for now");
-    await pick(s, "Skip"); // search: typed keys must not reach the chat's input
+    await pick(s, "Skip"); // typed keys must not reach the chat's input
     await press(s, "ESCAPE");
     await until(s, "Try asking Enzo");
     await press(s, "RETURN");
@@ -522,7 +497,7 @@ describe("guided setup (ADR 0048)", () => {
     await arrow(s, "up"); // wraps to the last: Skip for now
     await until(s, "› 4. Skip for now");
     await press(s, "RETURN");
-    await until(s, "Web search (optional)");
+    await until(s, "Gmail, Google Calendar and Drive (optional)");
   });
 });
 

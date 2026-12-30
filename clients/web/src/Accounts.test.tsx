@@ -61,7 +61,6 @@ function fake(
     checkConnection: async () => ({ ok: true, detail: null }),
     cancelChatGPTSignIn: vi.fn(),
     cancelGoogleSignIn: vi.fn(),
-    cancelTavilySignIn: vi.fn(),
     startChatGPTSignIn: vi.fn(async () => ({
       login_id: "l1",
       url: "http://127.0.0.1:8787/auth/chatgpt/l1",
@@ -98,16 +97,6 @@ function fake(
     },
     setGoogleClient: vi.fn(async () => {}),
     forgetGoogleClient: vi.fn(async () => {}),
-    startTavilySignIn: vi.fn(async () => ({
-      login_id: "t1",
-      url: "http://127.0.0.1:8787/auth/tavily/t1",
-    })),
-    tavilySignIn: async () => {
-      rows = rows.map((r) =>
-        r.provider === "tavily" ? { ...r, connected: true, method: "tavily" } : r,
-      );
-      return { status: "connected" as const, message: "Signed in with Tavily." };
-    },
     startGitHubSignIn: vi.fn(async () => ({
       login_id: "gh1",
       verification_url: "https://github.com/login/device",
@@ -515,22 +504,18 @@ describe("Accounts", () => {
       {
         chatGPTSignIn: pending as unknown as AccountsClient["chatGPTSignIn"],
         googleSignIn: pending,
-        tavilySignIn: pending,
         cancelChatGPTSignIn: cancelled() as unknown as AccountsClient["cancelChatGPTSignIn"],
         cancelGoogleSignIn: cancelled(),
-        cancelTavilySignIn: cancelled(),
       },
       [
         { ...row("openai", false), methods: ["chatgpt", "api_key"] },
         { ...googleRow(), sign_in_app: "enzo" },
-        { ...row("tavily", false), models: [], methods: ["tavily", "api_key"] },
       ],
     );
     render(<Accounts client={client} />);
     for (const [name, cancel, id] of [
       ["ChatGPT", client.cancelChatGPTSignIn, "l1"],
       ["Google", client.cancelGoogleSignIn, "g1"],
-      ["Tavily", client.cancelTavilySignIn, "t1"],
     ] as const) {
       tab.close.mockClear();
       const start = await screen.findByRole("button", { name: `Continue with ${name}` });
@@ -546,9 +531,7 @@ describe("Accounts", () => {
     open.mockRestore();
   });
 
-  it("signs in with Tavily in one click, keeps the key as the other way, and signs out honestly", async () => {
-    const tab = { opener: {} as unknown, location: { href: "about:blank" }, close: vi.fn() };
-    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+  it("lets whoever connected Tavily before sign out of it, honestly", async () => {
     const client = fake(
       {
         disconnect: async () => ({
@@ -558,20 +541,13 @@ describe("Accounts", () => {
           remote_failure: null,
         }),
       },
-      [{ ...row("tavily", false), models: [], methods: ["tavily", "api_key"] }],
+      [{ ...row("tavily", true), method: "tavily", models: [], methods: ["tavily", "api_key"] }],
     );
     render(<Accounts client={client} />);
-    const button = await screen.findByRole("button", { name: "Continue with Tavily" });
-    expect(screen.getByRole("button", { name: "Use an API key instead" })).toBeTruthy();
-    fireEvent.click(button);
-    expect(open).toHaveBeenCalledWith("about:blank", "_blank"); // inside the click: not blocked
-    await waitFor(() => expect(tab.location.href).toBe("http://127.0.0.1:8787/auth/tavily/t1"));
-    await screen.findByText("Signed in with Tavily.", {}, { timeout: 3000 });
-    expect(screen.getByText("Connected").getAttribute("title")).toBe("Tavily sign-in");
     await leave("Sign out", "Sign out of Tavily?");
     const said = await screen.findByText(/Enzo had no way to ask Tavily/);
     expect(said.textContent).toContain("delete the key named mcp_auth_default");
-    open.mockRestore();
+    expect(screen.queryByRole("button", { name: "Continue with Tavily" })).toBeNull();
   });
 
   it("offers your own Google setup, and going back to Enzo's", async () => {
