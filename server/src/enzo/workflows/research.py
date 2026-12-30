@@ -4,7 +4,8 @@ A model writes the report, but code decides what it may cite: every link must be
 of this run read (``read_page`` in the steps' own ledgers). Any other link is taken out and
 listed under "What I could not verify", so a made-up source never reaches the user as one. A
 number in a cited line (a price, a size, a percentage) must be on a page that line cites, as
-Enzo read it; one that is not is listed there too.
+Enzo read it; one that is not is listed there too, and so is a main finding that only one site
+backs.
 The checked report is saved in ``Documents/Research`` and kept in the Library; the chat gets
 its summary, what could not be verified, the sources and where the full report is.
 """
@@ -277,6 +278,29 @@ def unseen_numbers(text: str, pages: Mapping[str, str]) -> list[tuple[str, str]]
     return found
 
 
+def one_site(text: str, read: Collection[str]) -> list[str]:
+    """The main findings (the summary's bullets) that cite pages of one site only."""
+    found: list[str] = []
+    for section in re.split(r"(?m)^(?=## )", text):
+        if _heading(section) != "summary":
+            continue
+        for line in section.splitlines():
+            known = [_known(m, read) for m in LINK.finditer(line)]
+            if len({_owner(u) for u in known if u is not None}) == 1:
+                found.append(_claim(LINK.sub(_shown_words, _LIST_MARK.sub("", line))))
+    return found
+
+
+#: Endings under which each name is someone else's: bbc.co.uk is a site, co.uk is not.
+_SHARED_ENDING = re.compile(r"\.(?:com?|org|net|ac|gov|edu|gob|gouv|or|ne|go)\.[a-z]{2}$")
+
+
+def _owner(url: str) -> str:
+    """Whose page it is: ``news.bbc.co.uk`` and ``www.bbc.co.uk`` are both ``bbc.co.uk``."""
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    return ".".join(host.split(".")[-3 if _SHARED_ENDING.search(host) else -2 :])
+
+
 _LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 
 
@@ -313,6 +337,8 @@ def report(text: str, pages: Mapping[str, str]) -> tuple[str, Checked]:
     ] + [
         f"- “{claim}”: {n} is not on the page it cites." for claim, n in unseen_numbers(body, pages)
     ]
+    if alone := one_site(body, pages):
+        lines.append(f"- Found on one site only: {', '.join(f'“{claim}”' for claim in alone)}")
     if lines:
         body = _add_to_section(body, UNVERIFIED, "\n".join(lines))
     if checked.cited:

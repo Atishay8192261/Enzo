@@ -16,7 +16,7 @@ PINNED = {
     "compare-products": (2, "cb5e3a8e1579f511"),
     "inbox-digest": (1, "0257658dc967cff4"),
     "check-my-prs": (1, "6435facdb337571d"),
-    "deep-research": (1, "c2e90b2c00546f0f"),
+    "deep-research": (2, "8ec730811b05e91f"),
     "draft-replies": (1, "e431717ae80d3f13"),
 }
 
