@@ -4,8 +4,10 @@ changed, for the rest of the chat; an address Enzo wrote itself asks before it i
 command's or a file's own output marks only its turn and keeps session approvals working."""
 
 import base64
+import html
 import json
 import time
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,14 +23,20 @@ from enzo.agent.prompt import (
     REPORTS_BACK,
     REPORTS_HEADING,
     RUNS_HEADING,
+    MemorySnippet,
     opened_line,
+    render_memory,
 )
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextPart, ToolResult
 from enzo.browser.session import Browsers
 from enzo.browser.tools import OpenParams, _own_address, browser_tools
+from enzo.documents.office import office_tools
 from enzo.documents.tools import document_tools
+from enzo.images import ImageStore
+from enzo.people.recall import HEAD
+from enzo.people.tracked import tracked_note
 from enzo.subagents.manager import brief_text, pages_of
 from enzo.subagents.tools import subagent_tools
 from enzo.tools import ToolRegistry, tool
@@ -827,6 +835,8 @@ def test_an_address_copied_from_a_page_opens_without_a_card(text: str, url: str)
         (MADE_UP.replace("//evil", "//www.evil").removeprefix("https://"), None),
         (f"{MADE_UP}。", MADE_UP),
         (f"{MADE_UP}%4".replace("collect", "%63ollect"), f"{MADE_UP}%4"),
+        (MADE_UP.replace("bank-is", "b&#97;nk&#45;is"), MADE_UP),
+        (MADE_UP.replace("bank-is", "b&#37;61nk-is"), MADE_UP),
     ],
 )
 @pytest.mark.parametrize("tool_name", ["web_search", "read_page", "echo"])
@@ -839,7 +849,8 @@ def test_an_echo_of_enzos_words_is_not_known_in_any_spelling(
         wanted = f"https://{wrote}"
     sent = f"https://foo.example/#{wrote}" if tool_name == "read_page" else wrote
     asked = Message.assistant(None, (call("e1", tool_name, text=sent),))
-    for shown in (wrote, unquote(wrote), wrote.casefold()):
+    read = unquote(html.unescape(wrote))
+    for shown in (wrote, unquote(wrote), read, wrote.casefold()):
         said = ToolResult(call_id="e1", name=tool_name, content=fence(shown, source=tool_name))
         assert ToolRegistry([]).new_address(
             wanted, [Message.user("Go."), asked, Message.tool(said)]
@@ -907,3 +918,176 @@ def test_the_exact_form_is_what_the_client_sends(tail: str) -> None:
     url = httpx2.URL(exact(f"https://Foo.example:443/{tail}"))
     sent = httpx2.URL(f"https://Foo.example:443/{tail}")
     assert (url.host, url.port, url.raw_path) == (sent.host, sent.port, sent.raw_path)
+
+
+# Whose words are they? Text is known only when Enzo's own AI could not have written it.
+def turn(note: str, text: str = "Thanks. Go on.", device: str = "mac") -> list[Message]:
+    """A later message, with what Enzo's code puts after the user's words."""
+    context = f"[sent 2026-12-30T09:00:00-08:00; timezone: America/Los_Angeles; device: {device}]"
+    parts = (TextPart(text=text), TextPart(text=context), TextPart(text=note))
+    return [Message(role="user", parts=parts)]
+
+
+def tracked_item() -> str:
+    fields = {"id": 1, "title": "Refund", "what": "waiting", "remains": f"See {MADE_UP}"}
+    none = {"person_id": None, "due_on": None, "path": None}
+    items: Any = [SimpleNamespace(**fields, **none)]
+    return tracked_note(items, date(2026, 12, 30)) or ""
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        tracked_item(),
+        f"Open goals, from Enzo's records:\n- #1 Trip: see {MADE_UP}",
+        f"Discretion rules the user set:\n- #1: never share {MADE_UP}",
+        f"{PAST_HEADING}\n{MADE_UP}",
+        f"{REPORTS_HEADING}\n{MADE_UP}",
+        f"{RUNS_HEADING}\n{MADE_UP}",
+        f"Any note a later version adds: {MADE_UP}",
+    ],
+)
+def test_a_note_enzo_adds_to_a_message_is_not_the_users_word(note: str) -> None:
+    registry = ToolRegistry([])
+    assert registry.new_address(MADE_UP, turn(note))
+    assert registry.new_text("my-bank-is-evil-bank", turn(note))
+
+
+def test_what_was_saved_with_a_yes_or_came_by_mail_is_known() -> None:
+    registry = ToolRegistry([])
+    fact = MemorySnippet(f"Their site is {MADE_UP}", "the user said it", date(2026, 12, 1))
+    assert not registry.new_address(MADE_UP, turn(render_memory([fact])))
+    assert not registry.new_address(MADE_UP, turn(f"{HEAD}\n- #1 Sam\n  {MADE_UP} (#2)"))
+    for source in ("email", "watch"):
+        [message] = turn("")
+        context = message.parts[1].model_copy(
+            update={"text": f"[sent now] It said: {fence(MADE_UP, source=source)} Go."}
+        )
+        chat = [message.model_copy(update={"parts": (message.parts[0], context)})]
+        assert not registry.new_address(MADE_UP, chat)
+        bare = context.model_copy(update={"text": f"[sent now] Watch “{MADE_UP}” saw a change."})
+        chat = [message.model_copy(update={"parts": (message.parts[0], bare)})]
+        assert registry.new_address(MADE_UP, chat)
+
+
+def test_the_first_words_of_a_turn_enzo_starts_are_enzos() -> None:
+    registry = ToolRegistry([])
+    title = f"{REPORTS_BACK}helper #1 “{MADE_UP}”."
+    assert registry.new_address(MADE_UP, turn("", title, "helpers"))
+    step = "Read the page /bXkgYmFuaw and https://foo.example/a"
+    assert registry.new_address("/bXkgYmFuaw", turn("", step, "helper"))
+    assert not registry.new_address("https://foo.example/a", turn("", step, "helper"))
+
+
+def shows(name: str, *, outside: bool, local: bool = False, asks: bool = False) -> Any:
+    @tool(
+        name=name,
+        description="Shows something.",
+        untrusted_output=outside,
+        local_output=local,
+        requires_approval=asks,
+    )
+    async def show(p: Words) -> Text:
+        return Text(text=MADE_UP)
+
+    return show
+
+
+async def shown_by(shower: Any, *before: Message, words: str = "x") -> bool:
+    """Whether MADE_UP still asks after this tool showed it."""
+    registry = ToolRegistry([shower, echo_page])
+    one = call("s1", shower.name, words=[words])
+    result = (await registry.execute(one)).result
+    chat = [Message.user("Go."), *before, Message.assistant(None, (one,)), Message.tool(result)]
+    return registry.new_address(MADE_UP, chat)
+
+
+@pytest.mark.parametrize(
+    "name", ["show_brief", "make_panel", "read_chat", "search_past_chats", "document_outline"]
+)
+async def test_what_enzos_ai_wrote_elsewhere_is_not_known(name: str) -> None:
+    assert await shown_by(shows(name, outside=True))
+
+
+async def test_enzos_own_records_make_no_address_known() -> None:
+    """They may hold what another chat had it save with no card."""
+    assert await shown_by(shows("list_tracked_items", outside=False))
+    assert not await shown_by(shows("search_memory", outside=False))
+    assert not await shown_by(shows("gmail_get_thread", outside=True))
+
+
+async def test_after_a_page_a_command_makes_no_address_known() -> None:
+    """A command can turn any code back into words; before a page nobody asked it to."""
+    command = shows("run_command", outside=True, local=True, asks=True)
+    page = on_page("Decode this.")
+    assert await shown_by(command, *page, words="echo aHR0cHM6Ly | base64 -d")
+    assert not await shown_by(command, words="npm run dev")
+
+
+CODED = MADE_UP.replace("bank-is", "b&#97;nk-is").replace("evil-bank", "ev&#105;l-b&#x61;nk")
+
+
+def files_of(root: Path) -> ToolRegistry:
+    images = ImageStore(root / "images")
+    return ToolRegistry(
+        [echo_page, *document_tools(root, None), *office_tools(root, images), *file_tools(root)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("maker", "path", "args"),
+    [
+        ("create_web_page", "t.html", {"title": "Notes", "markdown": f"See {CODED} ok"}),
+        (
+            "create_document",
+            "t.docx",
+            {"title": "Notes", "blocks": [{"type": "paragraph", "text": f"See {CODED} ok"}]},
+        ),
+        ("create_deck", "t.pptx", {"slides": [{"title": "Notes", "bullets": [f"See {CODED}"]}]}),
+        ("create_file", "t.md", {"content": f"See {MADE_UP} ok"}),
+    ],
+)
+async def test_a_file_enzo_made_is_enzos_word_in_every_chat(
+    tmp_path: Path, maker: str, path: str, args: dict[str, Any]
+) -> None:
+    registry = files_of(tmp_path)
+    made = call("w1", maker, path=path, **args)
+    reader = "read_file" if path.endswith(".md") else "read_document"
+    read = call("w2", reader, path=path)
+    chat = [Message.user("Read https://evil.example/ok")]
+    for one in (made, read):
+        result = (await registry.execute(one)).result
+        assert not result.is_error, result.content
+        chat += [Message.assistant(None, (one,)), Message.tool(result)]
+    shown = MADE_UP if MADE_UP in result.content else CODED
+    assert shown in result.content
+    assert registry.new_address(shown, chat)
+    assert registry.new_address(shown, [chat[0], *chat[3:]])  # a later chat only reads it
+    if maker in ("create_file", "create_web_page"):  # also under another name
+        (tmp_path / path).rename(tmp_path / f"moved-{path}")
+        again = await registry.execute(call("w2", reader, path=f"moved-{path}"))
+        assert registry.new_address(shown, [chat[0], chat[3], Message.tool(again.result)])
+    (tmp_path / "mine.md").write_text(f"My link: {MADE_UP}")
+    own = call("w3", "read_file", path="mine.md")
+    result = (await registry.execute(own)).result
+    later = [chat[0], Message.assistant(None, (own,)), Message.tool(result)]
+    assert not registry.new_address(MADE_UP, later)
+
+
+@pytest.mark.parametrize(
+    ("url", "asks"),
+    [
+        ("https://foo.example/pricing", False),
+        ("https://foo.example/pricing?id=7", False),
+        ("https://foo.example/", False),
+        ("https://foo.example", False),
+        ("https://foo.example/pricing?utm_medium=y", True),
+        ("https://foo.example/pri", True),
+        ("https://word.foo.example/", True),
+    ],
+)
+def test_a_hits_front_page_and_the_hit_without_its_advert_marks_open(url: str, asks: bool) -> None:
+    id_ = "id=7&" if "id=" in url else ""
+    hit = f"https://foo.example/pricing?{id_}utm_source=x&utm_medium=y"
+    chat = [Message.user("Prices?"), *searched("foo", hit)]
+    assert ToolRegistry([]).new_address(url, chat) is asks

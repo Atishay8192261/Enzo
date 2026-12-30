@@ -32,6 +32,7 @@ _MAX_INSIDE = 4
 _PLAIN = re.compile(r"(?:http|https)://[a-z0-9.-]+/(?:[\w/=&?+,;~-]|(?<!/)\.)*", re.ASCII)
 _PAIRS = {")": "(", "]": "[", "}": "{"}
 _SITE = "https://site.invalid"
+_ADVERT = re.compile(r"(?:utm_\w+|gclid|fbclid|msclkid)=")
 
 
 def exact(address: str) -> str:
@@ -91,13 +92,14 @@ def named_in(*texts: str) -> list[str]:
 def forms(address: str) -> frozenset[str]:
     """What may be opened for ``address`` because someone wrote it, in exact form: itself, and
     the few changes models make to an address they copy, each all or nothing so that it carries
-    one bit at most: ``https`` for ``http``, no doubled slash, the last slash, what follows the
-    ``#`` left out. Then the same without its ``https://``, its own part, and its site, with or
-    without ``www.``."""
+    one bit at most: ``https`` for ``http``, no doubled slash, the last slash, without what
+    follows the ``#``, without an advert's marks, or only the site's front page. Then the same
+    without its ``https://``, its own part, and its site, with or without ``www.``."""
     whole = exact(address)
     if whole.startswith("//"):
         return frozenset((whole, f"//{_other_www(whole[2:])}"))
     found = {whole, without_hash(whole)}
+    found |= {_unmarked(a) for a in found}
     found |= {_tidied(a) for a in found}
     found |= {_other_slash(a) for a in found}
     parts: set[str] = set()
@@ -106,12 +108,22 @@ def forms(address: str) -> frozenset[str]:
         if not bare:
             continue
         site = re.split(r"[/?#]", bare, maxsplit=1)[0]
+        front = one[: len(one) - len(bare) + len(site)]
+        parts |= {front, f"{front}/", site, f"{site}/"}
         parts |= {bare, bare[len(site) :], *forms(f"//{site}")}
     return frozenset(found | parts)
 
 
 def _tidied(address: str) -> str:
     return re.sub(r"(?<![:/])/{2,}", "/", address).replace("http://", "https://")
+
+
+def _unmarked(address: str) -> str:
+    """Without what tells a site where a visit came from (``utm_source=…``), all of it."""
+    page, mark, rest = address.partition("?")
+    query, hash_, part = rest.partition("#")
+    kept = [one for one in query.split("&") if not _ADVERT.match(one)]
+    return page + (mark if any(kept) else "") + "&".join(kept) + hash_ + part
 
 
 def _other_slash(address: str) -> str:
