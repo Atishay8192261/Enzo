@@ -20,6 +20,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from enzo import disk
 from enzo.about import About
 from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.delivery import Delivery
@@ -72,6 +73,7 @@ from enzo.ideas import Ideas
 from enzo.images.store import ImageStore
 from enzo.library.store import Library
 from enzo.memory import Fact, FileEdits, Memory
+from enzo.memory.always import always_note, in_note
 from enzo.people import FileEdits as PeopleEdits
 from enzo.people import People, Person, Tracked, tracked_note
 from enzo.people.recall import SHARE, people_edits_note, people_note
@@ -424,6 +426,15 @@ class ConversationService:
         #: their turn lasts (an approval wait included), so a resume answers with them.
         self._live: dict[uuid.UUID, dict[str, ToolResult]] = {}
 
+    async def _always_now(self) -> str | None:
+        """The facts that hold in every chat (ADR 0121): in the instructions part of every
+        request, so they are there whatever the message is about, in a helper's and a scheduled
+        run too, once however long the chat is, and gone the moment one is forgotten."""
+        facts = await self.memory.always() if self.memory else []
+        if facts:  # which ones, never their words
+            log.info("memory.always", extra={"memories": [f.id for f in facts]})
+        return always_note(facts, await self.people.safety() if self.people else ())
+
     def _developer_now(self) -> str | None:
         """Facts about this install, Enzo's persona (ADR 0081), then the user's standing
         instructions (ADR 0061), as they read now: the same bytes on every call until the user
@@ -473,7 +484,8 @@ class ConversationService:
         summaries = await self.store.compactions(conversation_id)
         prompt = compose_prompt(
             system=self._system,
-            developer=self._developer_now(),  # what the next message sends (``_send``)
+            # What the next message sends (``_send``).
+            developer=_joined(self._developer_now(), await self._always_now()),
             memory=(),
             history=repair(await self.store.history(conversation_id)),
             user_message=None,
@@ -748,7 +760,7 @@ class ConversationService:
             live.put(TurnFailed("This chat was deleted."))
         except Exception as exc:  # report, never leave the client hanging
             log.exception("turn.failed")
-            why = f"{type(exc).__name__}: {exc}"
+            why = disk.FULL if disk.is_full(exc) else f"{type(exc).__name__}: {exc}"
             if quiet is not None and quiet.expired():
                 why = f"Nothing came for {QUIET_S / 60:.0f} minutes, so Enzo stopped this reply."
             live.put(TurnFailed(why))
@@ -811,8 +823,10 @@ class ConversationService:
         budget = self.router.config.context.recall_tokens
         people_edits, named = await self._people(text, origin, plan)
         people_block = people_note(named, int(budget * SHARE)) if named else None
+        # What comes with every message is in the instructions already: not said twice.
+        always = await self._always_now()
         memory, past = fit_recall(
-            [_snippet(f, holds.get(f.id)) for f in recalled],
+            [_snippet(f, holds.get(f.id)) for f in recalled if not in_note(f, always)],
             past,
             budget - (text_tokens(people_block) if people_block else 0),
         )
@@ -840,7 +854,7 @@ class ConversationService:
         self._developer_at[conversation_id] = developer = self._developer_now()
         prompt = compose_prompt(
             system=self._system,
-            developer=developer,
+            developer=_joined(developer, always),
             memory=memory,
             history=repair(history),
             user_message=user,
@@ -852,7 +866,7 @@ class ConversationService:
         # it.)
         saved.marked = (len(prompt) - 1, origin) if origin != "user" else None
         # What really went into the prompt, after the budget cut: that is what the user is shown.
-        saved.recalled = (len(prompt) - 1, _recalled(memory, past))
+        saved.recalled = (len(prompt) - 1, _recalled(memory, past, recalled, always))
         return prompt
 
     async def _read_message(
@@ -967,7 +981,8 @@ class ConversationService:
         developer = at[conversation_id] if conversation_id in at else self._developer_now()
         prompt = compose_prompt(
             system=self._system,
-            developer=developer,
+            # Never from before: a fact forgotten while the turn waited is gone.
+            developer=_joined(developer, await self._always_now()),
             memory=[],
             history=history,
             user_message=None,
@@ -1500,6 +1515,7 @@ class ConversationService:
         """Save what is new since this turn's last save. ``running``: the turn goes on;
         ``ends``: how it ended, saved with its last words."""
         marked, used = saved.marked, saved.recalled
+        new = len(messages) - saved.messages
         held = await self.store.save_turn(
             conversation_id,
             messages=[self._kept(conversation_id, m) for m in messages[saved.messages :]],
@@ -1521,6 +1537,10 @@ class ConversationService:
         saved.kept, saved.held = True, held
         if (live := self._turns.get(job)) is not None:
             live.saved(held)
+        if self.memory is not None:  # a memory forgotten while this turn ran leaves its save
+            await self.memory.tidy(conversation_id, new)
+        if self.people is not None:  # and so does a person or fact forgotten meanwhile
+            await self.people.tidy(conversation_id, new)
         if self.index is not None and not running:  # searchable once it is whole
             self.index.wake()
 
@@ -1633,10 +1653,21 @@ def edits_note(edits: FileEdits) -> str:
     return note
 
 
-def _recalled(memory: Sequence[MemorySnippet], past: Sequence[PastExcerpt]) -> Recalled:
-    """The memories and chats left in the prompt, by id (ADR 0084)."""
+def _joined(*parts: str | None) -> str | None:
+    return "\n\n".join(p for p in parts if p) or None
+
+
+def _recalled(
+    memory: Sequence[MemorySnippet],
+    past: Sequence[PastExcerpt],
+    about: Sequence[Fact] = (),
+    always: str | None = None,
+) -> Recalled:
+    """The memories and chats left in the prompt, by id (ADR 0084): also those the message was
+    ``about`` that come with every message anyway."""
+    standing = [f.id for f in about if in_note(f, always)]
     return Recalled(
-        tuple(m.id for m in memory if m.id is not None),
+        (*standing, *(m.id for m in memory if m.id is not None)),
         tuple(dict.fromkeys(e.conversation_id for e in past if e.conversation_id)),
     )
 

@@ -125,6 +125,7 @@ async def test_only_what_fits_the_recall_budget_is_counted(store: Store, tmp_pat
     svc = service(store, ScriptedBrain(SCRIPT), tmp_path)
     async with client(svc) as c:
         await teach_shellfish_and_ramen(c, svc)
+        await _only_when_it_fits(c)
         full = await say(
             c,
             await new_conversation(c),
@@ -165,6 +166,7 @@ async def test_a_budget_too_small_for_anything_counts_nothing(store: Store, tmp_
     svc = service(store, ScriptedBrain(SCRIPT), tmp_path)
     async with client(svc) as c:
         await teach_shellfish_and_ramen(c, svc)
+        await _only_when_it_fits(c)
     none = service(store, ScriptedBrain(SCRIPT[2:]), tmp_path, recall_tokens=10)
     assert none.index is not None
     await none.index.sync()
@@ -174,3 +176,11 @@ async def test_a_budget_too_small_for_anything_counts_nothing(store: Store, tmp_
         assert done["used"] is None
         (reply,) = await replies(c, chat)
         assert "used" not in reply
+
+
+async def _only_when_it_fits(c: httpx2.AsyncClient) -> None:
+    """An allergy comes with every message, outside the recall budget (ADR 0121): taken off, it is
+    recalled like any other memory."""
+    (allergy,) = (await c.get("/memory")).json()["memories"]
+    done = await c.put(f"/memory/{allergy['id']}/always", json={"always": False})
+    assert done.status_code == 200
