@@ -259,7 +259,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   framing rides in `TurnMeta.note` (context part), so clients show only the instruction. `job_var` tells
   `finish_task` which task is running. A task is claimed only while `running_since` is null.
 - Bun's default 5 s test timeout kills a slow test but leaves it running, which breaks the tests after it:
-  `clients/cli/bunfig.toml` sets 20 s. Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
+  the `test` script passes
+  `--timeout 20000` (Bun 1.4 ignores a `timeout` in `bunfig.toml`). Shared terminal test helpers live in `clients/cli/src/testing.tsx`.
 - React reuses a component at the same spot: dialogs get `key={kind}`, or a typed filter carries over.
 - Tree-sitter code highlighting fails inside `bun test` (it warns and falls back) but works from source and
   in compiled binaries.
@@ -317,6 +318,16 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   "stopped". `service.stop` is async; `ConversationService` hooks (`turn_ended`, `moved_on`, `stop`) end what a turn
   left running. Browser tests use a real Chrome/Edge/Chromium (or `ENZO_BROWSER_PATH`) and `tests/browser/shop.py`;
   with `CI` set and no browser they fail, never skip.
+- At most once (ADR 0116, migration 0044): a call is on record (`started_calls`) before it runs; cut off, it is `unknown` and
+  never repeated by Enzo unless its tool is marked `reads=True`. A new tool that only looks something up gets that mark, one
+  that changes anything does not. `enzo.agent.unfinished.settle` closes a cut turn; `service.recover()` runs first at a start.
+  A test that leaves a rig working ends with `idle()`; closing waits for turns to be written down (`service.close`).
+- The saved line (ADR 0117, migration 0048, `enzo.store.turns`): every message and job is a row in `turns` before anything is
+  done with it; `turns.id` is the turn id everywhere. `service.send` never refuses a second message, it waits. The answer to
+  the last open card starts its turn on the server. At a start `recover()` settles, then `go_on()` runs what waited, last.
+  The user's message joins a running turn after its step (`enzo.steer`): a turn starts at `turn_starts`, not at each user message.
+  Apps: `LiveChat` (`clients/chat/src/live.ts`) keeps a window in step (one stream on screen, `chat` events, messages kept until
+  the 200); tests play Enzo with `FakeLine` (`@enzo/chat/testing`).
 - Tools that send text to third parties declare `outbound` (Outgoing: message/field/search/address); MCP servers use `McpServer.outbound` and `Ready(sends=…)` for text outside the arguments; the loop checks them in `_gate`. Privacy tests share one database: the `rules` fixture in `tests/privacy/conftest.py` clears rules; avoid names other tests remember.
 - Tests set `ENZO_EMBEDDINGS=off` (conftest) so no gateway downloads the model; real-model tests need `ENZO_TEST_MODEL_DIR`. pgvector here is 0.6.0, bundled 0.8.7: use only the `vector` type and exact `<=>`. onnxruntime has no type information (mypy override). Dev Postgres needs `postgresql-16-pgvector`.
 - `ConceptEmbedder` splits words at digits and hashes unknown ones onto 64 spare dimensions: a random test word
@@ -802,8 +813,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   target) and Enzo's suggestions with why (the coach's playbooks), open until started (a new chat with it in the box) or
   dismissed (never suggested again); one main chat (`/main`, `/pin`, web "Main"), first in `/chats`; fresh starts stay.
 - [x] Features from other agents (Atishay 2026-12-05, `docs/research/agent-features-2026-12.md`, ADR 0060): `/name words`
-  runs a playbook (its steps sent with the message), and a message sent while Enzo works waits and goes next (↑/Edit
-  takes it back, Esc/Send now stops and sends).
+  runs a playbook (its steps sent with the message), and a message sent while Enzo works is never lost (now ADR 0117:
+  Enter adds it to the job, Send later/ctrl+s waits; the waiting list is edited, moved and removed from any window).
 - [x] About you (EZ-04, ADR 0061): standing instructions in `~/.config/enzo/about.md` (`/about`, web Settings → About you),
   sent with every message in the developer message, never lifting approvals; secrets refused. Claude builds EZ-01, 07, 13, 09
   next.

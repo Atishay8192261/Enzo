@@ -103,6 +103,7 @@ def brief_tools(
         ),
         untrusted_output=True,
         activity=lambda _p: "Putting your brief together",
+        reads=True,
     )
     async def show_brief(_p: ShowParams) -> BriefNow:
         return BriefNow(text=(await brief.compose(user_zone())).text)
