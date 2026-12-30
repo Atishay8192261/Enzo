@@ -1,19 +1,22 @@
 """The chat that changes its model, with scripted ones: that each check can pass and can fail. It
 proves nothing about a real model."""
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
+import pytest
 
-from enzo.brain import Message, RateLimitError, ToolCall
+from enzo.brain import Message, ProviderConnectionError, RateLimitError, ToolCall
 from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.fake import ScriptedBrain
 from enzo.evals.harness import standard_tools
 from enzo.images.store import ImageStore
 from enzo.store.repository import Store
-from tests.auto.change import LOCAL, TURNS, Done, local_brain, run
+from tests.auto.change import LOCAL, STOPS, TURNS, Done, _relay, local_brain, run
 from tests.auto.compare import Rig
 
 
@@ -41,7 +44,9 @@ SECOND = said(
 )
 
 
-async def changed(store: Store, tmp_path: Path, first: Any, second: Any) -> list[Done]:
+async def changed(
+    store: Store, tmp_path: Path, first: Any, second: Any, turns: Any = TURNS
+) -> list[Done]:
     config = load_config()
     config.brains[LOCAL] = local_brain("http://127.0.0.1:1/v1", "small", 200_000)
     brains = {LOCAL: ScriptedBrain(second), "openai": ScriptedBrain(first)}
@@ -54,7 +59,7 @@ async def changed(store: Store, tmp_path: Path, first: Any, second: Any) -> list
             config, build, lambda c: c.model in {"gpt-6-luna", "small"}, store,
             standard_tools(http, lambda: None), ImageStore(tmp_path), http,
         )  # fmt: skip
-        return await run(rig, "gpt-luna", LOCAL)
+        return await run(rig, "gpt-luna", LOCAL, turns)
 
 
 async def test_a_chat_handed_over_well_passes(store: Store, tmp_path: Path) -> None:
@@ -82,3 +87,32 @@ async def test_the_plans_limit_ends_it_and_proves_nothing(store: Store, tmp_path
     limit = RateLimitError("limit", provider="openai", model="gpt-6-luna")
     rows = await changed(store, tmp_path, [limit], said("I stand in."))
     assert [r.status for r in rows] == ["BROKE"]
+
+
+async def test_a_local_ai_that_stops_in_mid_chat(store: Store, tmp_path: Path) -> None:
+    gone = ProviderConnectionError("refused", provider=LOCAL, model="small")
+    local = [*said("ok"), gone]
+    rows = await changed(store, tmp_path, said("heron-42"), local, STOPS)
+    assert [(r.status, r.problem) for r in rows] == [("PASSED", "")] * 3
+    answers = await changed(store, tmp_path, said("heron-42"), said("ok", "heron-42"), STOPS)
+    assert [r.status for r in answers] == ["PASSED", "FAILED", "PASSED"]
+
+
+async def test_the_relay_passes_all_on_until_it_is_stopped() -> None:
+    async def echo(reader: Any, writer: Any) -> None:
+        writer.write(b"got " + await reader.readline())
+        await writer.drain()
+        writer.close()
+
+    async with await asyncio.start_server(echo, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        async with _relay(f"http://127.0.0.1:{port}/v1") as (address, stop):
+            host = urlsplit(address)
+            assert host.path == "/v1"
+            reader, writer = await asyncio.open_connection(host.hostname, host.port)
+            writer.write(b"hello\n")
+            assert await reader.read() == b"got hello\n"
+            writer.close()
+            stop()
+            with pytest.raises(ConnectionRefusedError):
+                await asyncio.open_connection(host.hostname, host.port)

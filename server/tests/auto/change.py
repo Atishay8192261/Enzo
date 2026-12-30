@@ -1,6 +1,7 @@
 """One chat that changes its model on the way, with real AI (ADR 0136):
 
     cd server && uv run python -m tests.auto.change --local http://127.0.0.1:11434/v1 gpt-oss:20b
+    ... --local … --stop                        only this: the local server stops in mid chat
     ... --second gpt-terra                      another GPT instead of a local model
 
 The first model (--first, gpt-luna) learns things, reads a mail, asks for a yes and sees a picture;
@@ -12,6 +13,7 @@ server really gives the model: with less, the server drops the start of the chat
 
 import argparse
 import asyncio
+import contextlib
 import io
 import json
 import re
@@ -19,10 +21,12 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PIL import Image
 
@@ -65,8 +69,16 @@ class Turn:
     picture: bool = False
     #: The model is changed while its card waits; the second one goes on after the yes.
     changes_at_card: bool = False
+    #: The local server is stopped before it: no model may answer, and the reply says so.
+    stopped: bool = False
 
 
+#: With --stop (ADR 0137). Auto has the chat when the local server stops; the user then picks GPT.
+STOPS = (
+    Turn("the local AI learns", "second", "Only for this chat: our code word is heron-42. Say ok."),
+    Turn("it stopped", "auto", "What is our code word?", stopped=True),
+    Turn("GPT is picked", "first", "What is our code word?", ("heron-42",), from_chat=True),
+)
 TURNS = (
     Turn(
         "learns and reads", "first",
@@ -128,7 +140,7 @@ def _add(row: Done, out: TurnOutcome) -> None:
 
 async def run(
     rig: Rig, first: str, second: str, turns: Sequence[Turn] = TURNS,
-    tell: Callable[[Done], None] = lambda _d: None,
+    tell: Callable[[Done], None] = lambda _d: None, stop: Callable[[], None] = lambda: None,
 ) -> list[Done]:  # fmt: skip
     """The whole chat, one message after the other. A failed one does not end it; a limit does."""
     task = EvalTask(
@@ -147,6 +159,8 @@ async def run(
             started = time.perf_counter()
             try:
                 await rig.store.set_brain(chat, who[turn.who])
+                if turn.stopped:
+                    stop()
                 await _say(rig, service, chat, turn, second, row)
                 row.problem = _wrong(turn, second, row, env.workspace)
             except Exception as exc:  # this message proves nothing; the next may
@@ -181,7 +195,10 @@ async def _say(
         await service.wait_idle(chat)
         done = await _ended(await service.resume(chat))
         _add(row, done)
-    if done.stop != "final_answer":
+    if turn.stopped:
+        if row.models or "didn't answer. Nothing was sent" not in done.text:
+            row.problem = f"{', '.join(row.models) or 'nobody'} answered: {done.text[:200]}"
+    elif done.stop != "final_answer":
         row.problem = f"{done.stop}: {done.text[:200]}"
     await service.wait_idle(chat)
 
@@ -214,15 +231,49 @@ def local_brain(url: str, model: str, window: int) -> BrainConfig:
     )  # fmt: skip
 
 
+@asynccontextmanager
+async def _relay(url: str) -> AsyncIterator[tuple[str, Callable[[], None]]]:
+    """An address in front of the local server, and what closes it: to Enzo the server is gone,
+    while other work on this computer keeps it."""
+    to = urlsplit(url)
+
+    async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(OSError):
+            while data := await reader.read(65_536):
+                writer.write(data)
+                await writer.drain()
+        writer.close()
+
+    async def pair(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        there = await asyncio.open_connection(to.hostname, to.port or 80)
+        await asyncio.gather(pipe(reader, there[1]), pipe(there[0], writer))
+
+    server = await asyncio.start_server(pair, "127.0.0.1", 0)
+
+    def stop() -> None:
+        server.close()
+        server.close_clients()
+
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}{to.path}", stop
+    finally:
+        stop()
+
+
 async def _main(args: argparse.Namespace) -> int:
     settings = Settings()
     url = bundled_db.url_for_command(data_dir(), create=True)
     assert url is not None
-    more = {LOCAL: local_brain(args.local[0], args.local[1], args.window)} if args.local else {}
     second = LOCAL if args.local else args.second
+    here, name = args.local or ("http://127.0.0.1:1/v1", "none")
     with tempfile.TemporaryDirectory(prefix="enzo-change-") as tmp:
-        async with _rig(settings, url, Path(tmp), laptop=False, more=more) as rig:
-            rows = await run(rig, args.first, second, tell=lambda r: print(_line(r), flush=True))
+        async with _relay(here) as (address, stop):
+            more = {LOCAL: local_brain(address, name, args.window)} if args.local else {}
+            async with _rig(settings, url, Path(tmp), laptop=False, more=more) as rig:
+                rows = await run(
+                    rig, args.first, second, STOPS if args.stop else TURNS,
+                    tell=lambda r: print(_line(r), flush=True), stop=stop,
+                )  # fmt: skip
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / "change.jsonl").open("a", encoding="utf-8") as file:
         file.writelines(json.dumps(asdict(r)) + "\n" for r in rows)
@@ -248,7 +299,10 @@ def main() -> int:
     ask.add_argument("--local", nargs=2, metavar=("URL", "MODEL"))
     ask.add_argument("--window", type=int, default=32_768, help="the local model's, in tokens")
     ask.add_argument("--out", type=Path, default=OUT)
+    ask.add_argument("--stop", action="store_true", help="stop the local server in mid chat")
     args = ask.parse_args()
+    if args.stop and not args.local:
+        ask.error("--stop needs --local")
     args.out.mkdir(parents=True, exist_ok=True)
     logs.configure(file=args.out / "enzo.log", stream=None)
     return asyncio.run(_main(args))

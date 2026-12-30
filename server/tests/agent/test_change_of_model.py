@@ -30,7 +30,7 @@ SECRET = "the-old-models-hidden-thinking"
 
 def catalogue() -> BrainsConfig:
     def one(api: str, model: str, provider: str, **more: Any) -> dict[str, Any]:
-        base = {"base_url": "http://x.example/v1"} if provider == "local" else {}
+        base = {"base_url": "http://127.0.0.1:9/v1"} if provider == "local" else {}
         return {
             "api": api, "model": model, "provider": provider, "api_key_env": "K",
             "tier": "balanced", **base, **more,

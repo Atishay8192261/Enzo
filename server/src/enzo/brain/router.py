@@ -99,6 +99,13 @@ class RoutePlan:
     reason: str
 
 
+#: Outcomes of a call that no model answered.
+_NO_ANSWER = {"connection", "timeout", "server_error", "rate_limit"}
+#: What the user reads when a local model gave no answer (ADR 0137).
+LOCAL_AWAY = (
+    "Your local AI{name} didn't answer. Nothing was sent to a company.\n"
+    "Start it and send again, or pick another model: this chat then goes to that company."
+)
 #: Nearest tiers first when a provider has no brain in the asked tier: stronger before weaker.
 _NEAREST: dict[Tier, tuple[Tier, ...]] = {
     "fast": ("fast", "balanced", "powerful"),
@@ -114,6 +121,15 @@ class NoBrainAvailableError(BrainError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, provider="none", model="none")
+
+
+class LocalAwayError(BrainError):
+    """Auto has a chat of a local model that is not connected now (ADR 0137)."""
+
+    kind = "connection"
+
+    def __init__(self) -> None:
+        super().__init__(LOCAL_AWAY.format(name=""), provider="none", model="none")
 
 
 class CantSeeImagesError(BrainError):
@@ -281,6 +297,7 @@ class Router:
         if override is not None and override not in brains and override not in TIERS:
             msg = f"unknown brain or tier {override!r}"
             raise KeyError(msg)
+        self._local_is_there(affinity, override)
         order = [p for p in self._providers(affinity) if provider in (None, p)]
         if override in brains:
             chosen = brains[override]
@@ -288,13 +305,8 @@ class Router:
                 raise CantSeeImagesError(self._cant_see(override))
             others = [p for p in order if p != chosen.provider_name]
             backup = self._candidates(chosen.tier, others, vision=vision)
-            plan = RoutePlan(
-                task,
-                chosen.tier,
-                override,
-                backup[0][0] if backup else None,
-                "selected by user",
-            )
+            stands_in = self._stands_in(override, backup)
+            plan = RoutePlan(task, chosen.tier, override, stands_in, "selected by user")
         else:
             tier: Tier = override if override in TIERS else self._config.tier_of(task)
             first = self._config.routing.made_for.get(task, ()) if override is None else ()
@@ -313,7 +325,7 @@ class Router:
                 reason += f"; {brains[primary].provider_name} has no {tier} brain, using {got}"
             if vision:
                 reason += "; the prompt has an image: only brains that can see"
-            plan = RoutePlan(task, tier, primary, backup[0][0] if backup else None, reason)
+            plan = RoutePlan(task, tier, primary, self._stands_in(primary, backup), reason)
         if quiet:
             return plan
         log.info(
@@ -327,6 +339,34 @@ class Router:
             },
         )
         return plan
+
+    def _stands_in(self, primary: str, backup: Sequence[tuple[str, Tier]]) -> str | None:
+        """Who answers when ``primary`` does not. A local model's chat never goes to a company by
+        itself: the user picks another model for it (ADR 0137)."""
+        brains = self._config.brains
+        return next((n for n, _ in backup if brains[n].local or not brains[primary].local), None)
+
+    def no_answer(self, exc: BrainError | AllBrainsFailedError) -> str | None:
+        """The words for a chat whose local model gave no answer; None for any other failure."""
+        if isinstance(exc, LocalAwayError):
+            return str(exc)
+        tried = [a for a in exc.attempts if isinstance(a, CallRecord)]
+        if not tried or not all(self._config.brains[a.brain].local for a in tried):
+            return None
+        if tried[-1].outcome not in _NO_ANSWER:
+            return None
+        return LOCAL_AWAY.format(name=f" ({self._config.brains[tried[0].brain].model})")
+
+    def _local_is_there(self, affinity: str | None, override: str | None) -> None:
+        """Raises when the chat's answers came from a local model that is not connected now. One
+        that is in no catalogue any more may have been local too. A strength the user picked
+        names no company; a model does."""
+        if override in self._config.brains:
+            return
+        company = (affinity or "").partition("@")[2]
+        own = [c.local for c in self._config.brains.values() if c.provider_name == company]
+        if company and (any(own) or not own) and company not in self._providers(affinity):
+            raise LocalAwayError
 
     def _leaves(self, sees: str, stays: str, affinity: str | None) -> bool:
         """Going to ``sees`` for an old image would take the chat from the company that has it,

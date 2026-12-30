@@ -500,7 +500,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
                 "The part above is kept; send again to continue."
             )
         else:
-            text = f"I could not get an answer: {exc}"
+            text = ask.router.no_answer(exc) or f"I could not get an answer: {exc}"
         yield turn.done("brain_failure", text, failure=kind)
         return
     if routed is None:  # router.stream always ends in RoutedDone or raises; guard regardless

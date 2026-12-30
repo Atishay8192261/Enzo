@@ -54,7 +54,7 @@ from enzo.agent.used import Used, read_back
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
 from enzo.brain.models import ImagePart, Message, TextDelta, TextPart, ToolResult, looks
-from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
+from enzo.brain.router import CallRecord, LocalAwayError, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
@@ -940,8 +940,8 @@ class ConversationService:
             self.router.plan(
                 task, override=info.brain, affinity=info.routes_as, quiet=True, vision=True
             )
-        except NoBrainAvailableError:
-            return  # nothing connected at all: the turn says so in its usual words
+        except (NoBrainAvailableError, LocalAwayError):
+            return  # nothing to answer it: the turn says so in its usual words
 
     async def _past_chats(self, text: str, conversation_id: uuid.UUID) -> list[PastExcerpt]:
         """Turns of other chats this message is about, by meaning only (spec §6.3)."""
