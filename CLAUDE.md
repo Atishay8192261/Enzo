@@ -18,6 +18,8 @@ Read this first in every session. It carries the context from earlier sessions.
 - **Coding discipline (Atishay, 2026-12-02):** load the `karpathy-guidelines` skill (`.claude/skills/karpathy-guidelines`)
   before writing or changing code, and follow it: surface assumptions, simplest code that works, surgical changes only,
   verifiable success criteria. Build agents follow it too.
+- **DRY, KISS, YAGNI, SOLID everywhere (Atishay, 2026-12-30):** a rule lives in one place; the simplest thing that works;
+  nothing nobody asked for; each part does one job.
 
 ## Decisions from Atishay (2026-11-17)
 
