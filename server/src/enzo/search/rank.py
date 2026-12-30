@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from enzo.search.sources import Found, Source
+from enzo.search.sources import Found, Source, carries
 
 #: Words that say how something is asked, not what: they would stop a source from matching.
 _FILLER = frozenset(
@@ -121,16 +121,8 @@ def coverage(found: Found, words: Sequence[str]) -> float:
     if not words:
         return 1.0
     title, rest = found.title.casefold(), f"{found.snippet} {found.url}".casefold()
-    seen = [1.0 if _in(w, title) else 0.5 if _in(w, rest) else 0.0 for w in words]
+    seen = [1.0 if carries(title, w) else 0.5 if carries(rest, w) else 0.0 for w in words]
     return sum(seen) / len(words)
-
-
-def _in(word: str, text: str) -> bool:
-    word = word.casefold()
-    if not word.isascii():
-        return word in text  # many scripts put no spaces between words
-    stem = word[:-1] if len(word) > 4 and word.endswith("s") else word
-    return re.search(rf"(?<!\w){re.escape(stem)}", text) is not None
 
 
 def _spread(best: Sequence[Ranked], limit: int) -> list[Ranked]:
