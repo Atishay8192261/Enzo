@@ -16,7 +16,6 @@ jobs:
       - run: |
           clients/mac/build.sh /tmp/one && clients/mac/build.sh /tmp/two
           diff -r /tmp/one /tmp/two && echo "built twice: the same bytes"
-      - run: clients/mac/inject.sh /tmp/one
       - run: clients/mac/prove.sh /tmp/one
       - name: The app, to keep in the package
         run: tar -C /tmp/one -cf - Enzo.app | base64 | sed 's/^/APP /'
