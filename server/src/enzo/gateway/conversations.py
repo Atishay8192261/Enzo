@@ -611,14 +611,16 @@ async def _erase(
 
 
 async def _stop_owned(s: ConversationService, request: Request, chats: list[uuid.UUID]) -> None:
-    """Stop what only ``chats`` started, and wait for any step it is in to finish. A helper may
-    have asked another meanwhile, so it looks again until nothing new is at work."""
+    """Stop ``chats`` and what only they started, and wait for any step their helpers are in to
+    finish. A helper may have asked another meanwhile, so it looks again until nothing new is at
+    work."""
     flows = getattr(request.app.state, "workflows", None)
     helpers = s.planner if isinstance(s.planner, Subagents) else None
     for _ in range(3):
         owned = await s.store.owned_work(chats)
-        for chat in owned.chats:  # first: a turn that ends starts what waits behind it
+        for chat in (*chats, *owned.chats):  # first: a turn that ends starts what waits behind it
             await s.drop_waiting(chat)
+            s.stop_between_steps(chat)  # also one just taken from the line, not begun yet
         # Also a helper an earlier try stopped: it is closed, but its last step may still run.
         busy = [chat for chat in owned.chats if not await s.finished(chat, 0)]
         if not owned.open_helpers and not owned.open_runs and not busy:
