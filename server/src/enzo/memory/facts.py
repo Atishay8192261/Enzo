@@ -49,6 +49,9 @@ class Fact:
     imported_from: str | None = None
     #: Kept and found by search, never recalled unasked (ADR 0094).
     quiet: bool = False
+    #: Why it comes with every message (ADR 0121, ``always.why_sent``); None: only when a message
+    #: is about it.
+    always: Literal["safety", "diet", "self", "manner"] | None = None
 
 
 def same_key(text: str) -> str:

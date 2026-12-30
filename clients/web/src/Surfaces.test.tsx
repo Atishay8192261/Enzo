@@ -374,6 +374,7 @@ function client(overrides: Partial<Client> = {}): Client {
     memories: vi.fn(async () => ({ memories: [], file: null })),
     forgetMemory: vi.fn(),
     setMemoryQuiet: vi.fn(),
+    setMemoryAlways: vi.fn(),
     readImport: vi.fn(),
     saveImport: vi.fn(),
     playbook: vi.fn(),
@@ -1676,6 +1677,33 @@ describe("quiet memories in the web app (ADR 0094)", () => {
     fireEvent.click(within(priya).getByRole("button", { name: "May bring up" }));
     await waitFor(() => expect(within(priya).queryByText("quiet")).toBeNull());
     expect(setMemoryQuiet).toHaveBeenLastCalledWith(5, false);
+  });
+
+  it("says which facts are always in mind, and takes one off and puts it back", async () => {
+    const nuts = { ...KNEE, id: 6, text: "Is allergic to nuts.", always: "safety" as const };
+    const setMemoryAlways = vi.fn(async (_id: number, always: boolean) => ({
+      ...nuts,
+      always: always ? ("safety" as const) : null,
+    }));
+    const panel = await openSettings(
+      client({
+        memories: vi.fn(async () => ({ memories: [KNEE, nuts], file: null })),
+        setMemoryAlways,
+      }),
+      "Memories",
+    );
+    const list = within(panel).getByRole("region", { name: "What Enzo remembers" });
+    const row = (await within(list).findByText("Is allergic to nuts.")).closest("li");
+    const knee = within(list).getByText("Saw Dr. Lee about my knee.").closest("li");
+    if (!row || !knee) throw new Error("rows missing");
+    expect(within(row).getByText("always in mind")).toBeTruthy();
+    expect(within(knee).queryByRole("button", { name: /lways/ })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Not always" }));
+    await waitFor(() => expect(within(row).queryByText("always in mind")).toBeNull());
+    expect(setMemoryAlways).toHaveBeenLastCalledWith(6, false);
+    fireEvent.click(within(row).getByRole("button", { name: "Always" }));
+    await within(row).findByText("always in mind");
+    expect(setMemoryAlways).toHaveBeenLastCalledWith(6, true);
   });
 
   it("deletes a memory only after asking, the way /forget does", async () => {
