@@ -1491,6 +1491,8 @@ class ConversationService:
         """What the turn is routed as, and the stronger model it goes on with if its job went up
         before it waited or was cut off (ADR 0139)."""
         up = await self.store.went_up(chat) if resume else None
+        if up is not None and not self.router.still_up(*up):
+            up = None
         return plan.task or self._classified(prompt, resume=resume), up
 
     def _classified(self, prompt: Sequence[Message], *, resume: bool) -> TaskKind:

@@ -1478,15 +1478,24 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
 
 async def _companies(session: AsyncSession, chat: uuid.UUID) -> list[str]:
     """Whose models answered in ``chat``, the last one first. Those that only stood in for one that
-    was down come after: Auto goes back to the other, but a local one still counts (ADR 0137)."""
-    at = func.max(BrainCallRow.started_at)
-    found = await session.scalars(
-        select(BrainCallRow.provider)
+    was down come after: Auto goes back to the other, but a local one still counts (ADR 0137).
+    Before a stronger one that did a job comes the model it did it for, by name: that one may have
+    given no answer at all, and the chat is still its (ADR 0139)."""
+    row = (BrainCallRow.provider, BrainCallRow.fallback_from, BrainCallRow.attempt)
+    calls = await session.execute(
+        select(*row)
         .where(BrainCallRow.conversation_id == chat, BrainCallRow.outcome == "ok")
-        .group_by(BrainCallRow.provider)
-        .order_by(at.filter(BrainCallRow.fallback_from.is_(None)).desc().nulls_last(), at.desc())
+        .group_by(*row)
+        .order_by(func.max(BrainCallRow.started_at).desc())
     )
-    return list(found)
+    own: list[str] = []
+    began: list[str] = []
+    others: list[str] = []
+    for company, instead_of, attempt in calls:
+        (own if instead_of is None else others).append(company)
+        if instead_of is not None and attempt == 1:
+            began.append(instead_of)
+    return list(dict.fromkeys([*own, *began, *others]))
 
 
 async def _home(session: AsyncSession, chat: Conversation) -> tuple[str, ...]:

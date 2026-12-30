@@ -145,6 +145,31 @@ async def test_a_local_ai_that_is_down_is_the_same_case(store: Store, tmp_path: 
     assert (await say(rig.svc, chat, "and now?")).outcome.text == WORDS
 
 
+async def test_a_chat_on_auto_stays_local_after_its_first_job_went_up(
+    store: Store, tmp_path: Path
+) -> None:
+    down = ProviderConnectionError("refused", provider="mac", model="mac")
+    rig = Rig(store, tmp_path, said=True, mac=[down, SAY("Mine.")], gpt=[SAY("Here.")])
+    chat = await store.create_conversation(brain="mac")
+    assert (await say(rig.svc, chat, "hi")).outcome.text == "Here."
+    await store.set_brain(chat, None)
+    fork = await store.fork(chat)
+    assert (await say(rig.svc, chat, "and now?")).outcome.text == "Mine."
+    copy = await store.conversation(fork)
+    assert copy is not None
+    assert rig.router.plan("streaming", affinity=copy.routes_as).primary == "mac"
+
+
+async def test_a_yes_taken_back_holds_for_a_job_that_waits(store: Store, tmp_path: Path) -> None:
+    mac = [fails(), fails(), fails(), SAY("I could not.")]
+    rig = Rig(store, tmp_path, said=True, mac=mac, gpt=[calls("send_email", value="x")])
+    chat = await store.create_conversation(brain="mac")
+    card = (await say(rig.svc, chat, "send it")).outcome
+    rig.companies.save(allowed=False)
+    assert (await rig.answer(chat, card, yes=False)).text == "I could not."
+    assert rig.asked("gpt") == 1
+
+
 @pytest.mark.parametrize("brain", ["mac", None])
 async def test_a_photo_that_a_local_ai_cannot_see_is_the_same_case(
     store: Store, tmp_path: Path, brain: str | None

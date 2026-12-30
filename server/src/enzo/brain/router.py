@@ -368,7 +368,7 @@ class Router:
         local = {n for n, c in brains.items() if c.local}
 
         def of(company: str) -> set[str]:
-            return {n for n, c in brains.items() if c.provider_name == company}
+            return {n for n, c in brains.items() if company in (n, c.provider_name)}
 
         had = [of(company) for company in companies_of(affinity)]
         if picked not in local and not any(not own or own & local for own in had):
@@ -460,6 +460,15 @@ class Router:
             return TIERS.index(got) < TIERS.index(tier), not home, got != tier
 
         return sorted(out, key=rank)  # stable
+
+    def still_up(self, up: str, began: str) -> bool:
+        """Whether a job that went from ``began`` up to ``up`` may go on there: not once the user
+        took back that a company may do what a local one can't."""
+        brains = self._config.brains
+        if up not in brains:
+            return False
+        stays = brains[up].local or (began in brains and not brains[began].local)
+        return stays or self.companies.read() is not False
 
     def next_up(
         self,
