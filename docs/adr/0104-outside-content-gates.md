@@ -69,7 +69,7 @@ Three ways text Enzo reads could act for its writer without a card:
    addresses in those records are known. Of an earlier chat's words, Enzo's code lists the addresses that needed no yes in
    that chat ("Addresses above that Enzo did not write"); only those are known. A chat that read nothing opens what Enzo
    knows by itself without a card, but an address that stands in unlisted words from another chat asks there too.
-5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
+5. **A helper inherits the mark.** A helper started from a chat marked remote (since 2026-12-30 local too) gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted
    `conftest.py` only after remote content, so local content (a cloned README) or a plain request could still have
