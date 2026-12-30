@@ -118,8 +118,7 @@ def _repositories(top: Path) -> set[Path]:
     for file in (Path(os.fsdecode(name)) for name in found.split(b"\0") if name):
         repo = file.parent
         if file.name == "commondir":
-            named = (_body(file) or b"").decode("utf-8", "replace").strip()
-            repo = Path(os.path.normpath(file.parent / named)).resolve()
+            repo = Path(os.path.normpath(file.parent / _pointer(file))).resolve()
             if not repo.is_relative_to(top):
                 continue
         repos.add(repo)
@@ -165,42 +164,34 @@ def _put_git_back(before: dict[Path, _Repo], top: Path) -> list[str]:
     return undone
 
 
-def runs_something(folder: Path) -> str | None:
-    """What makes git run a program of the repository's own, or reads settings Enzo does not check:
-    a hook, a setting, a submodule. None when nothing does."""
-    git = _git_of(folder)
-    if hooks := sorted(name for name in _hooks(git / "hooks") if not name.endswith(".sample")):
-        return f".git/hooks/{hooks[0]}"
-    if (git / "modules").exists():
-        return "submodules"
-    config = git / "config"
-    settings = None if config.is_symlink() else _settings(_body(config))
-    if settings is None:
-        return ".git/config"
-    return next((key for key, _ in settings if not _HARMLESS.match(key.lower())), None)
+def remotes(at: Path) -> list[str]:
+    """The addresses that the repository ``at`` is in goes to. Only to say which one it is."""
+    git = _git_dir(at)
+    if git is None:
+        return []
+    settings = _settings(_body(git / _pointer(git / "commondir") / "config")) or []
+    return [value for key, value in settings if re.fullmatch(r"remote\..*\.url", key)]
 
 
-def remotes(folder: Path) -> list[str]:
-    """The addresses that git in the repository at ``folder`` goes to."""
-    settings = _settings(_body(_git_of(folder) / "config")) or []
-    return [value for key, value in settings if re.fullmatch(r"remote\..*\.(push)?url", key)]
+def head(at: Path) -> str | None:
+    """The branch that the repository ``at`` is in is on."""
+    git = _git_dir(at)
+    found = (
+        re.fullmatch(rb"ref: refs/heads/([^\r\n]+)\n?", _body(git / "HEAD") or b"") if git else None
+    )
+    return found[1].decode("utf-8", "replace") if found else None
 
 
-def _git_of(folder: Path) -> Path:
-    """Where the repository at ``folder`` keeps its settings and hooks."""
-    git = folder / ".git"
-    if git.is_file():  # a worktree: the repository is elsewhere
-        named = (_body(git) or b"").decode("utf-8", "replace").strip()
-        git = (folder / named.removeprefix("gitdir:").strip()).resolve()
-    common = (_body(git / "commondir") or b"").decode("utf-8", "replace").strip()
-    return (git / common).resolve()
+def _git_dir(at: Path) -> Path | None:
+    git = next((f / ".git" for f in (at, *at.parents) if (f / ".git").exists()), None)
+    if git is not None and git.is_file():  # a worktree: the repository is elsewhere
+        return git.parent / _pointer(git).removeprefix("gitdir: ")
+    return git
 
 
-def nested(folder: Path) -> list[Path]:
-    """The repositories inside the one at ``folder``: git looks into them too (``status``)."""
-    args = ["find", str(folder), "-mindepth", "2", "-iname", ".git", "-prune", "-print0"]
-    found = subprocess.run(args, capture_output=True, check=False).stdout  # noqa: S603
-    return [Path(os.fsdecode(name)).parent for name in found.split(b"\0") if name]
+def _pointer(file: Path) -> str:
+    """The folder that ``file`` names, as git reads it: a space at either end is part of it."""
+    return os.fsdecode((_body(file) or b"").partition(b"\0")[0]).rstrip("\r\n")
 
 
 def _put_hooks_back(

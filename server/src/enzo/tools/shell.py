@@ -27,8 +27,7 @@ import shlex
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Sequence
 from pathlib import Path
 from textwrap import shorten
 from typing import Any, ClassVar, Protocol
@@ -37,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from enzo.boxes import github, keeper, needs
-from enzo.boxes.kept import kept
+from enzo.boxes.kept import kept, remotes
 from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
 from enzo.boxes.reach import (
     MAC,
@@ -199,8 +198,8 @@ def shell_tools(
         refuse_bare_clone(params.command, folder)
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         last_way_out(params)
+        params = params.model_copy(update=await needed(params, folder))
         refuse_hidden(params, folder, root, private)
-        params = params.model_copy(update=await needed(params, folder, root))
         opens = opened(params, folder)
         return Prepared(
             params.model_copy(update={"files": pins, "opens": opens}),
@@ -401,6 +400,8 @@ def command_rule(asked: Asked, folder: Path) -> SessionRule | AlwaysAsks:
 
 def opened(asked: Asked, folder: Path) -> list[str]:
     """Where each path that the command names leads now, and whether it can be boxed."""
+    if asked.github:
+        return []
     paths = [*named_paths(asked.command, folder), *_hidden_paths(asked)]
     return [str(p) for p in paths] + ([] if can_box() else ["no sandbox"])
 
@@ -414,17 +415,22 @@ def check_opens(opens: list[str] | None, asked: Asked, folder: Path) -> None:
         raise FileToolError(msg)
 
 
-async def needed(asked: Asked, folder: Path, top: Path) -> dict[str, bool]:
+async def needed(asked: Asked, folder: Path) -> dict[str, Any]:
     """What the command plainly needs beyond what was asked for, so the first card says it. Refuses,
     before the user is asked, one that no sandbox can run."""
     if asked.outside_sandbox or not can_box():
         return {"github": False}
-    if program := needs.never_boxed(asked.command):
+    try:
+        whole = await asyncio.to_thread(github.complete, asked.command, folder)
+    except github.NoRepositoryError as exc:
+        raise FileToolError(str(exc)) from exc
+    if whole and await token(_env()):
+        return {"github": True, "command": whole, "internet": False, "this_computer": False}
+    at = await asyncio.to_thread(remotes, folder / needs.folder_of(asked.command))
+    if what := needs.never_boxed(asked.command, at):
         _may_leave(asked.command)
-        msg = f"{program} does not work in the sandbox. Ask again with outside_sandbox: true."
+        msg = f"{what} does not work in the sandbox. Ask again with outside_sandbox: true."
         raise FileToolError(msg)
-    if await signs_in(asked, folder, top):
-        return {"github": True, "internet": False}
     return {
         "github": False,
         "internet": asked.internet or needs.internet(asked.command),
@@ -432,39 +438,21 @@ async def needed(asked: Asked, folder: Path, top: Path) -> dict[str, bool]:
     }
 
 
-async def signs_in(asked: Asked, folder: Path, top: Path) -> bool:
-    """Whether ``asked`` gets the sign-in of the user's ``gh`` in its box. Refuses, before the user
-    is asked, one that needs it and cannot get it."""
-    if asked.outside_sandbox or not can_box() or not github.named(asked.command):
-        return False
-    try:
-        only = github.plain(asked.command, folder, top)
-    except github.ElsewhereError:
-        return False
-    except github.NotPlainError:
-        if not github.needs(asked.command) or await token(_env()) is None:
-            return False
-        _may_leave(asked.command)
-        raise
-    return only is not None and await token(_env()) is not None
-
-
 async def space_for(
     asked: Asked, boxes: Boxes, folder: Path, top: Path, *, own_words: bool = False
 ) -> Space:
-    if asked.github and not asked.outside_sandbox:  # looked at again: the yes may be hours old
-        only, sign_in = github.plain(asked.command, folder, top), await token(_env())
-        if only is not None and sign_in is not None:
-            own_words = own_words and only.top.samefile(top)
-            return Space(boxes, only.top, internet=True, own_words=own_words, github=sign_in)
+    sign_in = None
+    if asked.github and not asked.outside_sandbox and github.exact(asked.command):
+        sign_in = await token(_env())
     return Space(
         boxes,
         top,
-        internet=asked.internet,
+        internet=asked.internet or sign_in is not None,
         this_computer=asked.this_computer,
         hidden=tuple(_hidden_paths(asked)),
         outside_sandbox=asked.outside_sandbox,
         own_words=own_words,
+        github=sign_in,
     )
 
 
@@ -474,7 +462,7 @@ def _hidden_paths(asked: Asked) -> list[Path]:
 
 def refuse_hidden(asked: Asked, folder: Path, top: Path, private: Sequence[Path]) -> None:
     """Refuses a command that names a hidden file it could not read, before the user is asked."""
-    if asked.outside_sandbox or not can_box():
+    if asked.outside_sandbox or asked.github or not can_box():
         return
     said, never = _hidden_paths(asked), never_opened(private)
     named = hidden_names(asked.command, folder, top=top)
@@ -506,9 +494,7 @@ def card_words(
     if not can_box():
         return f"Run this in {where} (no sandbox here: {_ALL}): {asked.command}"
     more = _network(asked)
-    if asked.github and (only := github.plain(asked.command, folder, top)):
-        # What it names is all in one folder (``enzo.boxes.allowed``); a path in a text is a text.
-        more += "" if only.top == top.resolve() else f", opening {_listed([only.top])}"
+    if asked.github:  # it opens nothing: a path in its text is only text
         return f"Run this in {where}{more}: {asked.command}"
     reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
     if reach.named:
@@ -637,9 +623,9 @@ async def run(command: str, folder: Path, timeout_s: float, space: Space) -> Com
     """Run ``command`` with ``sh -c`` in ``folder``, in a box that opens ``space.top`` and what the
     command names, under a keeper that stops all it started on timeout, on cancellation, and when
     Enzo dies (ADR 0118)."""
-    async with _apart(space), kept(space.top, own_words=space.own_words) as put_back:
-        if space.github:  # what is on disk may have changed since it was looked at
-            await asyncio.to_thread(github.plain, command, folder, space.top)
+    if space.github:  # it opens no folder of the user's
+        return await _run(command, folder, timeout_s, space)
+    async with kept(space.top, own_words=space.own_words) as put_back:
         result = await _run(command, folder, timeout_s, space)
     if put_back.undone:
         undone = ", ".join(put_back.undone)
@@ -648,42 +634,11 @@ async def run(command: str, folder: Path, timeout_s: float, space: Space) -> Com
     return result
 
 
-#: Which folders commands work in now, and whether one is signed in to GitHub there.
-_working: list[tuple[Path, bool]] = []
-#: How long a command waits for one it may not run beside.
-APART_S = 20.0
-
-
-@asynccontextmanager
-async def _apart(space: Space) -> AsyncIterator[None]:
-    """A command that is signed in to GitHub never runs beside another in the same folder: that one
-    could change a repository's settings under it, after they were checked."""
-    mine = (space.top.resolve(), space.github is not None)
-
-    def beside() -> bool:
-        return any(
-            (signed or mine[1]) and (top.is_relative_to(mine[0]) or mine[0].is_relative_to(top))
-            for top, signed in _working
-        )
-
-    until = time.monotonic() + APART_S
-    while beside():
-        if time.monotonic() > until:
-            msg = "Not run: another command still works in this folder. Try again when it is done."
-            raise FileToolError(msg)
-        await asyncio.sleep(0.05)
-    _working.append(mine)
-    try:
-        yield
-    finally:
-        _working.remove(mine)
-
-
 async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
     boxes = space.boxes
     network = {"internet": space.internet, "this_computer": space.this_computer}
     boxed = not space.outside_sandbox and can_box()
-    names = "" if space.github else command  # signed in, it opens no other folder than its own
+    names = "" if space.github else command
     reach = (
         reach_of(names, folder, top=space.top, private=boxes.private, hidden=space.hidden)
         if boxed
@@ -691,8 +646,6 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     )
     env = _env() if boxed else _env() | await settings(command, _env())
     sign_in = space.github if boxed else None
-    if sign_in and not github.inside(folder, space.top):
-        folder = space.top  # it goes there first, and could not see where it started
     job = await asyncio.to_thread(
         boxes.make, command, folder, env, reach, **network, sign_in=sign_in
     )
@@ -743,8 +696,7 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
         text = text.replace(sign_in[1], "[hidden]")
     kept_from = None
     if reach and code:
-        kept_from = github.refusal(text) if sign_in else None
-        kept_from = kept_from or refusal(text, reach, **network)
+        kept_from = refusal(text, reach, **network)
     if reach and code and not (kept_from and kept_from.narrower):
         _may_leave(command)
     truncated = len(text) > MAX_OUTPUT_CHARS

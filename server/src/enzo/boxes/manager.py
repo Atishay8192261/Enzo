@@ -6,7 +6,7 @@ Each box has a folder of its own (``<state>/boxes/<id>``), written before its fi
   lock on it for as long as the keeper lives;
 - ``tmp/``: the command's temporary folder and caches, gone with it;
 - ``gitconfig``: the user's git settings that run nothing, name nothing secret and lead nowhere;
-- ``gh/``: their GitHub sign-in, only for a command that is only git and gh (``enzo.boxes.github``).
+- ``gh/``: their GitHub sign-in, only for the few commands of ``enzo.boxes.github``.
 
 The keeper deletes the folder once nothing of the command is left. So no folder means gone, a locked
 one means its keeper is still stopping it, and one nobody holds has lost its keeper: then Enzo looks
@@ -23,7 +23,7 @@ import shutil
 import signal
 import time
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -74,7 +74,8 @@ class Space:
     outside_sandbox: bool = False
     #: ``top`` is the Enzo folder: the files Enzo reads back in it are not the command's to change.
     own_words: bool = False
-    #: Where the user's ``gh`` is, and its sign-in: for a command that is only git and gh.
+    #: Where the user's ``gh`` is, and its sign-in: for one of the few commands of
+    #: ``enzo.boxes.github``.
     github: tuple[str, str] | None = field(default=None, repr=False)
 
 
@@ -124,11 +125,17 @@ class Boxes:
             settings.write_text(harmless_git_settings(), encoding="utf-8")
             env = env | _NO_SETTINGS | {"GIT_CONFIG_GLOBAL": str(settings)}
             given = [settings]
-            if sign_in is not None:
+            if sign_in is not None:  # and nothing of the user's: no folder, no file
                 program, token = sign_in
-                given.append(private_dir(own / "gh"))
-                github.write_sign_in(given[-1], token)
-                env |= github.settings(program, given[-1], env.get("PATH", os.defpath), reach.top)
+                form = github.exact(command)
+                if form is None or Path(program).resolve().is_relative_to(reach.top):
+                    msg = "only a few exact gh commands get the GitHub sign-in"
+                    raise ValueError(msg)
+                given = [private_dir(own / "gh"), Path(program).resolve()]
+                github.write_sign_in(given[0], token)
+                env |= github.settings(given[0])
+                reach = replace(reach, top=tmp, named=(), hidden=())
+                command, folder = form.line(program), tmp
             if keeper.LINUX:
                 read, write = openings(reach, own, given)
                 box = {"read": read, "write": write, **network}

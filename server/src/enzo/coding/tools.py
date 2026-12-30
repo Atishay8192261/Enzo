@@ -602,8 +602,8 @@ def code_tools(  # noqa: PLR0915 - closures
             )
             raise ProjectError(msg)
         last_way_out(args)
+        args = args.model_copy(update=await needed(args, folder))
         refuse_hidden(args, folder, project.path, private)
-        args = args.model_copy(update=await needed(args, folder, project.path))
         opens = opened(args, folder)
         return Prepared(
             args.model_copy(update={"opens": opens}),
