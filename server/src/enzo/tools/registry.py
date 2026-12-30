@@ -960,7 +960,8 @@ def _told(message: Message) -> Iterator[str]:
     Enzo's code puts after it, only the mail or the readings that started the turn, and the
     memories and people saved with a yes. Every other note may repeat what Enzo's AI wrote: an
     earlier chat, a report, a run's result, a goal, a tracked item, a rule."""
-    from enzo.agent.prompt import MEMORY_HEADING, REPORTS_BACK  # noqa: PLC0415 - a cycle
+    from enzo.agent.prompt import REPORTS_BACK  # noqa: PLC0415 - a cycle
+    from enzo.memory.facts import MEMORY_HEADING  # noqa: PLC0415 - a cycle
     from enzo.people.recall import HEAD  # noqa: PLC0415 - a cycle
 
     if message.role != "user":
