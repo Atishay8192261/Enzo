@@ -13,9 +13,11 @@ from enzo.brain.models import ToolCall
 from enzo.tools import gh_git
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.shell import shell_tools
+from tests.fakes import fake_key
 
 SSH_URL = "git ls-remote --get-url git@github.com:o/r.git"
 EMPTY = ["--allow-empty"]
+FROM_GH = fake_key("gh")
 WHO = "printf 'protocol=https\\nhost=%s\\n\\n' | git credential fill; git ls-remote --get-url x"
 
 
@@ -33,8 +35,8 @@ def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         programs / "gh",
         f'[ -f "{tmp_path}/signed-out" ] && exit 1\n'
         'case "$*" in\n'
-        '"auth token --hostname github.com") echo made-up-token;;\n'
-        '"auth git-credential get") echo username=from-gh; echo password=made-up;;\n'
+        f'"auth token --hostname github.com") echo {FROM_GH};;\n'
+        f'"auth git-credential get") echo username=from-gh; echo password={FROM_GH};;\n'
         "esac",
     )
     script(programs / "ssh", f'echo asked >> "{tmp_path}/ssh-asked"; exit 255')
@@ -87,7 +89,8 @@ async def test_the_gh_sign_in_is_never_copied_to_another_helper(computer: Path) 
     kept = computer / "kept"
     script(computer / "bin/keeper", f'cat >> "{kept}"; echo "$1" >> "{kept}"')
     settings = computer / "home/.gitconfig"
-    settings.write_text(f'[credential]\n\thelper = "!{computer}/bin/keeper"\n')
+    # The empty one first: Apple's git also asks the Mac's own Keychain, which waits for a person.
+    settings.write_text(f'[credential]\n\thelper =\n\thelper = "!{computer}/bin/keeper"\n')
     worked = WHO.replace("fill", "approve").replace("%s", "%s\\nusername=u\\npassword=p")
     assert (await ran(computer, worked % "github.com"))["exit_code"] == 0
     assert not kept.exists()
@@ -117,7 +120,7 @@ async def test_the_users_own_git_settings_stay_as_they_are(computer: Path) -> No
     done = await ran(computer, f"{SSH_URL}; git config --global --list")
     assert done["output"].endswith("user.name=Me\n")
     assert settings.read_text() == "[user]\n\tname = Me\n"
-    assert "made-up" not in done["output"]
+    assert FROM_GH not in done["output"]
 
 
 async def test_gh_is_found_where_installers_put_it(
