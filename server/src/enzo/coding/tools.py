@@ -17,7 +17,6 @@ import hashlib
 import os
 import re
 import shlex
-import stat
 import tempfile
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -321,6 +320,7 @@ def code_tools(  # noqa: PLR0915 - closures
         name="list_projects",
         description="The project folders the user lets Enzo work in.",
         activity=lambda _a: "Looking at your projects",
+        reads=True,
     )
     async def list_projects(_args: NoParams) -> ProjectList:
         return ProjectList(projects=[_out(p) for p in await projects.all()])
@@ -344,6 +344,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_find_words,
+        reads=True,
     )
     async def find_code_files(args: FindParams) -> Found:
         project = await projects.find(args.project)
@@ -365,6 +366,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_search_words,
+        reads=True,
     )
     async def search_code(args: SearchParams) -> Matches:
         project = await projects.find(args.project)
@@ -409,6 +411,7 @@ def code_tools(  # noqa: PLR0915 - closures
         local_output=True,
         activity=lambda a: plain_words(f"Reading {a.path}"),
         prepare=prepare_read,
+        reads=True,
     )
     async def read_code(args: ReadParams) -> CodeText:
         project = await projects.find(args.project)
@@ -609,6 +612,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_status_words,
+        reads=True,
     )
     async def git_status(args: ProjectParams) -> GitText:
         project = await repo(args.project)
@@ -621,6 +625,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_diff_words,
+        reads=True,
     )
     async def git_diff(args: DiffParams) -> GitText:
         project = await repo(args.project)
@@ -638,6 +643,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_log_words,
+        reads=True,
     )
     async def git_log(args: LogParams) -> GitText:
         project = await repo(args.project)
@@ -884,8 +890,9 @@ def _changed(rel: str, before: str | None, after: str) -> Changed:
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
-    """Write fully or not at all, keeping the file's mode (a script stays runnable)."""
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
+    """Write fully or not at all, keeping who may read or run the file (a script stays runnable).
+    Never setuid, setgid or sticky: those were given to the old words, not to these."""
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "wb") as f:

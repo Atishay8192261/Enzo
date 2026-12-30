@@ -13,19 +13,22 @@ import pytest
 
 from enzo.agent.loop import TurnDone
 from enzo.agent.service import TurnMeta
-from enzo.brain import Message
+from enzo.brain import Message, ToolResult
 from enzo.schedule.notify import WAITING_TITLE
 from enzo.store.repository import Store
 from enzo.subagents import Helper
 from enzo.subagents.manager import reports_note
 from tests.agent import tools as t
 from tests.subagents.fakes import (
+    NoteArgs,
+    NoteOut,
     call,
     calls,
     delegate,
     drain,
     first_user_text,
     last_user_text,
+    post_note,
     posted,
     rig,
 )
@@ -280,11 +283,11 @@ async def test_a_message_sent_while_a_report_is_reviewed_waits_instead_of_being_
     )
     await r.until(lambda: r.brain.asked[MAIN] == 3)  # Enzo's own turn reviews the report
     assert r.service.running(chat)
-    sending = asyncio.create_task(r.service.send(chat, "also, hi"))
+    waiting = asyncio.create_task(drain(await r.service.send(chat, "also, hi")))
     await asyncio.sleep(0.2)
-    assert not sending.done()  # it waits for Enzo's turn; it is not refused
+    assert not waiting.done()  # it waits for Enzo's turn; it is not refused
     review.set()
-    assert done(await drain(await sending)) == "Hi!"
+    assert done(await waiting) == "Hi!"
     texts = [
         getattr(m.parts[-1 if m.role == "assistant" else 0], "text", "")
         for m in await store.history(chat)
@@ -334,6 +337,39 @@ async def test_closing_a_helper_stops_its_work_at_once(store: Store) -> None:
     assert "“Compare 5 laptops” was stopped by the user" in last_user_text(r.brain.seen[-1][1])
     with pytest.raises(ValueError, match="not working any more"):
         await r.helpers.stop_helper(helper.id, by="user")
+
+
+@pytest.mark.parametrize("reply_only", [False, True])
+async def test_stop_in_the_users_chat_ends_its_helpers_unless_it_only_sends(
+    store: Store, reply_only: bool
+) -> None:
+    """Stop means everything stops. "Stop and send" ends the reply, and the work goes on."""
+    r = rig(
+        store,
+        {
+            LAPTOPS: [Message.assistant("Report.")],
+            MAIN: [
+                delegate("d1", "Compare 5 laptops", f"{LAPTOPS} and compare them."),
+                Message.assistant("On it."),
+                Message.assistant("Never read."),
+                Message.assistant("Here they are."),
+            ],
+        },
+    )
+    working, reply = r.brain.hold(LAPTOPS, 1), r.brain.hold(MAIN, 3)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Five laptops: compare them"))
+    (helper,) = await r.helpers.store.open()
+    await r.until(lambda: r.brain.asked[LAPTOPS] == 1)
+    reading = asyncio.create_task(drain(await r.service.send(chat, "And tell me a story")))
+    await r.until(lambda: r.brain.asked[MAIN] == 3)
+    assert await r.service.stop(chat, reply_only=reply_only)
+    await reading
+    reply.set()
+    working.set()
+    await r.settled(helper.id, "done" if reply_only else "stopped")
+    await r.idle()
+    assert len(r.brain.answered(LAPTOPS)) == int(reply_only)
 
 
 async def test_esc_in_a_helpers_chat_closes_it_and_the_helpers_it_handed_work_to(
@@ -599,6 +635,82 @@ async def test_a_restart_picks_a_helper_up_from_its_last_finished_step(store: St
     assert "Read 2 pages." in last_user_text(again.brain.answered(MAIN)[-1])
 
 
+async def test_a_helper_cut_off_in_an_approved_action_does_not_do_it_again(store: Store) -> None:
+    """ADR 0116: one yes, one mail, whatever happens in between; and the user hears of it."""
+    r = rig(
+        store,
+        {
+            LAPTOPS: [calls(call("slow_post", "p1", text="Hello"))],
+            MAIN: [delegate("d1", "Post it", f"{LAPTOPS}."), Message.assistant("On it.")],
+        },
+    )
+    gone, held = asyncio.Event(), asyncio.Event()
+
+    async def slow(args: NoteArgs) -> NoteOut:
+        posted.append(args.text)
+        gone.set()
+        await held.wait()
+        return NoteOut(posted=args.text)
+
+    tool = dataclasses.replace(post_note, name="slow_post", handler=slow)
+    r.service.registry.register(tool)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Post it for me and compare them"))
+    (helper,) = await r.helpers.store.open()
+    await r.settled(helper.id, "waiting")
+    assert helper.chat_id is not None
+    (card,) = await r.service.pending_approvals(helper.chat_id)
+    await r.service.decide(helper.chat_id, card.id, approved=True)
+    running = asyncio.create_task(drain(await r.service.resume(helper.chat_id)))
+    await gone.wait()
+    await r.helpers.close()
+    await running
+
+    again = rig(
+        store,
+        {LAPTOPS: [Message.assistant("Not known.")], MAIN: [Message.assistant("Please check.")]},
+    )
+    again.service.registry.register(tool)
+    posted.append("Hello")  # the rig clears the list: what went out before the crash
+    unsure = await again.service.recover(await again.helpers.chats())
+    await again.helpers.recover(unsure)
+    await again.settled(helper.id, "done")
+    await again.idle()
+    assert posted == ["Hello"]
+    heard = again.brain.answered(LAPTOPS)[0][-1].parts[0]
+    assert isinstance(heard, ToolResult)
+    assert "not known whether it went through" in heard.content
+    notices = [n.text for n in await again.helpers.store.notices(chat)]
+    assert any("“Post a note: Hello”" in n and "please check" in n for n in notices)
+    assert any("“Post a note: Hello”" in n for n in again.notified)
+
+
+async def test_a_helper_whose_card_was_answered_as_enzo_closed_goes_on(store: Store) -> None:
+    """It used to read as waiting for a yes it already had, forever."""
+    r = rig(
+        store,
+        {
+            LAPTOPS: [calls(call("post_note", "p1", text="Hello"))],
+            MAIN: [delegate("d1", "Post it", f"{LAPTOPS}."), Message.assistant("On it.")],
+        },
+    )
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Post it for me and compare them"))
+    (helper,) = await r.helpers.store.open()
+    await r.settled(helper.id, "waiting")
+    assert helper.chat_id is not None
+    (card,) = await r.service.pending_approvals(helper.chat_id)
+    await r.service.decide(helper.chat_id, card.id, approved=True)
+    await r.helpers.close()
+    again = rig(
+        store, {LAPTOPS: [Message.assistant("Not posted.")], MAIN: [Message.assistant("Ok.")]}
+    )
+    await again.helpers.recover(await again.service.recover(await again.helpers.chats()))
+    await again.settled(helper.id, "done")
+    await again.idle()
+    assert posted == []
+
+
 async def test_a_helper_interrupted_again_and_again_is_reported_as_interrupted(
     store: Store,
 ) -> None:
@@ -652,6 +764,66 @@ async def test_a_new_chat_with_nothing_saved_starts_again_from_its_brief(store: 
     await again.settled(helper.id, "done")
     assert "from its brief" in (await again.helpers.store.notices(chat))[0].text
     assert first_user_text(again.brain.answered(LAPTOPS)[0]).startswith(LAPTOPS)
+
+
+async def test_no_review_starts_once_enzo_is_closing(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A helper that ended as Enzo closed started a turn in the user's chat behind its back."""
+    r = rig(
+        store,
+        {
+            LAPTOPS: [Message.assistant("Done.")],
+            MAIN: [delegate("d1", "Read", f"{LAPTOPS}."), *[Message.assistant("Ok.")] * 2],
+        },
+    )
+    finish = r.brain.hold(LAPTOPS, 1)
+    chat = await store.create_conversation()
+    looking, go_on = asyncio.Event(), asyncio.Event()
+    undelivered = r.helpers.store.undelivered
+
+    async def slowly(which: uuid.UUID) -> list[Helper]:
+        found = await undelivered(which)
+        if which == chat and found:
+            looking.set()
+            await go_on.wait()
+        return found
+
+    monkeypatch.setattr(r.helpers.store, "undelivered", slowly)
+    await drain(await r.service.send(chat, "Read them and compare them"))
+    finish.set()
+    await looking.wait()  # its report is in, and the user's chat is about to review it
+    asked = r.brain.asked[MAIN]
+    closing = asyncio.create_task(r.helpers.close())
+    await asyncio.wait([closing], timeout=0.05)
+    go_on.set()
+    await closing
+    await r.service.close()
+    await r.idle()
+    assert r.brain.asked[MAIN] == asked
+
+
+async def test_a_helper_that_ends_while_the_list_is_read_is_listed_once(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    r = rig(
+        store,
+        {LAPTOPS: [], MAIN: [delegate("d1", "Read", f"{LAPTOPS}."), Message.assistant("Ok.")]},
+    )
+    r.brain.hold(LAPTOPS, 1)
+    chat = await store.create_conversation()
+    await drain(await r.service.send(chat, "Read them and compare them"))
+    look = r.helpers.store.open
+
+    async def then_it_ends() -> list[Helper]:
+        monkeypatch.undo()
+        found = await look()
+        assert found[0].chat_id is not None
+        assert await r.helpers.stop(found[0].chat_id)
+        return found
+
+    monkeypatch.setattr(r.helpers.store, "open", then_it_ends)
+    assert len(await r.helpers.store.recent()) == 1
 
 
 async def test_logs_carry_numbers_only(store: Store, caplog: pytest.LogCaptureFixture) -> None:
