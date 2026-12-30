@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 import uuid
+from typing import Literal
 
 from enzo.agent.loop import TurnDone, TurnOutcome
 from enzo.agent.service import ConversationService, TurnFailed, TurnInProgressError, TurnMeta
@@ -20,6 +21,7 @@ from enzo.schedule.notify import TASK_TITLE, Notify, silent
 from enzo.schedule.recurrence import zone
 from enzo.schedule.store import Job, Outcome, Schedule, TaskEnd, TaskStart
 from enzo.schedule.tools import FinishedTasks
+from enzo.tools.focus import LOAD_TOOLS
 from enzo.tools.registry import plain_words
 
 log = logging.getLogger("enzo.schedule")
@@ -174,7 +176,25 @@ def judge(job: Job, done: TurnOutcome | None, finished: str | None) -> tuple[Out
         return "failed", summary or f"The run stopped ({done.stop})."
     if finished is not None:
         return "finished", summary or finished
-    return ("quiet" if job.stop_when else "reported"), summary or "Done."
+    if not summary:  # said to the user even for a "tell me when": nobody knows how it went
+        return silent_run(done)
+    return ("quiet" if job.stop_when else "reported"), summary
+
+
+def silent_run(done: TurnOutcome) -> tuple[Literal["reported", "failed"], str]:
+    """A run that ended without a word: never "Done.". Steps that worked are no failure (three
+    of those would stop a task that does its work), but the user hears that nobody said how it
+    went, and what was said last: some models report together with their last step."""
+    worked = sum(o.status == "ok" and o.call.name != LOAD_TOOLS for o in done.tool_outcomes)
+    if not worked:
+        return "failed", "The model gave an empty answer, and no step worked."
+    words = f"It ran {worked} step{'s' if worked > 1 else ''} and stopped without a report."
+    for message in reversed(done.messages):
+        if message.role == "user":
+            break
+        if message.role == "assistant" and (last := first_line(message.text)):
+            return "reported", f"{words} The last thing it said: “{last}”"
+    return "reported", f"{words} Open its chat to see what it did."
 
 
 def run_note(job: Job, start: TaskStart) -> str:
