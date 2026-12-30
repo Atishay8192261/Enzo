@@ -18,12 +18,13 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Literal, Protocol
 
+from enzo.brain.companies import Companies
 from enzo.brain.config import TIERS, BrainConfig, BrainsConfig, TaskKind, Tier
 from enzo.brain.errors import BrainError, ProviderServerError
 from enzo.brain.factory import build_brain, has_key
@@ -247,6 +248,7 @@ class Router:
         ledger: Ledger | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         images: "ImageStore | None" = None,
+        companies: Companies | None = None,
     ) -> None:
         self._config = config
         self._build = build
@@ -256,6 +258,8 @@ class Router:
         self._live: dict[str, BrainProvider] = {}
         #: Where images live: each call gets its brain's own copy of every image in the prompt.
         self.images = images
+        #: Whether a company's AI may do what a local one can't: the user's one answer.
+        self.companies = companies or Companies()
 
     @property
     def config(self) -> BrainsConfig:
@@ -382,8 +386,9 @@ class Router:
         return NoBrainAvailableError(_nothing_connected(self._config))
 
     def no_answer(self, exc: BrainError | AllBrainsFailedError) -> str | None:
-        """The words for a chat whose local model gave no answer; None for any other failure."""
-        if isinstance(exc, LocalAwayError):
+        """The words when no model of this chat could take the message: the local one gave no
+        answer, or none sees its image. None for any other failure."""
+        if isinstance(exc, LocalAwayError | CantSeeImagesError):
             return str(exc)
         tried = [a for a in exc.attempts if isinstance(a, CallRecord)]
         if not tried or not all(self._config.brains[a.brain].local for a in tried):
@@ -456,19 +461,49 @@ class Router:
 
         return sorted(out, key=rank)  # stable
 
-    def stronger(self, override: str, affinity: str | None) -> tuple[str, str] | None:
-        """The brain a user's pick means now, and its provider's next stronger one that their
-        account has; None when there is none."""
-        try:
-            now = self.plan("streaming", override=override, affinity=affinity, quiet=True).primary
-        except (BrainError, KeyError):
-            return None
-        chosen = self._config.brains[now]
-        for tier in TIERS[TIERS.index(chosen.tier) + 1 :]:
-            for name, got in self._candidates(tier, [chosen.provider_name]):
-                if got == tier:
-                    return now, name
-        return None
+    def next_up(
+        self,
+        was: str | None,
+        task: TaskKind,
+        affinity: str | None,
+        *,
+        tried: Collection[str] = (),
+        vision: bool = False,
+    ) -> tuple[str, bool] | None:
+        """Who goes on with a job that ``was`` could not do (None: no model of this chat could
+        take it), and whether the user has to be asked first (ADR 0139). The nearest stronger one
+        of its company; after a local model the stronger local ones, then a company's from the
+        same strength up, unless the user said no. ``vision``: it could not see an image, so any
+        that sees will do."""
+        brains, among = self._config.brains, self._reach(affinity, was)
+        mine = brains[was] if was else None
+        tier = mine.tier if mine else self._config.tier_of(task)
+        # It gave nothing at all, so one that is not stronger may do, too.
+        nothing = was is None or (vision and not self._config.sees(was))
+        said, order = self.companies.read(), self._providers(affinity)
+        found = []
+        for name, brain in brains.items():
+            if mine is None or mine.local:
+                same = brain.local
+            elif brain.provider_name == mine.provider_name:
+                same = True
+            else:
+                continue
+            beyond = among is not None and name not in among and not said
+            up = TIERS.index(brain.tier) - TIERS.index(tier)
+            # Of two as strong, the one its company recommends may do better, after the stronger.
+            even = up == 0 and (not same or brain.recommended > (mine or brain).recommended)
+            if (
+                name in (was, *tried)
+                or not self._available(brain)
+                or (vision and not self._config.sees(name))
+                or (beyond and said is False)
+                or not (up > 0 or even or nothing)
+            ):
+                continue
+            rank = (not same, up < 0, same and even, abs(up), order.index(brain.provider_name))
+            found.append((*rank, not brain.recommended, name, beyond))
+        return min(found)[6:] if found else None
 
     def has_reader(self, *, override: str | None, affinity: str | None) -> bool:
         """Whether this chat's company has another model to hand reading to, never a stronger
@@ -567,10 +602,12 @@ class Router:
         fallback: bool = True,
         label: str | None = None,
         provider: str | None = None,
+        instead_of: str | None = None,
     ) -> AsyncIterator[TextDelta | RoutedDone]:
         """``fallback=False``: this brain only, e.g. a summary that must stay with the
         conversation's provider. ``label``: the task as the ledger records it ("compact").
-        ``provider``: as in ``plan``."""
+        ``provider``: as in ``plan``. ``instead_of``: the brain that could not do this job (ADR
+        0139): the ledger says so, as for one that was down, and the chat stays with that one."""
         vision = looks(messages)
         plan = self.plan(
             task, override=override, affinity=affinity, vision=vision, provider=provider
@@ -579,7 +616,12 @@ class Router:
         candidates = [plan.primary] + ([plan.fallback] if plan.fallback and fallback else [])
         for number, name in enumerate(candidates, start=1):
             attempt = _Attempt(
-                name, label or task, number, plan.primary, self._clock(), time.perf_counter()
+                name,
+                label or task,
+                number,
+                instead_of or plan.primary,
+                self._clock(),
+                time.perf_counter(),
             )
             emitted = False
             first: float | None = None  # ms to the first word of text

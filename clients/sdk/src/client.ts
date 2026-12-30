@@ -1337,6 +1337,14 @@ export interface SensitiveTopics {
   words: string;
 }
 
+/** Whether a company's AI may do what the user's local AI can't (ADR 0139). */
+export interface LocalAi {
+  /** A local AI is set up here. */
+  used: boolean;
+  /** The user's answer; null: not asked yet. */
+  companies: boolean | null;
+}
+
 /** What Enzo spent on models across every chat, in the user's time zone. */
 /** Quiet hours (ADR 0071) and nudge controls (ADR 0095): when reports Enzo makes on its own make no notification. */
 export interface QuietHours {
@@ -2547,6 +2555,15 @@ export class GatewayClient {
   /** Quiet hours (ADR 0071). */
   quiet(): Promise<QuietHours> {
     return this.#json("GET", "/quiet") as Promise<QuietHours>;
+  }
+
+  localAi(): Promise<LocalAi> {
+    return this.#json("GET", "/local-ai") as Promise<LocalAi>;
+  }
+
+  /** Let a company's AI do what the local AI can't, or not. */
+  setLocalAi(companies: boolean): Promise<LocalAi> {
+    return this.#json("PUT", "/local-ai", { companies }) as Promise<LocalAi>;
   }
 
   /** Set quiet hours, like ("22:00", "07:30"); a bad time is refused (422) with a reason. */

@@ -73,6 +73,8 @@ export type AgentEvent =
    * `text` says so in plain words; `turns` is how many earlier turns the summary covers.
    */
   | { type: "compacted"; text: string; turns: number; ok: boolean }
+  /** A stronger model goes on: the words since the last step are not the reply (ADR 0139). */
+  | { type: "unsaid" }
   | { type: "error"; message: string }
   /** Enzo is using the browser for this chat, on `site`; null when it closed (ADR 0027). */
   | { type: "browser"; site: string | null }
@@ -267,6 +269,7 @@ const SHAPES: Record<AgentEvent["type"], Shape> = {
   },
   session_approved: { id: "string", tool: "string", words: "string" },
   compacted: { text: "string", turns: "number", ok: "boolean" },
+  unsaid: {},
   error: { message: "string" },
   browser: { site: "string|null" },
   computer: { app: "string|null" },

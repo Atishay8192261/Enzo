@@ -73,6 +73,14 @@ describe("chat reducer", () => {
     expect(s.draft).toBe("Found it.");
   });
 
+  it("drops the words of a model that gave up when a stronger one goes on (ADR 0139)", () => {
+    let s = reduce(ready, { type: "user_sent", text: "hi" });
+    s = reduce(s, { type: "event", event: { type: "text", text: "I could not." } });
+    s = reduce(s, { type: "event", event: { type: "unsaid" } });
+    s = reduce(s, { type: "event", event: started("c1", "Searching the web for “x”") });
+    expect(plain(s.items).map((i) => i.text)).toEqual(["hi", "Searching the web for “x”"]);
+  });
+
   it("streams text into a draft, then commits the final answer", () => {
     let s = reduce(ready, { type: "user_sent", text: "hi" });
     // Providers stream raw chunks that carry their own spacing, even mid-word.

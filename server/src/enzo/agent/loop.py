@@ -27,7 +27,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
-from enzo.agent import auto
+from enzo.agent import auto, leaving
 from enzo.agent.approvals import ApprovalRequest, approval_request
 from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
 from enzo.agent.unfinished import Starting
@@ -148,6 +148,11 @@ class TurnDone:
 
 
 @dataclass(frozen=True, slots=True)
+class Unsaid:
+    """The words since the last step are not Enzo's answer: a stronger model goes on (ADR 0139)."""
+
+
+@dataclass(frozen=True, slots=True)
 class Progress:
     """A turn so far, after a step finished: what a checkpoint saves."""
 
@@ -170,7 +175,14 @@ type Steer = Callable[[Progress], Awaitable[Sequence[Message]]]
 
 #: ``Compacted``: older turns were summarized before a brain call (spec §5.2).
 type AgentEvent = (
-    TextDelta | ToolStarted | ToolFinished | ApprovalNeeded | SessionApproved | Compacted | TurnDone
+    TextDelta
+    | Unsaid
+    | ToolStarted
+    | ToolFinished
+    | ApprovalNeeded
+    | SessionApproved
+    | Compacted
+    | TurnDone
 )
 
 
@@ -189,6 +201,23 @@ class _Turn:
     refused: set[TaskKind] = field(default_factory=set)
     #: The last call only found that out: ask again.
     again: bool = False
+    #: The brain that answered last, or was asked.
+    brain: str | None = None
+    #: The stronger brain the job went up to, the one it began with, and all that had it (ADR 0139).
+    up: str | None = None
+    job_of: str | None = None
+    tried: set[str] = field(default_factory=set)
+    #: The messages and steps there were then: only what came after counts for or against it.
+    mark: int = 0
+    spent: int = 0
+
+    def went(self, up: tuple[str, str] | None) -> None:
+        """The job is with a stronger model from here on: that one, and the one it began with."""
+        if up is None:
+            return
+        self.up, self.job_of = up
+        self.brain, self.mark, self.spent = self.up, len(self.messages), self.steps
+        self.tried |= {*up}
 
     def progress(self) -> Progress:
         return Progress(tuple(self.messages), tuple(self.brain_calls), tuple(self.tool_outcomes))
@@ -236,6 +265,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     granted: Container[str] | None = (),
     steer: Steer | None = None,
     cards: bool = True,
+    up: tuple[str, str] | None = None,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -259,8 +289,11 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     before the brain is asked what is next (ADR 0117).
     ``cards``: False for a helper the chat waits for: a call that needs the user's yes does not
     run, and the helper is told so (ADR 0134).
+    ``up``: the turn waited or was cut off after its job went up to a stronger model: that one,
+    and the one it began with (ADR 0139).
     """
     turn = _Turn(messages=list(history))
+    turn.went(up)
     # Tools that show the brain an image are offered only to a brain that can see (ADR 0033).
     sees = router.can_see(task, override=override, affinity=affinity, vision=looks(history))
     ask = _Ask(
@@ -273,6 +306,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
         override,
         affinity,
         window,
+        cards=cards,
     )
     decided = decisions or {}
     # The calls the saved decisions answer: those this turn was waiting on when it resumed.
@@ -280,10 +314,13 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     # (a brain whose call ids repeat): each decision answers its own call, once.
     waiting = {c.id for c in open_calls(turn.messages)}
     while True:
+        turn.again = False
         unanswered = open_calls(turn.messages)
         if unanswered:
             # A resumed turn's calls were offered what its history had loaded then.
             offered = turn.offered or focused(registry, loaded_toolboxes(turn.messages))
+            if leaves := leaving.asked(unanswered):  # Enzo's own call, no model's
+                offered = leaving.REGISTRY
             outside = registry.read_outside_content(turn.messages)
             checks = (
                 _gate(offered, c, privacy, turn.messages, declined, outside=outside)
@@ -303,14 +340,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
             asking = [g.request for g in gates.values() if g.request and g.request.id not in known]
             covered, pending = _approval_queue(asking, granted)
             if pending and not cards:
-                held = {r.id for r in pending}
-                gates = {
-                    call_id: replace(g, request=None, declined=NEEDS_A_YES, refused=True)
-                    if g.request and g.request.id in held
-                    else g
-                    for call_id, g in gates.items()
-                }
-                pending = []
+                gates, pending = _held_back(gates, pending), []
             if pending:
                 for request in pending:
                     yield ApprovalNeeded(request)
@@ -325,23 +355,43 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
                 yield event
                 if isinstance(event, TurnDone):
                     return
+            if leaves:
+                _heard(ask, turn)
             continue
         if (
             halt := _halt(turn, stop, _step_limit(turn, registry, max_steps), registry)
         ) is not None:
-            for ending in _ending(ask, turn, halt):
-                yield ending
+            if _goes_on(ask, turn, halt):
+                continue
+            yield halt
             return
+        if _stuck(ask, turn, router.config.routing.trouble.failed_steps):
+            continue
         if steer is not None and turn.steps:
             turn.messages.extend(await steer(turn.progress()))
         async for event in _ask_brain(ask, turn, stop):
             yield event
             if isinstance(event, TurnDone):
                 return
-        if (finished := _judge_reply(turn, registry)) is not None:
-            for ending in _ending(ask, turn, finished):
-                yield ending
-            return
+        finished = _judge_reply(turn, registry)
+        if finished is not None:
+            if not _goes_on(ask, turn, finished):
+                yield finished
+                return
+            yield Unsaid()
+
+
+def _held_back(
+    gates: Mapping[str, "_Gate"], pending: Sequence[ApprovalRequest]
+) -> dict[str, "_Gate"]:
+    """No card can be shown: those that need one are refused, and the brain is told why."""
+    held = {r.id for r in pending}
+    return {
+        call_id: replace(g, request=None, declined=NEEDS_A_YES, refused=True)
+        if g.request and g.request.id in held
+        else g
+        for call_id, g in gates.items()
+    }
 
 
 def _approval_queue(
@@ -382,9 +432,16 @@ class _Ask:
     #: Auto changed the task: only the provider that has the chat may answer it, and when that
     #: model refuses, the turn goes on without it.
     provider: str | None = None
+    #: The brain a stronger one does the job for (ADR 0139).
+    instead_of: str | None = None
+    #: False: nobody can be shown a card.
+    cards: bool = True
 
     def auto(self, turn: _Turn) -> "_Ask":
         """How the next reply is routed, when the user left the model to Auto (ADR 0133)."""
+        if turn.up is not None:
+            sees = self.router.config.sees(turn.up)
+            return replace(self, override=turn.up, sees=sees, instead_of=turn.job_of)
         if self.override is not None:
             return self
         ways = auto.wanted(self.router.config, self.registry, turn.messages, self.task)
@@ -438,7 +495,7 @@ def _halt(
 ) -> TurnDone | None:
     if stop is not None and stop.is_set():
         return turn.done("cancelled", "Stopped at your request.")
-    if turn.steps >= max_steps:
+    if turn.steps - turn.spent >= max_steps:
         return turn.done("max_steps", _max_steps_report(turn, registry))
     return None
 
@@ -467,14 +524,15 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
             turn.offered, specs = ask.offer(sent)
             async for event in ask.router.stream(
                 ask.task,
-                with_references(sent),
+                with_references(leaving.unseen(sent)),
                 tools=specs,
                 max_output_tokens=ask.max_output_tokens,
                 override=ask.override,
                 affinity=ask.affinity,
                 budget_tokens=ask.budget_tokens,
                 provider=ask.provider,
-                fallback=fit.stands_in,
+                fallback=fit.stands_in and turn.up is None,
+                instead_of=ask.instead_of,
             ):
                 if isinstance(event, RoutedDone):
                     routed = event.routed
@@ -490,9 +548,13 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
             yield stopped
         return
     except (BrainError, AllBrainsFailedError) as exc:
-        turn.brain_calls.extend(a for a in exc.attempts if isinstance(a, CallRecord))
+        attempts = [a for a in exc.attempts if isinstance(a, CallRecord)]
+        turn.brain_calls.extend(attempts)
+        turn.tried |= {a.brain for a in attempts}
+        turn.brain = attempts[-1].brain if attempts else None
+        told = ask.router.no_answer(exc)
         kind = exc.kind if isinstance(exc, BrainError) else "all_brains_failed"
-        if not partial and _go_back(ask, turn, exc):
+        if not partial and (_go_back(ask, turn, exc) or (told and step_up(ask, turn, kind))):
             return
         if _keep_partial(turn, partial):
             text = (
@@ -500,7 +562,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
                 "The part above is kept; send again to continue."
             )
         else:
-            text = ask.router.no_answer(exc) or f"I could not get an answer: {exc}"
+            text = told or f"I could not get an answer: {exc}"
         yield turn.done("brain_failure", text, failure=kind)
         return
     if routed is None:  # router.stream always ends in RoutedDone or raises; guard regardless
@@ -509,6 +571,7 @@ async def _ask_brain(  # noqa: PLR0912 - one way out for each kind of failure
     turn.steps += 1
     turn.brain_calls.extend(routed.attempts)
     turn.messages.append(routed.response.message)
+    turn.brain = routed.brain
     brain_var.set(routed.brain)  # the steps it asks for are its (an image's provenance)
     turn.last = routed.response
     if ask.window is not None:  # the exact size of what was sent: sharper estimates next time
@@ -578,31 +641,6 @@ def _keep_partial(turn: _Turn, partial: Sequence[str]) -> bool:
     return True
 
 
-def _ending(ask: _Ask, turn: _Turn, done: TurnDone) -> list[TextDelta | TurnDone]:
-    """The end of the turn. When the model the user picked could not do the job, Enzo's own words
-    after the reply say so (ADR 0133), kept in the chat as they were shown."""
-    stop, text = done.outcome.stop, done.outcome.text
-    if stop not in ("final_answer", "max_steps"):
-        return [done]
-    tip = auto.advice(
-        ask.router,
-        ask.registry,
-        turn.messages,
-        picked=ask.override,
-        affinity=ask.affinity,
-        out_of_steps=stop == "max_steps",
-    )
-    if tip is None:
-        return [done]
-    added = f"\n\n{tip}"
-    if stop == "max_steps":  # a report, not a reply of the model's
-        return [turn.done(stop, text + added)]
-    last = turn.messages[-1]
-    parts = (*last.parts, TextPart(text=added))
-    turn.messages[-1] = last.model_copy(update={"parts": parts})
-    return [TextDelta(text=added), turn.done(stop, text + added)]
-
-
 _GO_BACK = {"bad_request", "auth", "rate_limit", "server_error", "connection", "timeout"}
 
 
@@ -610,6 +648,11 @@ def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> 
     """Whether the model Auto moved to gave no answer (the account may not use it, a limit, an
     outage): the next call then goes to the one before it."""
     first = next((a.outcome for a in exc.attempts if isinstance(a, CallRecord)), None)
+    if turn.up is not None and first in _GO_BACK:
+        if not step_up(ask, turn, f"{turn.up} gave no answer: {first}"):
+            turn.up = turn.brain = None  # the one before it goes on
+        turn.again = True
+        return True
     if ask.provider is None or first not in _GO_BACK or ask.task == "streaming":
         return False
     log.warning("auto.refused", extra={"task": ask.task, "kind": first})
@@ -623,8 +666,70 @@ def step_up(ask: _Ask, turn: _Turn, why: str) -> bool:
     from ``turn.messages`` as they stand, so take out first what it must not see. True: do not
     end the turn, the loop asks that model next, or first shows the one-time card for leaving a
     local AI. False: none is left. ``why``: for the log."""
-    log.info("step_up.none", extra={"why": why, "steps": turn.steps, "task": ask.task})
-    return False
+    turn.mark = len(turn.messages)
+    was = turn.brain or _planned(ask, turn)
+    sent_now = looks(turn.messages) is True
+    found = None
+    if ask.task != "reading":  # the model that asked for the reading goes on from the report
+        found = ask.router.next_up(was, ask.task, ask.affinity, tried=turn.tried, vision=sent_now)
+    if found is None or (found[1] and not ask.cards):
+        log.info("step_up.none", extra={"from": was, "why": why})
+        return False
+    turn.again = True
+    name, asks = found
+    log.info("step_up", extra={"from": was, "to": name, "why": why, "asks": asks})
+    if asks:
+        turn.messages.append(leaving.call())
+        return True
+    turn.tried |= {was} if was else set()
+    turn.went((name, turn.job_of or was or "a local AI"))
+    return True
+
+
+def _planned(ask: _Ask, turn: _Turn) -> str | None:
+    """The model that would answer now; None when none of this chat's can take the message."""
+    if ask.override in ask.router.config.brains:
+        return ask.override
+    try:
+        return ask.router.plan(
+            ask.task,
+            override=ask.override,
+            affinity=ask.affinity,
+            quiet=True,
+            vision=looks(turn.messages),
+        ).primary
+    except BrainError:
+        return None
+
+
+def _stuck(ask: _Ask, turn: _Turn, enough: int) -> bool:
+    """Whether the job went up now because its last steps failed, ``enough`` of them."""
+    failed = auto.failing(ask.registry, turn.messages, turn.mark)
+    return failed >= enough and step_up(ask, turn, f"{failed} steps in a row failed")
+
+
+def _heard(ask: _Ask, turn: _Turn) -> None:
+    """The user answered whether a company's AI may help: kept, and on a yes it goes on."""
+    allowed = turn.tool_outcomes[-1].status == "ok"
+    ask.router.companies.save(allowed=allowed)
+    if allowed:
+        step_up(ask, turn, "the user said yes")
+
+
+def _goes_on(ask: _Ask, turn: _Turn, done: TurnDone) -> bool:
+    """Whether a stronger model goes on where ``done`` would end the turn with the job not done."""
+    if done.outcome.stop == "max_steps":
+        return step_up(ask, turn, "out of steps")
+    if done.outcome.stop != "final_answer":
+        return False
+    closing = turn.messages.pop()  # the next one starts from the job, not from these words
+    if done.outcome.text.strip():
+        went = _stuck(ask, turn, 1)  # it stops though its last step failed
+    else:
+        went = step_up(ask, turn, "an empty reply")
+    if not went:
+        turn.messages.append(closing)
+    return went
 
 
 def _why(exc: BrainError | AllBrainsFailedError) -> str:
@@ -638,7 +743,6 @@ def _why(exc: BrainError | AllBrainsFailedError) -> str:
 def _judge_reply(turn: _Turn, registry: ToolRegistry) -> TurnDone | None:
     """Decide whether the reply ends the turn. ``None`` means: run its tool calls next."""
     if turn.again:
-        turn.again = False
         return None
     response = turn.last
     if response is None:

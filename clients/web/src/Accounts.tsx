@@ -6,6 +6,7 @@ import {
   GOOGLE_PERMISSIONS_URL,
   GOOGLE_UNREVIEWED,
   keyHelp,
+  type LocalAiClient,
   methodName,
   reasonOf,
   signInWithChatGPT,
@@ -15,7 +16,7 @@ import {
   TAVILY_ACCOUNT_URL,
   TAVILY_MANUAL,
 } from "@enzo/chat";
-import type { Disconnected, ProviderConnection } from "@enzo/sdk";
+import type { Disconnected, LocalAi, ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { BrandMark } from "./BrandMark.tsx";
 import { GoogleSetup } from "./GoogleSetup.tsx";
@@ -445,6 +446,31 @@ export function Accounts({
         </ul>
       )}
     </section>
+  );
+}
+
+/** Whether a company's AI may do what the local AI can't (ADR 0139): only where there is one. */
+export function LocalAiChoice({ client }: { client: LocalAiClient }) {
+  const [now, setNow] = useState<LocalAi | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    client.localAi().then(setNow, () => setNow(null)); // an older Enzo has no such choice
+  }, [client]);
+  if (!now?.used) return null;
+  return (
+    <p>
+      <label>
+        <input
+          type="checkbox"
+          checked={now.companies === true}
+          onChange={(e) =>
+            void client.setLocalAi(e.target.checked).then(setNow, (x) => setError(reasonOf(x)))
+          }
+        />{" "}
+        A connected company's AI may do what your local AI can't
+      </label>
+      {error && <span role="alert"> {error}</span>}
+    </p>
   );
 }
 

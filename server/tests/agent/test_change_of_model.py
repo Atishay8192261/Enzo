@@ -82,6 +82,7 @@ class Chat:
             available=lambda c: c.provider_name in self.connected,
             images=self.images,
         )
+        router.companies.save(allowed=False)  # as in Settings; what a yes does: ADR 0139's tests
         self.svc = ConversationService(store, router, t.registry(), images=self.images)
         self.id = uuid.UUID(int=0)
 

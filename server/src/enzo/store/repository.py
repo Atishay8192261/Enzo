@@ -373,6 +373,30 @@ class Store:
             home,
         )
 
+    async def went_up(self, chat: uuid.UUID) -> tuple[str, str] | None:
+        """The stronger brain that has the chat's latest job, and the one it began with (ADR
+        0139); None when it is still with that one. A stand-in for one that was down is a second
+        attempt, never a first."""
+        asked = (
+            select(func.max(MessageRow.created_at))
+            .where(MessageRow.conversation_id == chat, MessageRow.role == "user")
+            .scalar_subquery()
+        )
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(BrainCallRow)
+                .where(
+                    BrainCallRow.conversation_id == chat,
+                    BrainCallRow.outcome == "ok",
+                    BrainCallRow.started_at >= asked,
+                )
+                .order_by(BrainCallRow.started_at.desc(), BrainCallRow.id.desc())
+                .limit(1)
+            )
+        if row is None or row.fallback_from is None or row.attempt != 1:
+            return None
+        return row.brain, row.fallback_from
+
     async def last_user_chat(self) -> uuid.UUID | None:
         """The most recently active visible ordinary user chat (EZ-14, ADR 0075): not in the
         trash, not temporary, not external, not a helper, scheduled task or watch chat, and with
