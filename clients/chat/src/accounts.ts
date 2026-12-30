@@ -25,7 +25,7 @@ export type AccountsClient = Pick<
   | "cancelGitHubSignIn"
 >;
 
-/** What the switch for a company's AI helping a local one needs (ADR 0139). */
+/** What the switch for a company's AI helping a local one needs (ADR 0140). */
 export type LocalAiClient = Pick<GatewayClient, "localAi" | "setLocalAi">;
 
 /** What the guided first run needs beyond the accounts (ADR 0048). */

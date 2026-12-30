@@ -2,7 +2,7 @@
 
     cd server && uv run python -m tests.auto.change --local http://127.0.0.1:11434/v1 gpt-oss:20b
     ... --local … --stop                        only this: the local server stops in mid chat
-    ... --weak                                  only this: a job the model can't do (ADR 0139), with
+    ... --weak                                  only this: a job the model can't do (ADR 0140), with
                                                 --local that model, without it gpt-luna
     ... --second gpt-terra                      another GPT instead of a local model
 

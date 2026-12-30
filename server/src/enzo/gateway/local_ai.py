@@ -1,4 +1,4 @@
-"""Whether a company's AI may do what the user's local AI can't (ADR 0139): see it, change it."""
+"""Whether a company's AI may do what the user's local AI can't (ADR 0140): see it, change it."""
 
 from fastapi import APIRouter, Request, params
 from pydantic import BaseModel, ConfigDict

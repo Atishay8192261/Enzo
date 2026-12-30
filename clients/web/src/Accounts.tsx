@@ -449,7 +449,7 @@ export function Accounts({
   );
 }
 
-/** Whether a company's AI may do what the local AI can't (ADR 0139): only where there is one. */
+/** Whether a company's AI may do what the local AI can't (ADR 0140): only where there is one. */
 export function LocalAiChoice({ client }: { client: LocalAiClient }) {
   const [now, setNow] = useState<LocalAi | null>(null);
   const [error, setError] = useState<string | null>(null);

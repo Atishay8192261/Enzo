@@ -1,4 +1,4 @@
-"""The user's one answer to "may a company's AI do what your local AI can't?" (ADR 0139).
+"""The user's one answer to "may a company's AI do what your local AI can't?" (ADR 0140).
 
 Asked once, on a card, the first time it matters; it holds for every chat, and Settings changes it.
 In ``local-ai.json`` in Enzo's settings folder, next to ``quiet.json``. It holds no secret.

@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (2026-12-30). Atishay: when his local AI is down, Enzo asks him first. Scripted only; the run with
   real AI is `tests/auto/change.py --stop`.
-- **Amended by:** ADR 0139 (after one yes, a company takes the job itself)
+- **Amended by:** ADR 0140 (after one yes, a company takes the job itself)
 - **Amends:** ADR 0003 #4 and ADR 0010 #5 (who stands in when a model gives no answer)
 
 ## Decision

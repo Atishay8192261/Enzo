@@ -179,7 +179,7 @@ class BrainOut(BaseModel):
     #: The provider is connected (or has an environment key), so this brain can answer now.
     available: bool
     #: It can see images (its vision profile in brains.toml, ADR 0033), or one that can takes
-    #: such a message by itself (ADR 0139).
+    #: such a message by itself (ADR 0140).
     vision: bool = False
 
 

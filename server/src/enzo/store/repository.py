@@ -375,7 +375,7 @@ class Store:
 
     async def went_up(self, chat: uuid.UUID) -> tuple[str, str] | None:
         """The stronger brain that has the chat's latest job, and the one it began with (ADR
-        0139); None when it is still with that one. A stand-in for one that was down is a second
+        0140); None when it is still with that one. A stand-in for one that was down is a second
         attempt, never a first."""
         asked = (
             select(func.max(MessageRow.created_at))
@@ -1480,7 +1480,7 @@ async def _companies(session: AsyncSession, chat: uuid.UUID) -> list[str]:
     """Whose models answered in ``chat``, the last one first. Those that only stood in for one that
     was down come after: Auto goes back to the other, but a local one still counts (ADR 0137).
     Before a stronger one that did a job comes the model it did it for, by name: that one may have
-    given no answer at all, and the chat is still its (ADR 0139)."""
+    given no answer at all, and the chat is still its (ADR 0140)."""
     row = (BrainCallRow.provider, BrainCallRow.fallback_from, BrainCallRow.attempt)
     calls = await session.execute(
         select(*row)

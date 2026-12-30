@@ -5,7 +5,7 @@ its steps say how it is going, so both are read from the chat's own messages:
 
 - **the job:** the toolboxes this turn opened or used (``routing.jobs``);
 - **trouble:** steps that keep failing with none working between them (``routing.trouble``), when
-  the job goes to a stronger model (``step_up`` in ``enzo.agent.loop``, ADR 0139).
+  the job goes to a stronger model (``step_up`` in ``enzo.agent.loop``, ADR 0140).
 
 A new message starts as the last work in the chat ended, so a follow-up stays on the same model and
 its prompt cache.

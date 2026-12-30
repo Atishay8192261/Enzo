@@ -1,4 +1,4 @@
-# ADR 0139: A job a model can't do goes to a stronger one by itself
+# ADR 0140: A job a model can't do goes to a stronger one by itself
 
 - **Status:** Proposed (2026-12-30). Atishay: "Enzo should automatically switch to a better model if a smaller model
   cannot do that task", and not tell the user about it. Scripted only; the run with real AI is

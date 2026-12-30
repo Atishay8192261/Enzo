@@ -73,7 +73,7 @@ describe("chat reducer", () => {
     expect(s.draft).toBe("Found it.");
   });
 
-  it("drops the words of a model that gave up when a stronger one goes on (ADR 0139)", () => {
+  it("drops the words of a model that gave up when a stronger one goes on (ADR 0140)", () => {
     let s = reduce(ready, { type: "user_sent", text: "hi" });
     s = reduce(s, { type: "event", event: { type: "text", text: "I could not." } });
     s = reduce(s, { type: "event", event: { type: "unsaid" } });

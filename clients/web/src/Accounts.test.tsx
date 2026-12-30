@@ -663,7 +663,7 @@ describe("Accounts", () => {
   });
 });
 
-describe("a company's AI for what the local AI can't (ADR 0139)", () => {
+describe("a company's AI for what the local AI can't (ADR 0140)", () => {
   it("shows only with a local AI, and keeps the choice", async () => {
     const setLocalAi = vi.fn(async (companies: boolean) => ({ used: true, companies }));
     const localAi = vi.fn(async () => ({ used: true, companies: null }));

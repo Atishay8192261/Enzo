@@ -149,7 +149,7 @@ class TurnDone:
 
 @dataclass(frozen=True, slots=True)
 class Unsaid:
-    """The words since the last step are not Enzo's answer: a stronger model goes on (ADR 0139)."""
+    """The words since the last step are not Enzo's answer: a stronger model goes on (ADR 0140)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +203,7 @@ class _Turn:
     again: bool = False
     #: The brain that answered last, or was asked.
     brain: str | None = None
-    #: The stronger brain the job went up to, the one it began with, and all that had it (ADR 0139).
+    #: The stronger brain the job went up to, the one it began with, and all that had it (ADR 0140).
     up: str | None = None
     job_of: str | None = None
     tried: set[str] = field(default_factory=set)
@@ -290,7 +290,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     ``cards``: False for a helper the chat waits for: a call that needs the user's yes does not
     run, and the helper is told so (ADR 0134).
     ``up``: the turn waited or was cut off after its job went up to a stronger model: that one,
-    and the one it began with (ADR 0139).
+    and the one it began with (ADR 0140).
     """
     turn = _Turn(messages=list(history))
     turn.went(up)
@@ -432,7 +432,7 @@ class _Ask:
     #: Auto changed the task: only the provider that has the chat may answer it, and when that
     #: model refuses, the turn goes on without it.
     provider: str | None = None
-    #: The brain a stronger one does the job for (ADR 0139).
+    #: The brain a stronger one does the job for (ADR 0140).
     instead_of: str | None = None
     #: False: nobody can be shown a card.
     cards: bool = True
@@ -662,7 +662,7 @@ def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> 
 
 
 def step_up(ask: _Ask, turn: _Turn, why: str) -> bool:
-    """Give the job to the next stronger model that this chat may go to (ADR 0139). It goes on
+    """Give the job to the next stronger model that this chat may go to (ADR 0140). It goes on
     from ``turn.messages`` as they stand, so take out first what it must not see. True: do not
     end the turn, the loop asks that model next, or first shows the one-time card for leaving a
     local AI. False: none is left. ``why``: for the log."""

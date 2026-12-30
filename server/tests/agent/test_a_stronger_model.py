@@ -1,4 +1,4 @@
-"""A job that a local AI can't do goes to a company's model by itself, after one yes (ADR 0139).
+"""A job that a local AI can't do goes to a company's model by itself, after one yes (ADR 0140).
 The models here are scripted; a company's own steps up are in ``test_auto.py``."""
 
 import json

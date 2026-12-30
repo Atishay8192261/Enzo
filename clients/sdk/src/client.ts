@@ -1337,7 +1337,7 @@ export interface SensitiveTopics {
   words: string;
 }
 
-/** Whether a company's AI may do what the user's local AI can't (ADR 0139). */
+/** Whether a company's AI may do what the user's local AI can't (ADR 0140). */
 export interface LocalAi {
   /** A local AI is set up here. */
   used: boolean;

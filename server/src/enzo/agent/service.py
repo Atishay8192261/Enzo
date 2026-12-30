@@ -953,7 +953,7 @@ class ConversationService:
             )
         except (NoBrainAvailableError, LocalAwayError):
             return  # nothing to answer it: the turn says so in its usual words
-        except CantSeeImagesError:  # unless another takes it by itself (ADR 0139)
+        except CantSeeImagesError:  # unless another takes it by itself (ADR 0140)
             picked = info.brain if info.brain in self.router.config.brains else None
             if self.router.next_up(picked, task, info.routes_as, vision=True) is None:
                 raise
@@ -1489,7 +1489,7 @@ class ConversationService:
         self, chat: uuid.UUID, plan: TurnPlan, prompt: Sequence[Message], *, resume: bool
     ) -> tuple[TaskKind, tuple[str, str] | None]:
         """What the turn is routed as, and the stronger model it goes on with if its job went up
-        before it waited or was cut off (ADR 0139)."""
+        before it waited or was cut off (ADR 0140)."""
         up = await self.store.went_up(chat) if resume else None
         if up is not None and not self.router.still_up(*up):
             up = None

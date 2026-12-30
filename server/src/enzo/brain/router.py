@@ -482,7 +482,7 @@ class Router:
         vision: bool = False,
     ) -> tuple[str, bool] | None:
         """Who goes on with a job that ``was`` could not do (None: no model of this chat could
-        take it), and whether the user has to be asked first (ADR 0139). The nearest stronger one
+        take it), and whether the user has to be asked first (ADR 0140). The nearest stronger one
         of its company; after a local model the stronger local ones, then a company's from the
         same strength up, unless the user said no. ``vision``: it could not see an image, so any
         that sees will do."""
@@ -618,7 +618,7 @@ class Router:
         """``fallback=False``: this brain only, e.g. a summary that must stay with the
         conversation's provider. ``label``: the task as the ledger records it ("compact").
         ``provider``: as in ``plan``. ``instead_of``: the brain that could not do this job (ADR
-        0139): the ledger says so, as for one that was down, and the chat stays with that one."""
+        0140): the ledger says so, as for one that was down, and the chat stays with that one."""
         vision = looks(messages)
         plan = self.plan(
             task, override=override, affinity=affinity, vision=vision, provider=provider

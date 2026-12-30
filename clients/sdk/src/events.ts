@@ -73,7 +73,7 @@ export type AgentEvent =
    * `text` says so in plain words; `turns` is how many earlier turns the summary covers.
    */
   | { type: "compacted"; text: string; turns: number; ok: boolean }
-  /** A stronger model goes on: the words since the last step are not the reply (ADR 0139). */
+  /** A stronger model goes on: the words since the last step are not the reply (ADR 0140). */
   | { type: "unsaid" }
   | { type: "error"; message: string }
   /** Enzo is using the browser for this chat, on `site`; null when it closed (ADR 0027). */

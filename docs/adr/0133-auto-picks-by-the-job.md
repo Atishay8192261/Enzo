@@ -3,7 +3,7 @@
 - **Status:** Proposed (2026-12-29). Atishay: Auto must choose "whichever model is needed for the task", done the way big
   engineering companies do it, not by guess. Real AI: NOT TESTED until the comparison below has run on his Mac.
 - **Amends:** ADR 0010, decision 6 (one task for the whole turn)
-- **Amended by:** ADR 0139 (#4 holds for every job and model; #7 is replaced)
+- **Amended by:** ADR 0140 (#4 holds for every job and model; #7 is replaced)
 - **Spec:** §1.3.3 (routing by explicit rules, logged), §1.3.4 (never a weaker model in silence), §1.3.6 (the user's pick)
 
 ## Context

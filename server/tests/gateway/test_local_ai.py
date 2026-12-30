@@ -1,4 +1,4 @@
-"""Settings' switch for a company's AI helping a local one (ADR 0139)."""
+"""Settings' switch for a company's AI helping a local one (ADR 0140)."""
 
 from pathlib import Path
 

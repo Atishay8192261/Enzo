@@ -1,4 +1,4 @@
-"""The one-time question before a local AI's job goes to a company (ADR 0139).
+"""The one-time question before a local AI's job goes to a company (ADR 0140).
 
 Enzo asks it with a call of its own, so it is a card like any other: it waits, survives a restart,
 and is answered in any app. No model is offered this tool, and none is sent the call.
