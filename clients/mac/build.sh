@@ -9,7 +9,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 cp Enzo.icns "$APP/Contents/Resources/Enzo.icns"
 clang -O2 -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=13.0 -o "$APP/Contents/MacOS/Enzo" enzo.c
-# "runtime": macOS then ignores DYLD_ variables and refuses other people's code in this app.
-codesign --force --sign - --options runtime --timestamp=none --entitlements entitlements.plist "$APP"
+# macOS then ignores DYLD_ variables ("runtime") and loads only Apple's own libraries into it ("library",
+# which holds on a Mac with its System Integrity Protection off too).
+codesign --force --sign - --options runtime,library --timestamp=none --entitlements entitlements.plist "$APP"
 codesign --verify --strict "$APP"
 codesign -dvvv "$APP" 2>&1 | grep -E '^(Identifier|CDHash|CodeDirectory|Signature)'
