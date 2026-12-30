@@ -81,7 +81,7 @@ CREATE = "gh issue create -R o/r -t Hi -b 'It is `red`, in ~/Documents; open it'
 
 @boxed
 async def test_gh_is_signed_in_in_a_box_with_nothing_of_the_users(signed_in: Path) -> None:
-    (signed_in / "notes.txt").write_text("private")
+    (signed_in / "notes.txt").write_text("7 blue tents")
     words, params = await asked(signed_in, CREATE)
     assert words == f"Run this in your Enzo folder, signed in to GitHub as you: {CREATE}"
     out = (await ran(signed_in, params))["output"]
@@ -90,7 +90,7 @@ async def test_gh_is_signed_in_in_a_box_with_nothing_of_the_users(signed_in: Pat
     assert "[hidden]" in out  # gh has the sign-in, and what it prints of it is not shown
     assert FROM_GH not in out
     assert "in its own folder" in out
-    assert "private" not in out
+    assert "7 blue tents" not in out
     assert not (signed_in / "ran").exists()
     assert "fatal: not a git repository" in out
     assert "proxy http://127.0.0.1:9 not for github.com" in out
