@@ -1,4 +1,5 @@
 import {
+  dailyLimitWords,
   dayWords,
   localZone,
   reasonOf,
@@ -6,9 +7,10 @@ import {
   spendTokens,
   spendWords,
   spentChatName,
+  typedLimit,
 } from "@enzo/chat";
-import type { Spending as Report, Spend } from "@enzo/sdk";
-import { useEffect, useState } from "react";
+import type { DailyLimit, Spending as Report, Spend } from "@enzo/sdk";
+import { type FormEvent, useEffect, useState } from "react";
 
 /**
  * What Enzo spent with the user's accounts across every chat (spec §13, ADR 0055): today, the
@@ -37,6 +39,7 @@ export function Spending({ client }: { client: SpendingClient }) {
       <h2>Spending</h2>
       <p className="muted">What Enzo spent with your accounts, across every chat.</p>
       {error && <p role="alert">{error}</p>}
+      <Limit client={client} />
       {report === null && !error && <p className="muted">Loading…</p>}
       {report?.total.calls === 0 && (
         <p className="muted">Enzo has not used a model in the last {report.days} days.</p>
@@ -100,5 +103,55 @@ export function Spending({ client }: { client: SpendingClient }) {
         </>
       )}
     </section>
+  );
+}
+
+/** The most Enzo spends in a day before it pauses and asks (ADR 0125). */
+function Limit({ client }: { client: SpendingClient }) {
+  const [limit, setLimit] = useState<DailyLimit | null>(null);
+  const [amount, setAmount] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    client.dailyLimit?.().then(
+      (l) => live && setLimit(l),
+      (e: unknown) => live && setError(`Couldn't load the daily limit: ${reasonOf(e)}`),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const to = typedLimit(amount);
+    if (to === undefined) return setError("Type dollars from 0 to 1000, or off.");
+    setError(null);
+    client.setDailyLimit?.(to).then(
+      (l) => {
+        setLimit(l);
+        setAmount("");
+      },
+      (e: unknown) => setError(`Couldn't change the limit: ${reasonOf(e)}`),
+    );
+  };
+
+  return (
+    <form onSubmit={submit}>
+      {limit && <p>{dailyLimitWords(limit)}</p>}
+      {error && <p role="alert">{error}</p>}
+      {limit && (
+        <>
+          <input
+            aria-label="Daily limit in dollars, or off"
+            placeholder="Dollars a day, or off"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+          <button type="submit">Change limit</button>
+        </>
+      )}
+    </form>
   );
 }
