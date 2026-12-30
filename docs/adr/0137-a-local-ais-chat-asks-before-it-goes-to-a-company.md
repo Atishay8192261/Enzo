@@ -6,9 +6,9 @@
 
 ## Decision
 
-1. **Only another local model stands in for a local one.** With none, the reply says that the local AI did not answer and
-   that nothing was sent to a company. Between companies all stays as it was.
-2. **Picking another model is the yes.** The reply says so. It holds for this chat and this company, until the user picks
+1. **Only another local model stands in for a local one.** With none, the reply is "Your local AI didn't answer.
+   Start it or pick another model." and nothing goes to a company. Between companies all stays as it was.
+2. **Picking another model is the yes.** It holds for this chat and this company, until the user picks
    again. No new card or button: a card would ask the same thing that the model menu already does in one press.
 3. **It holds for all that belongs to the chat**: helpers, the one that reads, a summary, sending again, and Auto when the
    local AI is not connected any more. With nobody there, as in a scheduled task, nothing goes out; it is an outage, so

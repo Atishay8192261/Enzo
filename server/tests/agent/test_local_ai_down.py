@@ -39,10 +39,7 @@ CATALOGUE = BrainsConfig.model_validate(
     }
 )
 DOWN = ProviderConnectionError("refused", provider="mac", model="mac")
-WORDS = (
-    "Your local AI (mac) didn't answer. Nothing was sent to a company.\n"
-    "Start it and send again, or pick another model: this chat then goes to that company."
-)
+WORDS = "Your local AI didn't answer. Start it or pick another model."
 
 
 def router(brains: dict[str, BrainProvider], connected: set[str]) -> Router:

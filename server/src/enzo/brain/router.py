@@ -102,10 +102,7 @@ class RoutePlan:
 #: Outcomes of a call that no model answered.
 _NO_ANSWER = {"connection", "timeout", "server_error", "rate_limit"}
 #: What the user reads when a local model gave no answer (ADR 0137).
-LOCAL_AWAY = (
-    "Your local AI{name} didn't answer. Nothing was sent to a company.\n"
-    "Start it and send again, or pick another model: this chat then goes to that company."
-)
+LOCAL_AWAY = "Your local AI didn't answer. Start it or pick another model."
 #: Nearest tiers first when a provider has no brain in the asked tier: stronger before weaker.
 _NEAREST: dict[Tier, tuple[Tier, ...]] = {
     "fast": ("fast", "balanced", "powerful"),
@@ -129,7 +126,7 @@ class LocalAwayError(BrainError):
     kind = "connection"
 
     def __init__(self) -> None:
-        super().__init__(LOCAL_AWAY.format(name=""), provider="none", model="none")
+        super().__init__(LOCAL_AWAY, provider="none", model="none")
 
 
 class CantSeeImagesError(BrainError):
@@ -355,7 +352,7 @@ class Router:
             return None
         if tried[-1].outcome not in _NO_ANSWER:
             return None
-        return LOCAL_AWAY.format(name=f" ({self._config.brains[tried[0].brain].model})")
+        return LOCAL_AWAY
 
     def _local_is_there(self, affinity: str | None, override: str | None) -> None:
         """Raises when the chat's answers came from a local model that is not connected now. One

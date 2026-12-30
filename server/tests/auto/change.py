@@ -196,7 +196,7 @@ async def _say(
         done = await _ended(await service.resume(chat))
         _add(row, done)
     if turn.stopped:
-        if row.models or "didn't answer. Nothing was sent" not in done.text:
+        if row.models or "Your local AI didn't answer." not in done.text:
             row.problem = f"{', '.join(row.models) or 'nobody'} answered: {done.text[:200]}"
     elif done.stop != "final_answer":
         row.problem = f"{done.stop}: {done.text[:200]}"
