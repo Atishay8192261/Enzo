@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator, Sequence
 from pathlib import Path
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
 from enzo.agent import service as service_module
@@ -26,6 +27,7 @@ from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextDelta, TextPart, ToolResult
 from enzo.store.repository import Store
+from enzo.store.schema import TurnRow
 from enzo.tools import ToolRegistry, tool
 from enzo.tools.registry import AFTER_CUT_OFF
 from tests.agent import tools as t
@@ -110,6 +112,16 @@ def _nothing_sent() -> None:
     SENT.clear()
 
 
+async def given_up(store: Store, chat: uuid.UUID) -> None:
+    """As if this turn had been cut off before: it is not gone on with again (ADR 0117)."""
+    async with store._sessions.begin() as session:
+        await session.execute(
+            update(TurnRow)
+            .where(TurnRow.conversation_id == chat)
+            .values(crashes=service_module.MAX_CRASHES)
+        )
+
+
 async def waiting(store: Store, post: Post) -> tuple[ConversationService, uuid.UUID, str]:
     """A chat with one open card: send the email."""
     first = start(store, post, call("send", "to Sam"), Message.assistant("Sent."))
@@ -173,8 +185,9 @@ async def test_the_next_message_never_hears_that_it_did_not_happen(store: Store)
 
 
 async def test_a_yes_that_never_started_is_said_to_have_done_nothing(store: Store) -> None:
-    first, chat, card = await waiting(store, Post())
-    await first.decide(chat, card, approved=True)
+    _, chat, card = await waiting(store, Post())
+    await store.decide(chat, card, approved=True)  # killed before anything acted on it
+    await given_up(store, chat)
     again = start(store, Post(), Message.assistant("Shall I?"))
     assert await again.recover() == {}
     history = await store.history(chat)
@@ -187,12 +200,22 @@ async def test_a_yes_that_never_started_is_said_to_have_done_nothing(store: Stor
 async def test_a_new_message_after_a_yes_does_not_say_the_card_was_not_answered(
     store: Store,
 ) -> None:
-    """Issue 433: the window closed between the yes and the step, then the user wrote again."""
-    service, chat, card = await waiting(store, Post())
-    await service.decide(chat, card, approved=True)
+    """Issue 433: one card has its yes, another still waits, and the user writes instead."""
+    two = Message.assistant(
+        tool_calls=tuple(
+            ToolCall(id=i, name="send", arguments_json=f'{{"value": "{i}"}}')
+            for i in ("ann", "bob")
+        )
+    )
+    service = start(store, Post(), two, Message.assistant("Fine."))
+    chat = await store.create_conversation()
+    await drain(await service.send(chat, "Write to both"))
+    card = next(c for c in await service.pending_approvals(chat) if c.call_id == "ann")
+    await service.decide(chat, card.id, approved=True)
     await drain(await service.send(chat, "Never mind"))
-    closed = results(await store.history(chat))[-1]
-    assert "the user said yes, then sent a new message before this step started" in closed
+    ann, bob = results(await store.history(chat))[-2:]
+    assert "the user said yes, then sent a new message before this step started" in ann
+    assert "said yes" not in bob
     assert SENT == []
 
 
@@ -250,6 +273,7 @@ async def test_the_message_is_kept_before_the_model_is_asked(store: Store) -> No
     assert texts(await store.history(chat), "user")[0] == "Look at it"
     await cut(first, chat)
     await running
+    await given_up(store, chat)
     again = start(store, Post())
     assert await again.recover() == {}  # nothing the user said yes to is in doubt
     history = await store.history(chat)
@@ -333,6 +357,7 @@ async def test_the_words_already_read_are_kept(
     await kept.wait()
     await cut(first, chat)
     await drain(events)
+    await given_up(store, chat)
     await start(store, Post()).recover()
     reply = texts(await store.history(chat), "assistant")[-1]
     assert reply == (
@@ -356,6 +381,7 @@ async def test_steps_that_were_done_are_not_asked_for_again(store: Store) -> Non
     await asked.wait()
     await cut(first, chat)
     await running
+    await given_up(store, chat)
     await start(store, Post()).recover()
     said = texts(await store.history(chat), "assistant")[-1]
     assert "say “go on” instead of sending it again" in said

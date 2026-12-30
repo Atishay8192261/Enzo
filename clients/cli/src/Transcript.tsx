@@ -7,6 +7,7 @@ import {
   fileSize,
   formatClock,
   formatDuration,
+  JOINED,
   placeCitations,
   STEP_MARK,
   sourcesByService,
@@ -109,6 +110,7 @@ function UserMessage({ item, details }: { item: ChatItem; details: boolean }) {
       flexShrink={0}
     >
       <text>{userText(item)}</text>
+      {item.joined ? <text fg={COLOR.dim}>{JOINED}</text> : null}
       {item.images?.length ? <AttachedImages ids={item.images} /> : null}
     </box>
   );
@@ -407,7 +409,6 @@ function Notice({ item, details }: { item: ChatItem; details: boolean }) {
       {/* A reminder the user set stands out; other notices stay quiet. */}
       <text fg={item.reminder ? COLOR.accent : COLOR.dim}>
         {item.text}
-        {item.offer === "stop" ? <span fg={COLOR.warn}> Esc stops it.</span> : null}
         {item.offer === "resend" ? (
           <span fg={COLOR.warn}> /retry sends your message again.</span>
         ) : null}

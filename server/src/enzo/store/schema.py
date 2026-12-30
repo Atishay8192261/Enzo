@@ -14,6 +14,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     MetaData,
@@ -269,6 +270,51 @@ class StartedCallRow(Base):
     started_at: Mapped[datetime] = _created_at()
 
 
+class TurnRow(Base):
+    """One job: a message, or anything else that makes Enzo answer in a chat, saved before
+    anything is done with it (ADR 0117). It waits its turn here, and what a crash cut is found
+    here at the next start. ``id`` is also the turn id its log lines and ledger rows carry."""
+
+    __tablename__ = "turns"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('waiting', 'running', 'done', 'failed', 'stopped')", name="state"
+        ),
+        Index(
+            "ix_turns_open",
+            "conversation_id",
+            "seq",
+            postgresql_where=text("state IN ('waiting', 'running')"),
+        ),
+    )
+
+    #: Made by the app that sends the message, so sending it again never runs it twice.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    #: The order they came in.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity())
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    #: Who wrote its message (``Origin``), or "resume": the chat's last turn goes on.
+    origin: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, server_default="waiting")
+    #: The message and what came with it, only until the chat holds it.
+    body: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: "Send later": it waits until the turn that runs is over, and never joins it.
+    later: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Says whether the same id came with the same message.
+    digest: Mapped[str] = mapped_column(Text)
+    #: The turn that answered it: messages that waited together go as one.
+    joined_to: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("turns.id", ondelete="CASCADE"), index=True
+    )
+    #: How often Enzo died while it ran. A normal stop does not count.
+    crashes: Mapped[int] = mapped_column(Integer, server_default="0")
+    created_at: Mapped[datetime] = _created_at()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CompactionRow(Base):
     """A summary of a chat's older turns (spec §5.2): what the brain reads instead of them.
 
@@ -315,6 +361,7 @@ class MemoryRow(Base):
         ),
         CheckConstraint("said_by IN ('user', 'inferred')", name="said_by"),
         CheckConstraint("status IN ('active', 'replaced')", name="status"),
+        CheckConstraint("always IN ('safety', 'diet', 'self', 'manner', 'off')", name="always"),
         Index(None, "search", postgresql_using="gin"),
     )
 
@@ -340,6 +387,9 @@ class MemoryRow(Base):
     imported_from: Mapped[str | None] = mapped_column(Text)
     #: Kept and found by search, but never brought up unasked (ADR 0094).
     quiet: Mapped[bool] = mapped_column(server_default="false")
+    #: Why it comes with every message (ADR 0121); None: only when a message is about it. "off":
+    #: the user took it off, so nothing puts it back.
+    always: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
     search: Mapped[Any] = mapped_column(
         TSVECTOR,
@@ -754,6 +804,9 @@ class PersonFactRow(Base):
     happened_on: Mapped[date | None] = mapped_column(Date)
     #: Imported from another assistant (ADR 0064): its name, as the user gave it.
     imported_from: Mapped[str | None] = mapped_column(Text)
+    #: What they cannot eat or take, or a medical or access need: it comes with every message
+    #: (ADR 0121), first among what Enzo knows about them.
+    safety: Mapped[bool] = mapped_column(server_default="false")
     status: Mapped[str] = mapped_column(Text, server_default="active")
     replaces: Mapped[int | None] = mapped_column(
         ForeignKey("person_facts.id", ondelete="CASCADE"), index=True

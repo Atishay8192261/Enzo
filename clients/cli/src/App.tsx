@@ -38,7 +38,6 @@ import {
   type PrivacyClient,
   type ProjectsClient,
   type QuietClient,
-  queuedText,
   type RunningLine,
   readsOf,
   reasonOf,
@@ -94,6 +93,7 @@ import {
   Header,
   Home,
   SIDEBAR_AUTO_WIDTH,
+  SIDEBAR_WIDTH,
   Sidebar,
   StatusBar,
   UpdateLine,
@@ -143,6 +143,7 @@ import { type Card, CommandCard, EnzoHeader, Item, ReplyBlock, Thinking } from "
 import { type ImageProtocol, ImagesContext, type KnownImage } from "./terminalImages.ts";
 import { COLOR, markdownStyle } from "./theme.ts";
 import { RESTART_CODE, restartNeeded, type UpdateClient, updateLine } from "./update.ts";
+import { Waiting } from "./Waiting.tsx";
 
 /** Everything the command palette offers (Ctrl+P), each as the command it runs (#35). */
 export const PALETTE: Choice[] = [
@@ -302,23 +303,6 @@ export function TemporarySign() {
   );
 }
 
-/** A message typed while Enzo replies (ADR 0060): its first line, and what can be done with it. */
-export function Waiting({ text }: { text: string }) {
-  const [first = ""] = text.split("\n");
-  const shown = first.length > 60 || text.includes("\n") ? `${first.slice(0, 59)}…` : first;
-  return (
-    <box paddingLeft={1} marginTop={1} flexShrink={0}>
-      <text>
-        <span fg={COLOR.accent}>↳ Waiting to send: </span>
-        <span>{shown}</span>
-      </text>
-      <text fg={COLOR.dim}>
-        goes when Enzo is done · ↑ takes it back to edit · esc stops Enzo and sends it now
-      </text>
-    </box>
-  );
-}
-
 /** Typed alone and sent with Enter while an approval card is open: the answer to the card. */
 export const APPROVAL_WORDS: Record<string, boolean> = { y: true, yes: true, n: false, no: false };
 /** Typed alone with a card open: approve for this session (ADR 0049). */
@@ -416,7 +400,8 @@ export function App({
     ...(healthEveryMs ? { healthEveryMs } : {}),
   });
   const { state, resend, decide, chooseBrain, refreshBrains, newChat, openChat, stop, keep } = chat;
-  const { queued, sendOrQueue, unqueue } = chat;
+  const { sendOrQueue, takeBack, reorder } = chat;
+  const [picked, setPicked] = useState<string | null>(null);
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
   const markdown = useMemo(() => markdownStyle(renderer.nativeScene), [renderer]);
@@ -536,6 +521,8 @@ export function App({
     bell();
   }, [approval, inTask, bell]);
   const showSidebar = sidebar ?? width >= SIDEBAR_AUTO_WIDTH;
+  /** How wide the chat is, beside the sidebar and inside its margins. */
+  const column = width - 4 - (showSidebar ? SIDEBAR_WIDTH : 0);
 
   const say = useCallback((text: string) => {
     setFlash(text);
@@ -567,7 +554,7 @@ export function App({
           for await (const event of client.events(stop.signal, () => void refresh())) {
             wait = RETRY_MIN_MS;
             reminded(event);
-            loadUnread();
+            if (event.kind !== "chat") loadUnread();
           }
         } catch {
           // the gateway is down or restarting: try again below
@@ -1436,7 +1423,7 @@ export function App({
     [client, readClipboard, state.temporary, known],
   );
 
-  const submit = (draft: MessageDraft): boolean => {
+  const submit = (draft: MessageDraft, later = false): boolean => {
     const line = draftText(draft).trim();
     if (!line && draft.images.length === 0) return true;
     if (QUIT_WORDS.has(line.toLowerCase())) {
@@ -1472,7 +1459,7 @@ export function App({
       }
     }
     if (state.status !== "streaming") scroll.current?.scrollTo(Number.POSITIVE_INFINITY);
-    sendOrQueue(draft);
+    sendOrQueue(draft, { later });
     return true;
   };
 
@@ -1487,9 +1474,8 @@ export function App({
     signingIn,
     picker,
     setupOpen,
-    queued,
   });
-  latest.current = { approval, state, stop, decide, login, signingIn, picker, setupOpen, queued };
+  latest.current = { approval, state, stop, decide, login, signingIn, picker, setupOpen };
   useKeyboard((key) => {
     const now = latest.current;
     if (key.ctrl && key.name === "d") {
@@ -1541,8 +1527,8 @@ export function App({
         now.state.computer !== null ? "Stopped using your computer" : "Closed the browser";
       const what = waiting
         ? closed
-        : now.queued
-          ? "Stopping the reply… your waiting message goes next"
+        : now.state.waiting.length > 0
+          ? "Stopping Enzo and its helpers… what waits goes next"
           : "Stopping the reply…";
       void now.stop().then((stopping) => {
         if (stopping) say(what);
@@ -1886,7 +1872,22 @@ export function App({
       restore={restore}
       onRestored={() => setRestore(null)}
       typed={typed}
-      takeBack={unqueue}
+      working={busy}
+      columns={column}
+      waiting={{
+        items: state.waiting,
+        picked,
+        pick: setPicked,
+        edit: takeBack,
+        remove: (id) => void takeBack(id),
+        move: (id, by) => {
+          const ids = state.waiting.map((w) => w.id);
+          const to = ids.indexOf(id) + by;
+          if (to < 0 || to >= ids.length) return;
+          const rest = ids.filter((i) => i !== id);
+          void reorder([...rest.slice(0, to), id, ...rest.slice(to)]);
+        },
+      }}
     />
   );
 
@@ -2012,7 +2013,9 @@ export function App({
                 {state.browser ? <BrowserSign site={state.browser} /> : null}
                 {state.computer ? <ComputerSign app={state.computer} /> : null}
                 {state.temporary ? <TemporarySign /> : null}
-                {queued ? <Waiting text={queuedText(queued)} /> : null}
+                {state.waiting.length > 0 ? (
+                  <Waiting items={state.waiting} picked={picked} streaming={busy} width={column} />
+                ) : null}
                 {banner}
                 <box height={1} />
                 {prompt}
