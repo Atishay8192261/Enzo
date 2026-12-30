@@ -31,7 +31,7 @@ from enzo.search.sources import (
     public_sources,
 )
 from enzo.tools import ToolRegistry
-from enzo.tools.web import SearchParams, WebToolError
+from enzo.tools.web import SearchParams, WebToolError, web_tools
 from tests.search.answers import WIKIPEDIA, Web
 
 
@@ -124,6 +124,16 @@ async def test_another_language_asks_that_wikipedia() -> None:
 def test_a_language_cannot_change_the_address_asked(language: str) -> None:
     with pytest.raises(ValidationError):
         OwnSearchParams(query="x", language=language)
+
+
+async def test_it_counts_as_looking_something_up_like_the_search_it_replaces() -> None:
+    """Cut off, it may simply be done again (ADR 0116); its results are other people's words."""
+    async with Web().client() as http:
+        own = own_search_tool(OwnSearch(http))
+        rented = web_tools(tavily_key=lambda: None, http=http)[0]
+    assert own.name == rented.name == "web_search"
+    for t in (own, rented):
+        assert (t.reads, t.untrusted_output, t.outbound is not None) == (True, True, True)
 
 
 # ---------- reading the answers ----------

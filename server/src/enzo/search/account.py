@@ -10,6 +10,7 @@ Only pages the provider's search returned count: an address the model wrote by i
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
@@ -19,8 +20,8 @@ from enzo.brain.errors import BrainError
 from enzo.brain.models import BrainResponse, Message, NativePart, ToolSpec
 from enzo.brain.router import AllBrainsFailedError, CallRecord, Router
 from enzo.context import brain_var
-from enzo.search.rank import same_page
-from enzo.search.sources import Ask, Found, SourceError, plain, web_address, when
+from enzo.search.rank import clean, same_page
+from enzo.search.sources import SNIPPET_CHARS, Ask, Found, SourceError, plain, web_address, when
 
 log = logging.getLogger("enzo.search")
 
@@ -33,6 +34,8 @@ SEARCH = ToolSpec(
 PAGES = 8
 REPLY_TOKENS = 4_000
 MARK = "-----"
+#: An address as anyone writes one: with its https://, or a site's name and a place on it.
+ADDRESS = re.compile(r"https?:/|www\.|[\w-]\.[^\W\d_][\w-]+\.?(?::\d+)?[/?#]", re.IGNORECASE)
 
 type SaveCalls = Callable[[Sequence[CallRecord]], Awaitable[None]]
 
@@ -125,10 +128,18 @@ def read(response: BrainResponse) -> list[Found]:
         page = _object(line)
         url = web_address(page.get("url"))
         if url and (key := same_page(url)) in returned and key not in listed:
-            title = plain(page.get("title"), 200) or returned[key].title
-            listed[key] = Found(title, url, plain(page.get("snippet")), when(page.get("date")))
+            # What a search shows may be opened without asking (ADR 0104): so the address is the
+            # search's own, never the model's version of it, and the model's words name no other.
+            title = _own_words(page.get("title"), 200) or returned[key].title
+            snippet = _own_words(page.get("snippet"))
+            listed[key] = Found(title, returned[key].url, snippet, when(page.get("date")))
     rest = [f for key, f in returned.items() if key not in listed and f.title]
     return [*listed.values(), *rest][:PAGES]
+
+
+def _own_words(value: object, limit: int = SNIPPET_CHARS) -> str:
+    """What the model wrote, without any address in it."""
+    return " ".join(w for w in plain(value, limit).split() if not ADDRESS.search(w))
 
 
 def _object(line: str) -> dict[str, Any]:
@@ -158,7 +169,7 @@ def _returned(response: BrainResponse) -> dict[str, Found]:
     for address, title in pages:
         url = web_address(address)
         if url and (not out.get(same_page(url)) or title):
-            out[same_page(url)] = Found(plain(title, 200), url)
+            out[same_page(url)] = Found(plain(title, 200), clean(url))
     return out
 
 

@@ -145,6 +145,7 @@ def own_search_tool(own: OwnSearch) -> Tool[Any, Any]:
         activity=_activity,
         summary=_summary,
         outbound=_outgoing,
+        reads=True,
     )
     async def web_search(params: OwnSearchParams) -> OwnSearchResults:
         return await own.search(params)
