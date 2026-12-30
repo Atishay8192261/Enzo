@@ -340,6 +340,8 @@ class SuiteAgent:
     ) -> BrainResponse:
         if any(t.name == SUMMARY_TOOL for t in tools):
             message = summarize(messages)
+        elif tool_choice == "none":  # out of steps: it answers from what it has (ADR 0141)
+            message = Message.assistant("That is as far as I got.")
         else:
             # Its scripts are written for every tool at hand: it loads what a step needs first,
             # as a capable model does (ADR 0040), and its scripts never see those loads.

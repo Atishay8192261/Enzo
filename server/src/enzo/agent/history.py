@@ -69,6 +69,25 @@ def failed_before(
     return why
 
 
+def unchanged(call: ToolCall, messages: Sequence[Message]) -> bool:
+    """The last two steps of this turn were this same call alone, and gave the same result."""
+    last = _this_turn(messages)
+    if last and last[-1].tool_calls:  # the reply that asks for it now
+        last = last[:-1]
+    if len(last) < 4:
+        return False
+    before, first, again, second = last[-4:]
+    return (
+        [_same(c, call) for m in (before, again) for c in m.tool_calls] == [True, True]
+        and all(isinstance(p, ToolResult) and not p.is_error for p in (*first.parts, *second.parts))
+        and _content(first) == _content(second)
+    )
+
+
+def _content(message: Message) -> list[str]:
+    return [p.content for p in message.parts if isinstance(p, ToolResult)]
+
+
 def declined_before(call: ToolCall, messages: Sequence[Message], same: Same | None = None) -> bool:
     """The user already said no to this exact action earlier in this turn: asking again would
     only tire them (spec §14 "approval fatigue"). A changed action still asks. ``same`` says

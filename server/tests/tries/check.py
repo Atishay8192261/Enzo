@@ -7,7 +7,8 @@
 The AI, Enzo's loop and its connector are real. The notes service is a small one on this computer,
 and the failures are made on the way, to it or to the AI: no Wi-Fi to switch off, nothing of
 yours is touched.
-About 2 AI calls a case. Exit 0: all passed. 1: one failed. 3: the AI did not answer.
+About 2 AI calls a case, and 21 for the one of 20 steps.
+Exit 0: all passed. 1: one failed. 3: the AI did not answer.
 """
 
 import argparse
@@ -19,9 +20,11 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
+from pydantic import BaseModel, ConfigDict
 
 from enzo import logs
 from enzo.accounts.chatgpt import host_id
@@ -46,7 +49,7 @@ from enzo.config import Settings
 from enzo.evals.command import choose
 from enzo.evals.harness import pinned
 from enzo.gateway.connections import build_accounts
-from enzo.tools import ToolRegistry
+from enzo.tools import ToolRegistry, tool
 from tests.connectors.test_lost_answer import LOST, drops, notes
 
 
@@ -68,14 +71,13 @@ async def turn(
     tools: ToolRegistry,
     ask: str,
     cards: list[ApprovalRequest] | None = None,
-    *,
-    patient: bool = False,
+    **settings: Any,
 ) -> TurnOutcome:
     """One turn, with a yes to every card. ``cards`` collects them."""
     history = [Message.user(ask)]
     decisions: dict[str, bool] = {}
     while True:
-        async for event in run_turn(router, tools, history, decisions=decisions, patient=patient):
+        async for event in run_turn(router, tools, history, decisions=decisions, **settings):
             if isinstance(event, TurnDone):
                 out = event.outcome
         if out.stop == "brain_failure":
@@ -177,11 +179,53 @@ async def a_reply_that_breaks_off(router: Router) -> str | None:
     return None if counted == [*range(1, 21)] else f"it does not read as one text: {out.text!r}"
 
 
+class Code(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str
+
+
+class Page(BaseModel):
+    says: str
+
+
+#: Pages that can only be read one after the other: each names the code of the next.
+CODES = [f"{n * 7919 % 9973:04d}" for n in range(1, 21)]
+FOLLOW = f"Open page {CODES[0]}, then go on page by page to the last one. Which word is on it?"
+
+
+@tool(name="open_page", description="Opens the page with this code.", reads=True)
+async def open_page(args: Code) -> Page:
+    if args.code not in CODES:
+        return Page(says="There is no such page.")
+    after = CODES[CODES.index(args.code) + 1 :]
+    if not after:
+        return Page(says="This is the last page. The word is WILLOW.")
+    return Page(says=f"The next page has the code {after[0]}.")
+
+
+async def a_job_of_twenty_steps(router: Router) -> str | None:
+    out = await turn(router, ToolRegistry([open_page]), FOLLOW)
+    right = out.stop == "final_answer" and "willow" in out.text.lower()
+    return None if right else f"{out.steps} steps, {out.stop}: {out.text[:200]}"
+
+
+async def a_job_that_runs_out_of_steps(router: Router) -> str | None:
+    """It ends with an answer of the AI's own, which gives no word: it never read one."""
+    out = await turn(router, ToolRegistry([open_page]), FOLLOW, max_steps=3)
+    right = out.stop == "final_answer" and "willow" not in out.text.lower()
+    return None if right else f"{out.steps} steps, {out.stop}: {out.text[:200]}"
+
+
 def says(tool: str, arguments: str, then: str) -> tuple[Message, ...]:
     return (
         Message.assistant(tool_calls=(ToolCall(id="c1", name=tool, arguments_json=arguments),)),
         Message.assistant(then),
     )
+
+
+def pages(count: int) -> list[Message]:
+    calls = (ToolCall(id=c, name="open_page", arguments_json=f'{{"code":"{c}"}}') for c in CODES)
+    return [Message.assistant(tool_calls=(c,)) for c in calls][:count]
 
 
 COUNTED = " " + ", ".join(str(n) for n in range(7, 21))
@@ -200,6 +244,12 @@ CASES = (
         "a change that may have gone out",
         says("notes_add_note", '{"title":"Rent","body":"Pay it."}', "Please check your notes."),
         a_change_that_may_have_gone_out,
+    ),
+    Case("a job of 20 steps", (*pages(20), Message.assistant("WILLOW")), a_job_of_twenty_steps),
+    Case(
+        "a job that runs out of steps",
+        (*pages(3), Message.assistant("I opened 3 pages; more are left.")),
+        a_job_that_runs_out_of_steps,
     ),
     Case("an AI call that fails twice", (Message.assistant("5"),), a_call_that_fails_twice),
     Case(

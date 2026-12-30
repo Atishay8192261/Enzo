@@ -366,9 +366,10 @@ async def test_a_model_out_of_steps_or_words_leaves_the_job_to_the_next() -> Non
     models = Models([Message.assistant(" "), SAID])
     outcome, words = await models.turn(ASK, override="gpt-luna")
     assert (models.asked, words, len(outcome.messages)) == ([LUNA, SOL], "Done.", 2)
-    models = Models([LOAD, *steps(*["open_app"] * 7)], has=(LUNA, SOL))
+    models = Models([LOAD, *steps(*["open_app"] * 7), SAID], has=(LUNA, SOL))
     outcome, _ = await models.turn(ASK, override="fast", max_steps=4)
-    assert (outcome.stop, outcome.steps) == ("max_steps", 8)  # each has its steps, once
+    # Each has its steps, once; then the last one answers from what there is.
+    assert (outcome.stop, outcome.steps, len(models.asked)) == ("final_answer", 8, 9)
 
 
 async def test_a_model_that_stops_after_a_failed_step_leaves_the_job_to_the_next() -> None:
