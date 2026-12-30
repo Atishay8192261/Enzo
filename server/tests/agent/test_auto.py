@@ -2,7 +2,6 @@
 models here are scripted: this proves the picking, not that the picks are good."""
 
 import logging
-import re
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, cast
@@ -10,7 +9,7 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from enzo.agent.auto import wanted
+from enzo.agent.auto import failing
 from enzo.agent.loop import TurnOutcome, run_turn
 from enzo.brain import (
     BadRequestError,
@@ -219,7 +218,7 @@ async def test_a_job_whose_steps_keep_failing_moves_up_and_stays_up() -> None:
 
 
 async def test_a_step_that_works_ends_the_count() -> None:
-    models = Models([LOAD, *steps(MISS, MISS, HIT, MISS, MISS), SAID])
+    models = Models([LOAD, *steps(MISS, MISS, HIT, MISS, MISS, HIT), SAID])
     await models.turn(ASK)
     assert ASTRA not in models.asked
 
@@ -232,12 +231,24 @@ def told(kind: str) -> list[Message]:
     return [Message.assistant(tool_calls=(call,)), Message.tool(result)]
 
 
+def test_a_tool_that_is_not_there_counts_until_something_works() -> None:
+    def called(name: str, error: str | None) -> list[Message]:
+        call = ToolCall(id="c", name=name, arguments_json="{}")
+        content = f'{{"error":"{error}","message":"x"}}' if error else "{}"
+        result = ToolResult(call_id="c", name=name, content=content, is_error=error is not None)
+        return [Message.assistant(tool_calls=(call,)), Message.tool(result)]
+
+    missed = [*ASK, *called("find_mail", "unknown_tool"), *called("look", "invalid_arguments")]
+    assert failing(registry(), missed) == 2
+    assert failing(registry(), [*ASK, *called("look", "failed")]) == 0  # no model reads it better
+    assert failing(registry(), [*missed, *called("look", None)]) == 0
+
+
 @pytest.mark.parametrize(("kind", "counts"), [("failed", True), ("invalid_arguments", True),
     ("not_run", True), ("declined", False), ("stopped", False), ("unknown", False)])  # fmt: skip
 def test_only_what_the_model_got_wrong_counts(kind: str, counts: bool) -> None:
     messages = [*ASK, *told(kind), *told(kind), *told(kind)]
-    tasks = [task for task, _ in wanted(CONFIG, registry(), messages, "streaming")]
-    assert tasks == (["hard"] if counts else []) + ["computer", "streaming"]
+    assert failing(registry(), messages) == (3 if counts else 0)
 
 
 async def test_a_turn_that_waited_for_a_yes_goes_on_with_the_same_model() -> None:
@@ -245,7 +256,8 @@ async def test_a_turn_that_waited_for_a_yes_goes_on_with_the_same_model() -> Non
     outcome, _ = await models.turn(ASK)
     assert outcome.stop == "approval_pending"
     models = Models([SAID])
-    await models.turn(outcome.messages, decisions={outcome.pending[0].id: True})
+    yes = {outcome.pending[0].id: True}
+    await models.turn(outcome.messages, decisions=yes, up=("gpt-astra", "gpt-terra"))
     assert models.asked == [ASTRA]
 
 
@@ -317,44 +329,52 @@ async def test_a_refused_message_is_still_the_users_to_hear_about() -> None:
 # -- the user's own pick ---------------
 
 
-async def test_a_model_the_user_picked_is_never_changed_and_enzo_says_when_it_is_not_enough(
+async def test_a_model_the_user_picked_is_not_changed_only_the_job_goes_up(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO)
-    models = Models([LOAD, *steps(MISS, MISS, MISS), Message.assistant("I could not click it.")])
+    models = Models([LOAD, *steps(MISS, MISS, MISS, HIT, MISS, MISS, MISS), SAID])
     outcome, words = await models.turn(ASK, override="gpt-luna")
-    assert set(models.asked) == {LUNA}
-    assert "auto.task" not in [r.getMessage() for r in caplog.records]
-    says = (
-        "gpt-6-luna could not do this one. gpt-6.2-sol is stronger: choose Auto or gpt-sol with "
-        "/model, then ask again."
-    )
-    assert outcome.text == f"I could not click it.\n\n{says}"
-    assert words.endswith(f"\n\n{says}")
-    assert outcome.messages[-1].text == outcome.text  # kept in the chat as it was shown
+    assert models.asked == [*[LUNA] * 4, *[SOL] * 4, ASTRA]  # one at a time
+    assert (outcome.stop, words) == ("final_answer", "Done.")  # nothing about it
+    assert [r.getMessage() for r in caplog.records].count("step_up") == 2
+    # The ledger names the one it stood in for, as it does for one that was down.
+    assert {c.fallback_from for c in outcome.brain_calls[4:]} == {"gpt-luna"}
 
 
 @pytest.mark.parametrize(
-    ("override", "done", "has"),
+    ("override", "done", "has", "asked"),
     [
-        (None, (MISS, MISS, MISS), (SOL, TERRA, ASTRA, LUNA)),  # Auto went up by itself
-        ("gpt-luna", (MISS, MISS, MISS, HIT), (SOL, LUNA)),  # it managed in the end
-        ("gpt-luna", (MISS, HIT), (SOL, LUNA)),
-        ("gpt-astra", (MISS, MISS, MISS), (SOL, ASTRA)),  # nothing is stronger
-        ("gpt-luna", (MISS, MISS, MISS), (LUNA,)),  # nothing stronger on this account
+        ("gpt-luna", (MISS, MISS, HIT, MISS, MISS, HIT), (SOL, LUNA), {LUNA}),  # it managed
+        ("gpt-astra", (MISS, MISS, MISS, MISS), (SOL, ASTRA), {ASTRA}),  # nothing is stronger
+        ("gpt-luna", (MISS, MISS, MISS, MISS), (LUNA,), {LUNA}),  # nor on this account
+        ("gpt-luna", (MISS, MISS, MISS, MISS), (LUNA, *CLAUDE), {LUNA}),  # another company is
     ],
 )
-async def test_it_says_nothing_when_there_is_nothing_to_offer(
-    override: str | None, done: tuple[str, ...], has: tuple[str, ...]
+async def test_the_job_stays_when_there_is_no_need_or_nobody(
+    override: str, done: tuple[str, ...], has: tuple[str, ...], asked: set[str]
 ) -> None:
     models = Models([LOAD, *steps(*done), SAID], has=has)
     assert (await models.turn(ASK, override=override))[1] == "Done."
+    assert set(models.asked) == asked
 
 
-async def test_running_out_of_steps_says_so_too() -> None:
-    models = Models([LOAD, *steps(*["open_app"] * 9)])
+async def test_a_model_out_of_steps_or_words_leaves_the_job_to_the_next() -> None:
+    models = Models([LOAD, *steps(*["open_app"] * 3), *steps("open_app"), SAID])
     outcome, _ = await models.turn(ASK, override="fast", max_steps=4)
-    assert outcome.stop == "max_steps"
-    assert re.search(
-        r"without a final answer.*\n\ngpt-6-luna could not do this one\.", outcome.text
-    )
+    assert (outcome.stop, models.asked) == ("final_answer", [*[LUNA] * 4, SOL, SOL])
+    models = Models([Message.assistant(" "), SAID])
+    outcome, words = await models.turn(ASK, override="gpt-luna")
+    assert (models.asked, words, len(outcome.messages)) == ([LUNA, SOL], "Done.", 2)
+    models = Models([LOAD, *steps(*["open_app"] * 7)], has=(LUNA, SOL))
+    outcome, _ = await models.turn(ASK, override="fast", max_steps=4)
+    assert (outcome.stop, outcome.steps) == ("max_steps", 8)  # each has its steps, once
+
+
+async def test_a_model_that_stops_after_a_failed_step_leaves_the_job_to_the_next() -> None:
+    gave_up = Message.assistant("I could not.")
+    models = Models([LOAD, *steps(MISS), gave_up, *steps(HIT), SAID])
+    outcome, _ = await models.turn(ASK, override="gpt-luna")
+    assert models.asked == [*[LUNA] * 3, SOL, SOL]
+    assert outcome.text == "Done."
+    assert "I could not." not in [m.text for m in outcome.messages]

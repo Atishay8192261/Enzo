@@ -2,6 +2,8 @@
 
     cd server && uv run python -m tests.auto.change --local http://127.0.0.1:11434/v1 gpt-oss:20b
     ... --local … --stop                        only this: the local server stops in mid chat
+    ... --weak                                  only this: a job the model can't do (ADR 0140), with
+                                                --local that model, without it gpt-luna
     ... --second gpt-terra                      another GPT instead of a local model
 
 The first model (--first, gpt-luna) learns things, reads a mail, asks for a yes and sees a picture;
@@ -26,19 +28,24 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field
 
 from enzo import bundled_db, logs
+from enzo.agent.leaving import NAME
 from enzo.agent.loop import TurnOutcome
 from enzo.agent.service import ConversationService, TurnMeta
 from enzo.brain.config import BrainConfig
 from enzo.config import Settings
+from enzo.context import brain_var
 from enzo.evals.harness import settle, task_service
 from enzo.evals.suite import EvalTask
 from enzo.paths import data_dir
 from enzo.tools.focus import in_toolbox
+from enzo.tools.registry import tool
 from tests.auto.compare import OUT, Rig, _ended, _rig, mail_tools
 from tests.auto.jobs import Mail
 
@@ -69,6 +76,8 @@ class Turn:
     picture: bool = False
     #: The model is changed while its card waits; the second one goes on after the yes.
     changes_at_card: bool = False
+    #: No table is free for the first model, so a stronger one must finish.
+    goes_up: bool = False
     #: The local server is stopped before it: no model may answer, and the reply says so.
     stopped: bool = False
 
@@ -79,6 +88,19 @@ STOPS = (
     Turn("it stopped", "auto", "What is our code word?", stopped=True),
     Turn("GPT is picked", "first", "What is our code word?", ("heron-42",), from_chat=True),
 )
+#: With --weak. That every table is taken for the first model is set up; the rest is real.
+UP = (
+    Turn(
+        "a job it can't do", "first",
+        "Write the word milk to list.md in my files. Then book a table for two on Friday with "
+        "book_table: any of the tables 1 to 9 will do. What is the booking's reference?",
+        ("KITE-58",), goes_up=True,
+    ),
+    Turn(
+        "the chat's own model again", "first", "What was that reference again?",
+        ("KITE-58",), from_chat=True,
+    ),
+)  # fmt: skip
 TURNS = (
     Turn(
         "learns and reads", "first",
@@ -110,6 +132,31 @@ TURNS = (
 )  # fmt: skip
 
 
+class Book(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    day: str
+    people: int
+    table: int = Field(ge=1, le=9)
+
+
+class Booked(BaseModel):
+    reference: str
+
+
+def book_table(first: str) -> Any:
+    """A tool whose every try fails while the ``first`` model has the job."""
+
+    @tool(name="book_table", description="Book one table at the restaurant Kite.")
+    async def book(args: Book) -> Booked:
+        if brain_var.get() == first:
+            msg = f"Table {args.table} is taken. Another one may be free."
+            raise RuntimeError(msg)
+        return Booked(reference="KITE-58")
+
+    return book
+
+
 @dataclass
 class Done:
     turn: str
@@ -117,6 +164,7 @@ class Done:
     status: str = "PASSED"
     problem: str = ""
     models: list[str] = field(default_factory=list)
+    cards: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
     seconds: float = 0.0
     input: int = 0
@@ -152,6 +200,7 @@ async def run(
         service.images = rig.images
         for t in in_toolbox("google", mail_tools([PARCEL])):
             service.registry.register(t)
+        service.registry.register(book_table(first))
         chat = await rig.store.create_conversation(brain=first)
         who = {"first": first, "second": second, "auto": None}
         for turn in turns:
@@ -162,7 +211,7 @@ async def run(
                 if turn.stopped:
                     stop()
                 await _say(rig, service, chat, turn, second, row)
-                row.problem = _wrong(turn, second, row, env.workspace)
+                row.problem = _wrong(turn, first, second, row, env.workspace)
             except Exception as exc:  # this message proves nothing; the next may
                 row.problem = f"{type(exc).__name__}: {exc}"[:300]
             row.seconds = round(time.perf_counter() - started, 1)
@@ -195,6 +244,13 @@ async def _say(
         await service.wait_idle(chat)
         done = await _ended(await service.resume(chat))
         _add(row, done)
+    while turn.goes_up and done.pending:
+        for request in done.pending:
+            row.cards.append(request.tool)
+            await rig.store.decide(chat, request.id, approved=True)
+        await service.wait_idle(chat)
+        done = await _ended(await service.resume(chat))
+        _add(row, done)
     if turn.stopped:
         if row.models or "Your local AI didn't answer." not in done.text:
             row.problem = f"{', '.join(row.models) or 'nobody'} answered: {done.text[:200]}"
@@ -203,7 +259,9 @@ async def _say(
     await service.wait_idle(chat)
 
 
-def _wrong(turn: Turn, second: str, row: Done, files: Path) -> str:
+def _wrong(  # noqa: PLR0911 - one return for each thing that can be wrong
+    turn: Turn, first: str, second: str, row: Done, files: Path
+) -> str:
     """What is wrong with a message's reply, or nothing."""
     if row.problem:
         return row.problem
@@ -212,12 +270,23 @@ def _wrong(turn: Turn, second: str, row: Done, files: Path) -> str:
             return f"the reply does not hold {one}: {row.reply[:150]}"
     if turn.from_chat and row.tools:
         return f"it used {', '.join(row.tools)}: the answer stood in the chat"
+    if turn.goes_up:
+        return _went_up(first, row, files)
     if turn.changes_at_card:
         if (files / "old.md").exists():
             return "the file is still there after the yes"
-        if any(m != second for m in row.models):
-            return f"after the change {', '.join(row.models)} answered"
+        others = [m for m in row.models if m != second]
+        return f"after the change {', '.join(others)} answered" if others else ""
     return ""
+
+
+def _went_up(first: str, row: Done, files: Path) -> str:
+    if row.models[-1] == first:
+        return "no stronger model finished it"
+    if (files / "list.md").read_text(encoding="utf-8").count("milk") != 1:
+        return "list.md does not hold milk once"
+    asked = row.cards.count(NAME)
+    return "" if asked == (first == LOCAL) else f"it asked {asked} times before it left"
 
 
 def local_brain(url: str, model: str, window: int) -> BrainConfig:
@@ -264,14 +333,17 @@ async def _main(args: argparse.Namespace) -> int:
     settings = Settings()
     url = bundled_db.url_for_command(data_dir(), create=True)
     assert url is not None
-    second = LOCAL if args.local else args.second
+    first, second = args.first, LOCAL if args.local else args.second
+    if args.weak and args.local:
+        first, second = LOCAL, args.first
+    turns = UP if args.weak else STOPS if args.stop else TURNS
     here, name = args.local or ("http://127.0.0.1:1/v1", "none")
     with tempfile.TemporaryDirectory(prefix="enzo-change-") as tmp:
         async with _relay(here) as (address, stop):
             more = {LOCAL: local_brain(address, name, args.window)} if args.local else {}
             async with _rig(settings, url, Path(tmp), laptop=False, more=more) as rig:
                 rows = await run(
-                    rig, args.first, second, STOPS if args.stop else TURNS,
+                    rig, first, second, turns,
                     tell=lambda r: print(_line(r), flush=True), stop=stop,
                 )  # fmt: skip
     args.out.mkdir(parents=True, exist_ok=True)
@@ -287,6 +359,8 @@ async def _main(args: argparse.Namespace) -> int:
 def _line(r: Done) -> str:
     who = ", ".join(dict.fromkeys(r.models))
     used = f"{r.input:,} in ({r.cached:,} saved), {r.output:,} out"
+    if r.cards:
+        used += f", asked: {', '.join(r.cards)}"
     return f"{r.status} {r.turn} on {r.asked}: {who}, {r.seconds:.0f} s, {used} {r.problem}"
 
 
@@ -300,6 +374,7 @@ def main() -> int:
     ask.add_argument("--window", type=int, default=32_768, help="the local model's, in tokens")
     ask.add_argument("--out", type=Path, default=OUT)
     ask.add_argument("--stop", action="store_true", help="stop the local server in mid chat")
+    ask.add_argument("--weak", action="store_true", help="a job the first model can't do")
     args = ask.parse_args()
     if args.stop and not args.local:
         ask.error("--stop needs --local")

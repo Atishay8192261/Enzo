@@ -417,7 +417,8 @@ async def test_closing_keeps_every_word_said(store: Store) -> None:
     chat = await store.create_conversation()
     running = asyncio.create_task(drain(await first.send(chat, "Look")))
     await post.took.wait()
-    await first._saying[chat].more("Half a rep")  # less than a second ago: not kept yet
+    # Less than a second ago: not kept yet.
+    await first._saying[chat].hear(TextDelta(text="Half a rep"))
     await first.close()
     await running
     assert (await store.unfinished(chat)).said == "Half a rep"
@@ -457,7 +458,7 @@ async def test_closing_that_is_cut_names_the_chats_it_did_not_get_to(
     chat = await store.create_conversation()
     running = asyncio.create_task(drain(await service.send(chat, "Look")))
     await post.took.wait()
-    await service._saying[chat].more("Half a rep")
+    await service._saying[chat].hear(TextDelta(text="Half a rep"))
 
     async def hangs(*_args: object) -> None:
         await asyncio.Event().wait()

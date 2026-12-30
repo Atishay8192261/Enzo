@@ -2,7 +2,7 @@ import type { AccountsClient } from "@enzo/chat";
 import type { Disconnected, ProviderConnection } from "@enzo/sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Accounts } from "./Accounts.tsx";
+import { Accounts, LocalAiChoice } from "./Accounts.tsx";
 
 afterEach(() => {
   cleanup();
@@ -660,5 +660,23 @@ describe("Accounts", () => {
     );
     expect(screen.queryByText("GitHub sign-in cancelled.")).toBeNull();
     expect(onChange).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a company's AI for what the local AI can't (ADR 0140)", () => {
+  it("shows only with a local AI, and keeps the choice", async () => {
+    const setLocalAi = vi.fn(async (companies: boolean) => ({ used: true, companies }));
+    const localAi = vi.fn(async () => ({ used: true, companies: null }));
+    render(<LocalAiChoice client={{ localAi, setLocalAi }} />);
+    const box = (await screen.findByRole("checkbox")) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    await waitFor(() => expect(box.checked).toBe(true));
+    expect(setLocalAi).toHaveBeenCalledWith(true);
+    cleanup();
+    const none = vi.fn(async () => ({ used: false, companies: null }));
+    render(<LocalAiChoice client={{ localAi: none, setLocalAi }} />);
+    await waitFor(() => expect(none).toHaveBeenCalled());
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 });

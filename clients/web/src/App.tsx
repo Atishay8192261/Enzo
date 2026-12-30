@@ -28,6 +28,7 @@ import {
   isDocument,
   JOINED,
   type LibraryClient,
+  type LocalAiClient,
   type LoginsClient,
   type MediaClient,
   type MemoryClient,
@@ -66,7 +67,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { About } from "./About.tsx";
-import { Accounts } from "./Accounts.tsx";
+import { Accounts, LocalAiChoice } from "./Accounts.tsx";
 import { AppearancePanel, useAppearance } from "./Appearance.tsx";
 import { ApprovalCard } from "./Approval.tsx";
 import { Cards } from "./Cards.tsx";
@@ -259,6 +260,7 @@ export function App({
   client,
 }: {
   client: ChatClient &
+    LocalAiClient &
     ApprovalsClient &
     RunningClient &
     AccountsClient &
@@ -1147,6 +1149,7 @@ export function App({
     ({
       Accounts: [
         <Accounts key="a" client={client} onChange={() => void refreshBrains()} />,
+        <LocalAiChoice key="l" client={client} />,
         <SignedIn key="b" client={client} onSignedOut={() => window.location.reload()} />,
       ],
       Connections: [
