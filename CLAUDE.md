@@ -322,6 +322,10 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   never repeated by Enzo unless its tool is marked `reads=True`. A new tool that only looks something up gets that mark, one
   that changes anything does not. `enzo.agent.unfinished.settle` closes a cut turn; `service.recover()` runs first at a start.
   A test that leaves a rig working ends with `idle()`; closing waits for turns to be written down (`service.close`).
+- The saved line (ADR 0117, migration 0048, `enzo.store.turns`): every message and job is a row in `turns` before anything is
+  done with it; `turns.id` is the turn id everywhere. `service.send` never refuses a second message, it waits. The answer to
+  the last open card starts its turn on the server. At a start `recover()` settles, then `go_on()` runs what waited, last.
+  The user's message joins a running turn after its step (`enzo.steer`): a turn starts at `turn_starts`, not at each user message.
 - Tools that send text to third parties declare `outbound` (Outgoing: message/field/search/address); MCP servers use `McpServer.outbound` and `Ready(sends=…)` for text outside the arguments; the loop checks them in `_gate`. Privacy tests share one database: the `rules` fixture in `tests/privacy/conftest.py` clears rules; avoid names other tests remember.
 - Tests set `ENZO_EMBEDDINGS=off` (conftest) so no gateway downloads the model; real-model tests need `ENZO_TEST_MODEL_DIR`. pgvector here is 0.6.0, bundled 0.8.7: use only the `vector` type and exact `<=>`. onnxruntime has no type information (mypy override). Dev Postgres needs `postgresql-16-pgvector`.
 - `ConceptEmbedder` splits words at digits and hashes unknown ones onto 64 spare dimensions: a random test word
@@ -361,7 +365,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   `done.files` is empty while waiting for approval; `GET /files/{path}` serves only the Enzo folder, as an attachment.
 - Boxes (`enzo.boxes`, ADR 0118): every command runs boxed (Landlock + seccomp by ctypes, Seatbelt), one folder per box under
   `<state>/boxes`. `reach.py` says what a command may touch (hidden files are closed by themselves: a new tool folder goes in
-  `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". `github.py`: a command that is only git and gh gets `gh`'s sign-in there; anything it doesn't know is refused, so a new git or gh word or flag goes in `allowed.py`'s list. `needs.py`: what a command plainly needs, said on its first card. Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
+  `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". `github.py`: eight exact `gh` commands get `gh`'s sign-in, in a box with nothing of the user's in it; never widen it by letting the user's text, a file or a repository in. `needs.py`: what a command plainly needs, said on its first card. Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
   Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
   Tests that must reach something real pass `Space(..., outside_sandbox=True)`.
 - The line for commands (`boxes/line.py`, ADR 0118): `Tool.line` waits for a place before the tool's time limit starts; the step's

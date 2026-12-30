@@ -14,6 +14,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     MetaData,
@@ -267,6 +268,51 @@ class StartedCallRow(Base):
     #: It only looks something up: after a crash it may simply be done again.
     reads: Mapped[bool] = mapped_column(server_default=text("false"))
     started_at: Mapped[datetime] = _created_at()
+
+
+class TurnRow(Base):
+    """One job: a message, or anything else that makes Enzo answer in a chat, saved before
+    anything is done with it (ADR 0117). It waits its turn here, and what a crash cut is found
+    here at the next start. ``id`` is also the turn id its log lines and ledger rows carry."""
+
+    __tablename__ = "turns"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('waiting', 'running', 'done', 'failed', 'stopped')", name="state"
+        ),
+        Index(
+            "ix_turns_open",
+            "conversation_id",
+            "seq",
+            postgresql_where=text("state IN ('waiting', 'running')"),
+        ),
+    )
+
+    #: Made by the app that sends the message, so sending it again never runs it twice.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    #: The order they came in.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity())
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    #: Who wrote its message (``Origin``), or "resume": the chat's last turn goes on.
+    origin: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, server_default="waiting")
+    #: The message and what came with it, only until the chat holds it.
+    body: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: "Send later": it waits until the turn that runs is over, and never joins it.
+    later: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    #: Says whether the same id came with the same message.
+    digest: Mapped[str] = mapped_column(Text)
+    #: The turn that answered it: messages that waited together go as one.
+    joined_to: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("turns.id", ondelete="CASCADE"), index=True
+    )
+    #: How often Enzo died while it ran. A normal stop does not count.
+    crashes: Mapped[int] = mapped_column(Integer, server_default="0")
+    created_at: Mapped[datetime] = _created_at()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CompactionRow(Base):

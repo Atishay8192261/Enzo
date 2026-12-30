@@ -59,8 +59,8 @@ could be reached or connected, so it searched the public web for a private repos
 - With the account connected, a command the user approves can still use `gh`: the card shows it.
 - Two GitHub accounts: `gh`'s active one is used. An always-on Enzo uses the `gh` of the machine it runs on.
 - Watches on pull requests and the check-my-prs workflow still need the connected account.
-- ADR 0118 (a sandbox per command) closes `gh`'s sign-in. This tool runs outside that box, which its fixed list allows. A
-  command that is only `git` and `gh` gets the sign-in in its box; #8's settings are for one that runs outside.
+- ADR 0118 (a sandbox per command) closes `gh`'s sign-in. This tool runs outside that box, which its fixed list allows. Eight exact
+  `gh` commands get the sign-in in a box of their own; #8's settings are for what runs outside.
 
 - **What #8 opens:** nothing new. A command the user approved could already use that sign-in by calling `gh`. Enzo never
   sees the token (the check's output goes nowhere), it is in no setting, and git gives it to no other helper, so the Mac's

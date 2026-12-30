@@ -1,10 +1,11 @@
 """One yes for one job: what a command plainly needs is on its first card (ADR 0118)."""
 
+import time
 from pathlib import Path
 
 import pytest
 
-from enzo.boxes import needs
+from enzo.boxes import github, needs
 from enzo.boxes.manager import Boxes, can_box
 from enzo.context import conversation_var
 from enzo.tools.files import FileToolError
@@ -101,3 +102,53 @@ async def test_the_first_card_says_it(home: Path) -> None:
     with pytest.raises(FileToolError, match="does not work in the sandbox"):
         await tool.prepare(ShellParams(command="docker ps"))
     assert "outside the sandbox" in ((await tool.prepare(outside)).summary or "")
+
+
+@pytest.mark.parametrize(
+    ("command", "remotes", "what"),
+    [
+        ("git push", (), "git push"),
+        ("cd site && git -C . push -u origin HEAD", (), "git push"),
+        ("gh pr merge 7", (), "gh"),
+        ("gh --version", (), None),
+        ("git clone git@gitlab.com:o/r.git", (), "git with the user's sign-in"),
+        ("git clone https://github.com/o/r", (), None),
+        ("git pull", ("https://github.com/o/r",), "git with the user's sign-in"),
+        ("git pull", ("https://example.com/o/r",), None),
+        ("git log", ("https://github.com/o/r",), None),
+    ],
+)
+def test_what_needs_the_users_sign_in(
+    command: str, remotes: tuple[str, ...], what: str | None
+) -> None:
+    assert needs.never_boxed(command, remotes) == what
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "git commit -m 'Steps:\nopen the page\ndocker ps'",
+        'git commit -m "Steps:\nsudo reboot; pip install x \\"\ngh auth login"',
+        "cat > notes.md <<'EOF'\nopen the page\ngit push\npip install x\nEOF\ncat notes.md",
+        "cat > notes.md <<EOF\nit's here\ncurl http://localhost:1\nEOF",
+        "python3 tents.py # then\n# docker ps && git push",
+        "echo 'never closed\nssh me@example.com",
+    ],
+)
+def test_words_in_a_text_open_nothing(text: str) -> None:
+    assert needs.never_boxed(text, ["https://github.com/o/r"]) is None
+    assert not needs.internet(text)
+    assert not needs.this_computer(text)
+
+
+@pytest.mark.parametrize(
+    "piece", ["\n", " ", "'", '"', "\\", "<<A\n", "a=b ", "# ", "cd ", "git -C a "]
+)
+def test_a_long_command_is_read_at_once(piece: str) -> None:
+    text = piece * (4_000 // len(piece))
+    began = time.perf_counter()
+    needs.never_boxed(text)
+    needs.internet(text)
+    needs.this_computer(text)
+    github.exact(text)
+    assert time.perf_counter() - began < 0.5

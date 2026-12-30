@@ -72,19 +72,17 @@ kept in memory; active work is never reaped; every ending has a name; a command 
   computer (a local database, a server it starts). macOS tells them apart by address. Linux can only by port, from 6.7: with
   `internet` a command connects to web, name and git ports only, and `this_computer` gives both. Before 6.7 `internet` gives both. The card says
   what is really open, and that a command with the internet could send out files from the folder.
-- **GitHub, signed in (2026-12-30):** a command that is only `git` and `gh`, joined with `&&` or `;`, runs in its box with the
-  sign-in of the user's own `gh` (ADR 0132), and its card says "signed in to GitHub as you" (`enzo.boxes.github`).
+- **GitHub, signed in (2026-12-30):** eight commands run in a box with the sign-in of the user's own `gh` (ADR 0132): list, view, create and
+  comment, for issues and pull requests, each in one exact form (`enzo.boxes.github`). The card says "signed in to GitHub as you", and Enzo
+  adds the repository to the command (`-R owner/name`), so the card says where it goes.
+  - **Safe by how it is built, not by a list of what is bad** (that was tried first, and did not hold): Enzo reads the values, each of a known
+    kind, and writes the command line itself, every value in one word with its flag. The box holds nothing of the user's: not the Enzo
+    folder, no repository, no file. So no setting, hook, link or pattern there can make it run or send anything.
   - **How it gets in:** after the yes, Enzo asks `gh` for its sign-in and writes it to a file in the command's own folder, which is
-    closed to every other command and deleted with the box, also when Enzo is killed. It is never in the settings, where another program
-    could read it, and "[hidden]" stands for it in what a command prints. Killed together with its keeper, Enzo deletes it at its next start.
-  - **Who can use it:** only those two programs, with the commands and flags on a list (`enzo.boxes.allowed`); anything else is refused.
-    Enzo reads the text the way `sh` does and refuses anything the shell works out (`$( )`, pipes, `*`). What a command names stays in
-    its folder and out of `.git`. A repository with hooks, filters, submodules or other settings that run something gets none, nor does one
-    with such a repository inside it. Looked at again as it starts, and no other command runs in that folder meanwhile.
-  - **Where it goes:** both are told a proxy that is not there for every address but GitHub's, and git takes https only. A
-    repository somewhere else keeps the ordinary card.
-  - **When it cannot be:** the answer says why and how to write it, and the same command may ask to run outside its box.
-  - **What a hostile command could still do:** what its own text says, on GitHub, as the user. The card shows that text.
+    closed to every other command and deleted with the box, also when Enzo is killed. "[hidden]" stands for it in what a command prints.
+    Killed together with its keeper, Enzo deletes it at its next start. `gh` is told a proxy that is not there for every address but GitHub's.
+  - **Everything else that needs the sign-in** (a push, a pull from GitHub, any other `gh`) runs outside the box, on the card that says so, as in
+    0.4.1. Only the command decides that: the words of a message, a note or a comment in it are left out (`enzo.boxes.needs`).
 - **Shared memory:** Linux programs share memory in `/dev/shm`, which opens whole or not at all. It opens only while no other program of
   this user has something there; Python's `multiprocessing` needs it. Enzo's own database keeps its shared memory in its own folder.
 - **Something was refused:** the result says what ("The sandbox kept the command from ~/Music/a.mp3") and the way on. Wider
@@ -174,8 +172,8 @@ person once ("a program it started may still run: go on?") and goes on with thei
 - **A named folder with hidden files in it (Linux):** what is beside them opens one by one, so no new file can be made there.
 - **A company's own package index** set in pip's, npm's or cargo's settings is not used: that needs outside the sandbox.
 - **Files that run later in an editor** (`.vscode`, `.envrc`, a `Makefile`) inside a project can still be changed.
-- **GitHub's sign-in:** that it goes nowhere else rests on `git` and `gh` keeping to their proxy, not on the system. Git LFS and the logs
-  of a check run live at other addresses, so they need outside the sandbox (looking at them with `look_on_github` works).
+- **GitHub's sign-in:** that it goes nowhere else rests on `gh` keeping to its proxy, not on the system.
+- **A private repository cloned by `git clone https://…`** fails in the box first, so it costs two yeses; `gh repo clone` costs one.
 - **No virtual machine:** a hole in the system's kernel is a hole in the box.
 - **`sandbox-exec`** is marked deprecated by Apple; Codex and Claude Code rely on it too.
 
@@ -184,8 +182,9 @@ person once ("a program it started may still run: go on?") and goes on with thei
 | Command | Now |
 | --- | --- |
 | `pip install`, `npm install`, `git fetch`, `curl` | asks with the internet; caches go to its own temporary folder |
-| `gh`, and git with GitHub | signed in as the user's `gh`, when it is only `git` and `gh`; otherwise outside its box |
-| `git push` elsewhere over SSH, `aws` | their keys are closed: outside its box, every time |
+| `gh issue` and `gh pr`: list, view, create, comment | in a box of their own, signed in as the user's `gh` |
+| Other `gh`, `git push`, `git pull` from GitHub | outside its box, every time |
+| git over SSH, `aws` | their keys are closed: outside its box, every time |
 | Docker, Homebrew, `open`, `osascript`, `sudo` | outside its box |
 | A script that reads `~/Documents` without naming it | refused, with the path; asked again with the path in the command |
 | `pytest` with a local database or server | asks with access to programs on this computer |

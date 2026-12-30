@@ -182,7 +182,7 @@ async def test_a_clone_by_name_alone_is_refused_with_the_command_that_works(
     (home / "sandbox").mkdir(parents=True)  # a folder here can be cloned by its name
     await tool.prepare(tool.params(command=command))
     for whole in ("git clone o/r.git x", "git clone git@github.com:o/r.git", "gh repo clone r"):
-        await tool.prepare(tool.params(command=whole))
+        gh_git.refuse_bare_clone(whole, home)
 
 
 def test_a_command_with_many_flags_is_read_at_once() -> None:
