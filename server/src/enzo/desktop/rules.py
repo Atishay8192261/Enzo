@@ -224,6 +224,29 @@ def click_risk(node: Node | None, said: str) -> str | None:
     return None
 
 
+def hidden_risk(nodes: Sequence[Node], x: float, y: float) -> str | None:
+    """Why a click here asks first whatever is on top: a page in the app can draw a menu of its
+    own over a button, and the element tree does not say which of the two is seen."""
+    under = (n for n in nodes if n.rect is not None and n.rect.contains(x, y))
+    pressed = (n for n in under if n.role in ("button", "menu button", "menu item"))
+    return next((why for n in pressed if (why := click_risk(n, ""))), None)
+
+
+def covered_by(nodes: Sequence[Node], node: Node, x: float, y: float) -> Node | None:
+    """The item of an open menu that a click on ``node`` at this point would press instead."""
+    top = target_at(nodes, x, y)
+    return top if top and top.role == "menu item" and top.key != node.key else None
+
+
+def menu_key_risk(combo: Combo, nodes: Sequence[Node]) -> str | None:
+    """Enter and Space press the marked item of an open menu, and an app does not always say
+    which one is marked: they ask when one of the items would."""
+    if combo.key not in ("enter", "space"):
+        return None
+    items = (n for n in nodes if n.role == "menu item")
+    return next((why for n in items if (why := click_risk(n, ""))), None)
+
+
 def type_risk(node: Node | None, text: str) -> str | None:
     """Why typing this text here asks first, or None."""
     kind = secret_of(node)
@@ -336,8 +359,8 @@ def target_at(nodes: Sequence[Node], x: float, y: float) -> Node | None:
     under = [n for n in nodes if n.rect is not None and n.rect.contains(x, y)]
     if not under:
         return None
-    if item := next((n for n in under if n.role == "menu item"), None):
-        return item  # an open menu covers whatever is beneath it
+    if items := [n for n in under if n.role == "menu item"]:
+        return items[-1]  # an open menu covers what is beneath it, and its submenu covers the menu
     acting = [n for n in under if n.role not in ("container", "window", "dialog")]
     pool = acting or under
     return min(pool, key=lambda n: n.rect.area if n.rect else float("inf"))

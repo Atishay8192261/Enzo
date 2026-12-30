@@ -214,7 +214,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913 - keyword-only turn settings
     history: Sequence[Message],
     *,
     task: TaskKind = "streaming",
-    max_steps: int = DEFAULT_MAX_STEPS,
+    max_steps: int | None = None,
     max_output_tokens: int = 16_000,
     budget_tokens: int | None = None,
     decisions: Mapping[str, bool] | None = None,
@@ -336,13 +336,13 @@ def _approval_queue(
     return covered, [r for r in asking if r not in covered]
 
 
-def _step_limit(turn: _Turn, registry: ToolRegistry, max_steps: int) -> int:
+def _step_limit(turn: _Turn, registry: ToolRegistry, max_steps: int | None) -> int:
     """More steps for a turn that works in an app or on a page; a limit set for it (a workflow
     step's) stays."""
+    if max_steps is not None:
+        return max_steps
     used = (registry.get(o.call.name) for o in turn.tool_outcomes)
-    if max_steps == DEFAULT_MAX_STEPS and any(t and (t.acts or t.observes) for t in used):
-        return SCREEN_STEPS
-    return max_steps
+    return SCREEN_STEPS if any(t and (t.acts or t.observes) for t in used) else DEFAULT_MAX_STEPS
 
 
 @dataclass(frozen=True, slots=True)

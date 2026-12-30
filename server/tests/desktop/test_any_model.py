@@ -5,19 +5,29 @@ for every model, so it is checked here without one."""
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
 
-from enzo.agent.loop import SCREEN_STEPS, TurnDone, TurnOutcome
+from enzo.agent.loop import (
+    DEFAULT_MAX_STEPS,
+    SCREEN_STEPS,
+    TurnDone,
+    TurnOutcome,
+    _step_limit,
+    _Turn,
+)
 from enzo.agent.service import ConversationService
-from enzo.brain import Message
-from enzo.desktop.base import Node, Rect
-from enzo.desktop.rules import target_at
+from enzo.brain import Message, ToolResult
+from enzo.desktop.base import DesktopError, Node, Rect, parse_combo
+from enzo.desktop.rules import click_risk, hidden_risk, menu_key_risk, target_at
 from enzo.desktop.session import Desktops
 from enzo.desktop.tools import desktop_tools
 from enzo.desktop.walk import Element, walk
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
+from enzo.tools.registry import ToolOutcome
+from tests.desktop.fakes import Element as Shown
 from tests.desktop.fakes import FakeDesktop, postbox
 from tests.desktop.helpers import (
     ScreenBrain,
@@ -145,6 +155,15 @@ async def test_a_job_in_an_app_still_ends(store: Store, desktops: Desktops) -> N
     assert (last.stop, last.steps) == ("max_steps", SCREEN_STEPS)
 
 
+def test_a_limit_set_for_the_turn_stays_whatever_its_number(desktops: Desktops) -> None:
+    registry = ToolRegistry(desktop_tools(desktops))
+    press = call("computer_press", "p", keys="down")
+    result = ToolResult(call_id="p", name=press.name, content="")
+    turn = _Turn([], tool_outcomes=[ToolOutcome(press, result, "ok", 0.0)])
+    limits = [_step_limit(turn, registry, n) for n in (None, 4, DEFAULT_MAX_STEPS)]
+    assert limits == [SCREEN_STEPS, 4, DEFAULT_MAX_STEPS]
+
+
 # -- what a Mac's window list holds --------------------------------------------------------------
 
 
@@ -216,6 +235,78 @@ def test_a_click_on_an_open_menu_is_the_menus_not_the_buttons_beneath() -> None:
     button = Node("button", "Bold", rect=Rect(70, 50, 20, 20))
     item = Node("menu item", "Delete Note", rect=Rect(60, 50, 200, 20))
     assert target_at([button, item], 75, 60) is item
+
+
+def test_a_submenu_is_in_front_of_the_menu_it_came_from() -> None:
+    parent = Node("menu item", "Format", rect=Rect(60, 50, 200, 20))
+    sub = Node("menu item", "Delete All Messages", rect=Rect(100, 50, 200, 20))
+    assert target_at([parent, sub], 150, 60) is sub
+
+
+#: Over "Save draft" (300,330) of the postbox.
+OVER_DRAFT = Shown("menu item", "Delete Message", Rect(290, 320, 200, 40))
+OVER_FIELD = Shown("menu item", "Delete Message", Rect(150, 160, 300, 30))
+
+
+async def prepared(d: Desktops, name: str, **args: Any) -> tuple[Any, Any]:
+    tool = ToolRegistry(desktop_tools(d)).get(name)
+    assert tool is not None
+    assert tool.prepare is not None
+    return tool, await tool.prepare(tool.params.model_validate(args))
+
+
+async def test_a_ref_an_open_menu_covers_is_not_clicked(
+    fake: FakeDesktop, desktops: Desktops
+) -> None:
+    fake.front().elements.append(OVER_DRAFT)
+    await started_task(desktops)
+    with pytest.raises(DesktopError, match="an open menu covers it"):
+        await prepared(desktops, "computer_click", ref="c6", element="Save draft")
+    _, item = await prepared(desktops, "computer_click", ref="c7", element="Delete Message")
+    assert item.ask  # the menu's own item is clicked as any other
+    assert not any("pressed" in line for line in fake.log)
+
+
+async def test_a_field_an_open_menu_covers_is_not_clicked_to_type(
+    fake: FakeDesktop, desktops: Desktops
+) -> None:
+    fake.front().elements.append(OVER_FIELD)
+    await started_task(desktops)
+    with pytest.raises(DesktopError, match="an open menu covers it"):
+        await prepared(desktops, "computer_type", ref="c2", text="hello")
+
+
+async def test_a_menu_that_opens_after_the_check_stops_the_click(
+    fake: FakeDesktop, desktops: Desktops
+) -> None:
+    await started_task(desktops)
+    tool, ready = await prepared(desktops, "computer_click", ref="c6", element="Save draft")
+    assert not ready.ask
+    fake.front().elements.append(OVER_DRAFT)
+    with pytest.raises(DesktopError):
+        await tool.handler(ready.args)
+    assert not any("pressed" in line for line in fake.log)
+
+
+def test_a_risky_button_under_the_point_asks_whatever_is_on_top() -> None:
+    send = Node("button", "Send", rect=Rect(10, 10, 60, 20))
+    drawn = Node("menu item", "Next", rect=Rect(0, 0, 900, 900))
+    assert hidden_risk([send, drawn], 30, 20) == "it sends or posts something"
+    assert hidden_risk([send, drawn], 300, 200) is None
+
+
+def test_enter_in_an_open_menu_asks_when_an_item_would() -> None:
+    enter, space, down = (parse_combo(k) for k in ("enter", "space", "down"))
+    risky = [Node("menu item", "Copy"), Node("menu item", "Delete Note")]
+    assert menu_key_risk(enter, risky) == "it deletes or cancels something"
+    assert menu_key_risk(space, risky) == "it deletes or cancels something"
+    assert menu_key_risk(down, risky) is None
+    assert menu_key_risk(enter, risky[:1]) is None
+
+
+@pytest.mark.parametrize("words", ["Move to Trash", "Empty Trash…", "Move to Bin", "Empty Bin…"])
+def test_the_bin_asks_like_the_trash(words: str) -> None:
+    assert click_risk(Node("menu item", words), "") == "it deletes or cancels something"
 
 
 def test_walks_stop_at_the_limit() -> None:
