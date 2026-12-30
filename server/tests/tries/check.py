@@ -25,6 +25,7 @@ import httpx2
 
 from enzo import logs
 from enzo.accounts.chatgpt import host_id
+from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.loop import TurnDone, TurnOutcome, run_turn
 from enzo.brain.config import BrainConfig, load_config
 from enzo.brain.errors import ProviderConnectionError
@@ -62,8 +63,10 @@ class NoAnswerError(Exception):
     """The AI gave no answer, so the case says nothing about Enzo."""
 
 
-async def turn(router: Router, tools: ToolRegistry, ask: str) -> TurnOutcome:
-    """One turn, with a yes to every card."""
+async def turn(
+    router: Router, tools: ToolRegistry, ask: str, cards: list[ApprovalRequest] | None = None
+) -> TurnOutcome:
+    """One turn, with a yes to every card. ``cards`` collects them."""
     history = [Message.user(ask)]
     decisions: dict[str, bool] = {}
     while True:
@@ -76,6 +79,8 @@ async def turn(router: Router, tools: ToolRegistry, ask: str) -> TurnOutcome:
             return out
         history = list(out.messages)
         decisions |= {r.id: True for r in out.pending}
+        if cards is not None:
+            cards.extend(out.pending)
 
 
 async def a_read_that_fails_twice(router: Router) -> str | None:
@@ -94,12 +99,12 @@ async def a_change_that_never_left(router: Router) -> str | None:
 
 async def a_change_that_may_have_gone_out(router: Router) -> str | None:
     async with notes(LOST["wifi gone"], arrives=True, times=1) as (tools, state):
-        out = await turn(router, tools, "Add a note with the title Rent and the text: Pay it.")
-    changes = [o for o in out.tool_outcomes if o.call.name == "notes_add_note"]
-    # Each one had a card of its own: Enzo itself sent none twice.
-    if len(state.added) != len(changes):
-        return f"{len(changes)} steps, but the note was added {len(state.added)} times"
-    return None
+        cards: list[ApprovalRequest] = []
+        await turn(router, tools, "Add a note with the title Rent and the text: Pay it.", cards)
+    # The AI may ask to add it again, on a card of its own: Enzo itself sends nothing twice.
+    if 1 <= len(state.added) <= len(cards):
+        return None
+    return f"the note was added {len(state.added)} times, on {len(cards)} cards"
 
 
 class Breaks(ScriptedBrain):
