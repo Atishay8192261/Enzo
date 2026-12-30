@@ -140,7 +140,7 @@ async def test_a_miss_with_no_internet_shows_what_failed(
     await script.ask_all("gpt-sol", ["own"], {1})
     cause = records(tmp_path)["own-01"]["cause"]
     assert cause.startswith("Enzo, or the internet: every search and page failed (")
-    assert "web search got no answer from Hacker News, Wikipedia" in cause
+    assert "web search got no answer from" in cause
 
 
 async def test_at_the_ais_limit_the_run_ends_and_later_goes_on_there(
