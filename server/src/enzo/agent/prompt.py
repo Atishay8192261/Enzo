@@ -12,6 +12,7 @@ from enzo.brain.models import Message, TextPart
 from enzo.brain.tokens import text_tokens
 from enzo.memory.facts import ASK_FIRST, OUTRANKS
 from enzo.paths import shown
+from enzo.tools.addresses import exact, without_hash, written_in
 
 #: The most of one past chat's words that ride with a message (the search tool reads more).
 EXCERPT_CHARS = 600
@@ -130,9 +131,11 @@ OPENED = "Pages this work opened: "
 
 
 def opened_line(words: Iterable[str], opened: Iterable[str]) -> str:
-    """The pages in ``opened`` that ``words`` name, or nothing."""
-    said = "\n".join(words)
-    named = [url for url in dict.fromkeys(opened) if url in said and not re.search(r"\s", url)]
+    """The pages in ``opened`` that ``words`` name, or nothing. What followed a ``#`` was never
+    sent, so it is no part of a page that was opened."""
+    said = frozenset[str]().union(*map(written_in, words))
+    pages = dict.fromkeys(without_hash(exact(url)) for url in opened)
+    named = [url for url in pages if url in said and not re.search(r"\s", url)]
     return f"{OPENED}{' '.join(named)}" if named else ""
 
 

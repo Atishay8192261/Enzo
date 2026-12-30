@@ -13,7 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.context import current_conversation, job_var, outside_var
 from enzo.schedule.store import Schedule
-from enzo.tools.registry import Prepared, Tool, addresses_in, plain_words, tool
+from enzo.tools.addresses import named_in
+from enzo.tools.registry import Prepared, Tool, plain_words, tool
 from enzo.workflows.definition import Workflow, WorkflowInputError
 from enzo.workflows.runner import WorkflowRefusedError, Workflows
 
@@ -88,7 +89,7 @@ def plan_words(flow: Workflow, inputs: dict[str, str | list[str]]) -> str:
 
 def _inputs_name(p: RunParams) -> list[str]:
     values = (v if isinstance(v, list) else [v] for v in p.inputs.values())
-    return addresses_in(*(text for value in values for text in value))
+    return named_in(*(text for value in values for text in value))
 
 
 def _start_summary(p: RunParams) -> str:

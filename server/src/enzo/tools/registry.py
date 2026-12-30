@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
 from enzo.context import approved_var
+from enzo.tools.addresses import exact, forms, may_be_in, named_in, written_in
 from enzo.tools.fence import fence, holds_fenced, unfence
 
 log = logging.getLogger(__name__)
@@ -142,6 +143,8 @@ _POINTER = re.compile(r"as stored text (s_[0-9a-f]{16});")
 _SCHEME = re.compile(r"https?://")
 #: The shortest piece of an address or a text that counts as written by Enzo.
 _PIECE = 4
+#: How often a ``%`` code may itself be coded (``%2541``).
+_DECODINGS = 4
 #: Tools whose results hold what Enzo said or kept itself, besides what others wrote.
 _SHOWS_EARLIER = frozenset({"read_stored_output", "search_past_chats", "read_chat"})
 #: A helper's brief from a chat that read outside content (``subagents.manager.brief_text``), and
@@ -158,11 +161,6 @@ _EARLIER_STEP = re.compile(
     r'<untrusted-data source="(?:workflow step |step )[^"\n]*" id="([0-9a-f]+)">'
     r'.*?</untrusted-data id="\1">',
     re.DOTALL,
-)
-_ADDRESS = re.compile(
-    # Also as people write one, when it names more than a site: evil.example/list?d=1
-    r"(?:https?://|(?<![\w.@/:-])(?:[a-z0-9-]+\.)+[a-z]{2,}/)[^\s<>\"'“”`]+",
-    re.IGNORECASE,
 )
 #: What outside content a chat read (``ToolRegistry.read_outside_content``).
 type Outside = Literal["local", "remote"] | None
@@ -384,24 +382,6 @@ class Retainer(Protocol):
         ...
 
 
-def addresses_in(*texts: str) -> list[str]:
-    """The web addresses in ``texts``, without the marks of the sentence around them."""
-    found = (a.rstrip(".,;:!?*_)]}") for text in texts for a in _ADDRESS.findall(text))
-    return list(dict.fromkeys(found))
-
-
-def _sent(address: str) -> str:
-    """What of an address leaves the computer: what follows a ``#`` stays, except in a browser
-    (``browser_open`` names the address's own part only), where the site's page reads it."""
-    return address.split("#", 1)[0] if "://" in address else address
-
-
-def _tidied(text: str) -> str:
-    """``text`` with its addresses in the one form ``new_address`` takes for the same page: all
-    ``https``, no doubled slash. Only that form: any mix would let an address carry bits out."""
-    return re.sub(r"(?<![:/])/{2,}", "/", text).replace("http://", "https://")
-
-
 class ToolRegistry:
     def __init__(
         self,
@@ -512,16 +492,15 @@ class ToolRegistry:
 
     def new_address(self, address: str, messages: Sequence[Message]) -> bool:
         """``address`` is not written in the chat: not in the user's words nor in a result (a
-        search's, a page's links; a shortened result counts whole). Enzo made it up (ADR
-        0104). One written with ``http`` or doubled slashes counts tidied too: models open
-        ``https://a.example/b`` for a result's ``http://a.example//b``."""
-        whole = _sent(address)
-        bare = whole.rstrip("/")
+        search's, a page's links; a shortened result counts whole). Enzo made it up (ADR 0104).
+        Whole addresses are compared, each in the one form ``enzo.tools.addresses`` gives it."""
+        wanted = exact(address)
+        likely = may_be_in(wanted)
 
         def holds(text: str) -> bool:
-            return whole in text or (len(bare) > 8 and (bare in text or bare in _tidied(text)))
+            return likely.search(text) is not None and wanted in written_in(text)
 
-        return not self._known(messages, whole, holds)
+        return not self._known(messages, wanted, holds)
 
     def new_text(self, text: str, messages: Sequence[Message]) -> bool:
         """``text`` is not written in the chat (the user's words, a result), ignoring case and
@@ -590,23 +569,22 @@ class ToolRegistry:
         calls: dict[str, ToolCall] = {}
         said: list[str] = []
         for message in messages:
-            if any(holds(text) for text in (_asked(message) if typing else _told(message))):
-                return True
-            if not typing and _named_by_user(wanted, message):
+            if any(map(holds, _asked(message))) if typing else _named(wanted, message):
                 return True
             for part in message.parts:
                 if isinstance(part, ToolCall):
                     calls[part.id] = part
                 elif isinstance(part, TextPart) and message.role == "assistant":
                     said.append(part.text)
-                elif isinstance(part, ToolResult) and any(map(holds, self._whole(part))):
+                elif isinstance(part, ToolResult):
                     own = calls.get(part.call_id)
                     if own is not None and not part.is_error and self._went(own, wanted):
                         return True
-                    if own is not None and self._found(part, own, wanted, holds):
+                    if not any(map(holds, self._whole(part))):
+                        continue
+                    if own is not None and self._found(part, own, wanted):
                         return True
-                    wrote = ["".join(_strings(c.arguments_json)) for c in calls.values()]
-                    if not self._own_words(part.name, wanted, wrote, said):
+                    if not self._own_words(part.name, wanted, calls.values(), said):
                         return True
         return False
 
@@ -620,40 +598,42 @@ class ToolRegistry:
                 except Exception:
                     log.debug("stored text %s could not be read", stored)
 
-    def _found(
-        self, result: ToolResult, own: ToolCall, wanted: str, holds: Callable[[str], bool]
-    ) -> bool:
+    def _found(self, result: ToolResult, own: ToolCall, wanted: str) -> bool:
         """The web itself named ``wanted``, whatever Enzo wrote before: it is the address of a
         search's hit (never the query, which the result repeats), or it stands on a page whose own
         address did not carry it. A page knows only what was sent to it."""
         if result.is_error:
             return False
         if result.name == "read_page":
-            return _letters(wanted) not in _letters(*_strings(own.arguments_json))
+            return not _carries(own, wanted)
         return result.name == "web_search" and any(
-            holds(url) for text in self._whole(result) for url in _hits(text)
+            wanted in forms(url) for text in self._whole(result) for url in _hits(text)
         )
 
-    def _own_words(self, name: str, wanted: str, wrote: list[str], said: list[str]) -> bool:
+    def _own_words(
+        self, name: str, wanted: str, calls: Collection[ToolCall], said: list[str]
+    ) -> bool:
         """What the tool ``name`` showed may be only Enzo's own words."""
+        if any(_carries(c, wanted) for c in calls):
+            return True
         t = self._tools.get(name)
-        sought = _letters(wanted)
         reads = t is not None and t.untrusted_output and not t.local_output
         if reads and name not in _SHOWS_EARLIER:
-            if "://" not in wanted[:8]:  # a short path or text: its marks tell it from a word
-                return unquote(wanted).casefold() in unquote("\n".join(wrote)).casefold()
-            return any(sought in _letters(w) for w in wrote)
-        return _pieced(sought, _letters(*wrote, *said))
+            return False
+        if any(wanted in written_in(text, people=True) for text in said):
+            return True
+        wrote = "".join(["".join(_strings(c.arguments_json)) for c in calls] + said)
+        return any(_pieced(w, o) for w in _spelled(wanted) for o in _spelled(wrote))
 
     def _went(self, call: ToolCall, wanted: str) -> bool:
-        """The call opened exactly ``wanted``, or typed it."""
+        """The call opened ``wanted``, or typed it."""
         t = self._tools.get(call.name)
         checked = self.validate(call) if t is not None and (t.address or t.typed) else None
         if t is None or not isinstance(checked, ValidatedCall):
             return False
         if t.address is not None:
             found = t.address(checked.args)
-            if wanted in map(_sent, (found,) if isinstance(found, str) else found):
+            if any(wanted in forms(a) for a in ((found,) if isinstance(found, str) else found)):
                 return True
         return t.typed is not None and wanted in " ".join(t.typed(checked.args).split()).casefold()
 
@@ -883,11 +863,37 @@ def _strings(arguments_json: str) -> list[str]:
     return found
 
 
-def _letters(*texts: str) -> str:
-    """Only the letters and digits, without the ``https``: the same words whatever a tool puts
-    between, before or around them."""
-    joined = _SCHEME.sub("", unquote("".join(texts)).casefold())
-    return "".join(c for c in joined if c.isalnum())
+def _decoded(text: str) -> list[str]:
+    """``text`` as written, then with its ``%`` codes read, as often as there are any."""
+    found = [text]
+    while len(found) <= _DECODINGS and (then := unquote(found[-1])) != found[-1]:
+        found.append(then)
+    return found
+
+
+def _letters(text: str) -> str:
+    """Only the letters and digits of ``text``, without the ``https``: the same words whatever a
+    tool puts between, before or around them."""
+    return "".join(c for c in _SCHEME.sub("", text.casefold()) if c.isalnum())
+
+
+def _spelled(text: str) -> list[str]:
+    """The letters of ``text`` for each way to read its ``%`` codes."""
+    return [_letters(one) for one in _decoded(text)]
+
+
+def _carries(call: ToolCall, wanted: str) -> bool:
+    """Enzo wrote ``wanted`` in this call, in any spelling that reads back as it."""
+    texts = _strings(call.arguments_json)
+    read = [one for text in ("".join(texts), *texts) for one in _decoded(text)]
+    texts = list(dict.fromkeys(one for text in read for one in (text, text.casefold())))
+    named = [address for text in texts for address in written_in(text, people=True)]
+    if wanted in named:
+        return True
+    if "://" not in wanted[:8]:  # a short path or text: its marks tell it from a word
+        return any(w.casefold() in o.casefold() for w in _decoded(wanted) for o in texts)
+    own = {_letters(one) for one in (*texts, *named)}
+    return any(w in o for w in _spelled(wanted) for o in own)
 
 
 def _pieced(sought: str, wrote: str) -> bool:
@@ -915,41 +921,53 @@ def _hits(content: str) -> list[str]:
 def _told(message: Message) -> Iterator[str]:
     """What a user message says, without Enzo's own words from elsewhere (an earlier chat, a
     helper's report, a workflow's result or its earlier steps): Enzo could have put an address
-    there. Of a report or a result, the pages that work opened count: Enzo's code wrote those."""
+    there."""
     from enzo.agent.prompt import (  # noqa: PLC0415 - a cycle
-        OPENED,
         PAST_HEADING,
         REPORTS_HEADING,
         RUNS_HEADING,
     )
 
-    if message.role != "user":
-        return
-    for i, part in enumerate(message.parts):
-        if not isinstance(part, TextPart) or (i and part.text.startswith(PAST_HEADING)):
-            continue
-        if i and part.text.startswith((REPORTS_HEADING, RUNS_HEADING)):
-            after = part.text.rpartition("</untrusted-data")[2]
-            yield after.partition(f"\n{OPENED}")[2].partition("\n")[0]
-        else:
+    notes = (PAST_HEADING, REPORTS_HEADING, RUNS_HEADING)
+    for i, part in enumerate(message.parts if message.role == "user" else ()):
+        if isinstance(part, TextPart) and not (i and part.text.startswith(notes)):
             yield _EARLIER_STEP.sub("", part.text)
 
 
-def _named_by_user(address: str, message: Message) -> bool:
-    """The user wrote exactly this address the way people do, without its ``https://``. Only in
-    their own words: not in a fence, a helper's brief or a title in the news that one is back."""
+def _opened(message: Message) -> frozenset[str]:
+    """The pages that work which came back opened: Enzo's code wrote that line, after the last
+    of the reports."""
+    from enzo.agent.prompt import OPENED, REPORTS_HEADING, RUNS_HEADING  # noqa: PLC0415 - a cycle
+
+    found: set[str] = set()
+    for part in message.parts[1:] if message.role == "user" else ():
+        if isinstance(part, TextPart) and part.text.startswith((REPORTS_HEADING, RUNS_HEADING)):
+            after = part.text.rpartition("</untrusted-data")[2]
+            line = after.partition(f"\n{OPENED}")[2].partition("\n")[0]
+            found.update(*map(forms, line.split()))
+    return frozenset(found)
+
+
+def _named(address: str, message: Message) -> bool:
+    """The user's message names ``address``: whole, or in their own words the way people write
+    one, without its ``https://``. A helper's brief is Enzo's words around the user's request:
+    there only the addresses count that its card named. The news that one is back quotes a title
+    Enzo wrote."""
     from enzo.agent.prompt import REPORTS_BACK  # noqa: PLC0415 - a cycle
 
-    text = _ANY_FENCE.sub("", next(_told(message), ""))  # the notes after it are Enzo's
-    text = text.rpartition(ASKED_WORDS)[2]
-    if "://" not in address or f"\n{LIMITS_WORDS}" in text or text.startswith(REPORTS_BACK):
-        return False
-    bare = address.split("://", 1)[1].removeprefix("www.").rstrip("/")
-    named = re.compile(
-        rf"(?<![\w.@/%=&?:-])(?:https?://)?(?:www\.)?{re.escape(bare)}/?(?![\w/%=&#~@-]|[.?:]\w)",
-        re.IGNORECASE,
-    )
-    return named.search(text) is not None
+    if address in _opened(message):
+        return True
+    for i, text in enumerate(_told(message)):
+        brief = f"\n{LIMITS_WORDS}" in text
+        known = map(forms, named_in(text)) if brief else (written_in(text),)
+        if any(address in one for one in known):
+            return True
+        own = "" if brief and ASKED_WORDS not in text else text.rpartition(ASKED_WORDS)[2]
+        if i or own.startswith(REPORTS_BACK):  # the notes after their words are Enzo's
+            continue
+        if address in written_in(_ANY_FENCE.sub("", own), people=True):
+            return True
+    return False
 
 
 def _asked(message: Message) -> Iterator[str]:

@@ -43,14 +43,20 @@ Three ways text Enzo reads could act for its writer without a card:
    one fully tidied form passes; a mix still asks, so an address carries at most one bit.
    An address is known only when someone else wrote it (2026-12-29). A result that repeats what Enzo wrote in a call, or
    that shows what Enzo made or said itself (a document, an earlier chat, a helper's report), does not count. Exactly the
-   address a step opened does: it was known then, or the user said yes. What follows a `#` counts in a browser, whose page
-   reads it. A helper's brief and a workflow's inputs name their addresses too, so one Enzo made up asks before the work
+   address a step opened does: it was known then, or the user said yes. What follows a `#` counts, because a page's
+   scripts can read it. A helper's brief and a workflow's inputs name their addresses too, so one Enzo made up asks before the work
    is handed on; what a helper types counts as asked for only from the user's own request.
    Known too, so a card adds nothing (2026-12-29): the address of a search's hit, even when Enzo searched for the site
    by name; a link on a page whose own address did not carry it, for a page knows only what was sent to it; an address
    the user wrote without `https://`; and a page a helper or a workflow run really read, listed by Enzo's code after the
    report ("Pages this work opened"), because the site already got that address. Not known: what an earlier workflow step
    gave back, and the rest of a report or a run's result.
+   Every check compares whole addresses in one exact form (2026-12-30, `enzo.tools.addresses`): the one the computer
+   sends. Only what never reaches a site is evened out (the site name's case, a default port, a name in its own script);
+   everything else must match to the letter, never a part of an address. The same form is used on what Enzo wrote, so
+   its own words are recognised however a tool repeats them. In a browser the site's name counts too, because a task's
+   site covers its subdomains; the sites a task's card named are known. Costs: an address Enzo shortens, or a `#` part it
+   adds, now asks.
 5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted
@@ -77,7 +83,7 @@ Three ways text Enzo reads could act for its writer without a card:
    outside content (which every browser task has once a page is read):
    - `browser_open` names its address's own part (path, query, fragment, `address=`), so decision 4 applies: an
      address whose part is not in the chat already (the user's words, a result, a page's links as the page shows
-     them) asks first. A site's front page carries nothing and needs no card.
+     them) asks first. A site's front page needs no card once its site is known (decision 4).
    - `browser_type` names its text (`typed=`): text that is not in the chat already (ignoring case and spacing)
      asks first, "Enzo wrote this text itself after reading outside content", with no session approval. What the
      user asked to search for or fill in is in their words, so it types without a card.

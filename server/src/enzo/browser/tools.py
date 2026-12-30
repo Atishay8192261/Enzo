@@ -284,6 +284,7 @@ def browser_tools(  # noqa: PLR0915 - one closure per tool
         ),
         activity=lambda a: f"Opening {page_name(a.url)}",
         prepare=prepare_start,
+        address=_sites_named,
         outbound=lambda a: [Outgoing(address_words(a.url), "address")],
     )
     async def browser_start(args: StartParams) -> PageView:
@@ -1018,18 +1019,27 @@ def _no_face_search(*addresses: str) -> None:
 
 
 def _own_address(p: OpenParams) -> tuple[str, ...]:
-    """The part of an address the brain could have written itself: its path, query and fragment,
-    as a page's links name them (often without the site). A site's front page carries nothing,
-    so going there needs no card; one from another site asks anyway, as off-site."""
+    """The parts of an address the brain could have written itself: its path, query and fragment,
+    as a page's links name them (often without the site), and its site. A task's site covers its
+    subdomains, so the name in front of it can carry something too. A front page's path cannot."""
     parts = urlsplit(p.url)
+    site = f"//{parts.netloc}"
     if parts.path in ("", "/") and not parts.query and not parts.fragment:
-        return ()
+        return (site,)
     own = parts.path or "/"
     if parts.query:
         own += f"?{parts.query}"
     if parts.fragment:
         own += f"#{parts.fragment}"
-    return (own,)
+    return (own, site)
+
+
+def _sites_named(p: StartParams) -> tuple[str, ...]:
+    """The sites a task's card names, known from then on. That card always asks."""
+    return (
+        *(f"//{s.split('://', 1)[-1].split('/', 1)[0]}" for s in p.sites),
+        *_own_address(OpenParams(url=p.url)),
+    )
 
 
 def _typed_words(element: Element, text: str) -> str:
