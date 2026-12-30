@@ -290,6 +290,8 @@ class Router:
                 if vision and self._candidates(tier, order):
                     raise CantSeeImagesError(self._cant_see(None))
                 raise NoBrainAvailableError(_nothing_connected(self._config))
+            if override is None:  # the chat stays, even where another has a stronger model for this
+                candidates.sort(key=lambda c: brains[c[0]].provider_name != company)
             (primary, got), backup = candidates[0], candidates[1:]
             why = "selected by user" if override else f"task {task}"
             reason = f"tier {tier} ({why}); providers in order: {', '.join(order)}"

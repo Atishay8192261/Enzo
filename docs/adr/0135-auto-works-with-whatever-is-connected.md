@@ -16,8 +16,9 @@ accounts found two gaps:
 
 ## Decision
 
-1. **A chat goes on with the company that answered it last**, however many are connected since. A stand-in for a company
-   that was down does not count. A fork starts with its original's company. Signed out: it goes on with who is left.
+1. **A chat goes on with the company that answered it last**, however many are connected since, and also when another one
+   has a stronger model for the task. A stand-in for a company that was down does not count. A fork starts with the
+   company of the chat it was made from. Signed out: it goes on with who is left.
 2. **A new chat starts with a company that has a model of just the strength the task asks for**, spread evenly among those
    by the chat's id. A stronger model stands in when no company has one, a weaker one only when nothing else is there.
 3. **A company is only data.** Models with a tier in `brains.toml` are enough. One model does everything, with no helper.
