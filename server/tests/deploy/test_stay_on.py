@@ -22,6 +22,8 @@ __all__ = ["machine"]
 #: What the user's own terminal has: none of the ENZO_ names the tests need.
 TERMINAL = {"PATH": "/usr/bin:/home/x/p/node_modules/.bin:/home/x/.local/bin:rel", "LANG": "C"}
 
+HOME_CHECK = stay_on._home_is_the_users
+
 
 @pytest.fixture
 def enzo(machine: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> Iterator[service.Systemd]:
@@ -31,6 +33,7 @@ def enzo(machine: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> Iterator[
     monkeypatch.setattr(updates, "upgrade_argv", lambda: ["uv"])
     exe = fakes.enzo_command(machine["bin"])
     monkeypatch.setattr(service, "this_enzo", lambda: exe)
+    monkeypatch.setattr(stay_on, "_home_is_the_users", lambda: True)
     monkeypatch.setattr(service, "manager", lambda: service.Systemd(machine["home"]))
     yield service.Systemd(machine["home"])
     service.remove()
@@ -152,6 +155,15 @@ def test_left_alone_where_it_is_not_the_users_plain_enzo(
         monkeypatch.setattr(record, "load", lambda _: object())
     assert not stay_on.ensure(environ=environ, say=lambda _: None)
     assert not enzo.unit_path.exists()
+
+
+def test_a_test_copy_with_a_home_of_its_own_never_opens_the_users_data(
+    enzo: service.Systemd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service starts with the user's own home: it would open the other Enzo's database."""
+    assert stay_on._wanted(TERMINAL)
+    monkeypatch.setattr(stay_on, "_home_is_the_users", HOME_CHECK)
+    assert not stay_on._wanted(TERMINAL)  # ``machine`` has a home of its own
 
 
 def test_it_says_so_once(enzo: service.Systemd) -> None:

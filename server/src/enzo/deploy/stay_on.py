@@ -8,7 +8,9 @@ cannot run, Enzo works as before: it starts with an app and stops after the last
 import json
 import logging
 import os
+import pwd
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 from enzo import __version__, launcher, updates
 from enzo.config import Settings
@@ -109,8 +111,15 @@ def _wanted(environ: Mapping[str, str]) -> bool:
         # Folders moved by the terminal alone: a login doesn't know them, so it would find no data.
         and not any(environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"))
         and not any(k.startswith(_OWN_WAY) and k not in _FINE for k in environ)
+        and _home_is_the_users()
         and record.load(Settings().config_dir) is None  # theirs is on another machine
     )
+
+
+def _home_is_the_users() -> bool:
+    """False with a HOME of another folder (a test copy beside the user's Enzo): a service starts
+    with the user's own, so it would open the other Enzo's data."""
+    return Path.home().resolve() == Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 
 
 def _choice() -> dict[str, object]:
