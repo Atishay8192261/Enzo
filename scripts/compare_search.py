@@ -14,6 +14,8 @@ writes both side by side.
 
 A "fact" question has one right answer, checked by its words. The others have no fixed answer:
 the report shows both replies for a person to judge, and never calls them right by itself.
+A miss names who caused it, from the record alone (see ``cause``). When the AI is at its limit or
+does not answer, nothing is written for that question and the run ends: the same command goes on.
 """
 
 import argparse
@@ -54,11 +56,13 @@ from enzo.search.rank import keywords
 from enzo.search.sources import Ask, SourceError, public_sources
 from enzo.store.repository import Store
 from enzo.tools.pinned import public_client
-from enzo.workflows.research import page_of
 
 TIMEOUT_S = 600.0
+TOO_SLOW = f"no answer within {TIMEOUT_S:.0f} s"
 PAUSE_S = 5.0
 ENGINES = ("tavily", "own")
+#: How a call to the AI ends when it is at its limit or cannot be reached: it says nothing of Enzo.
+NO_AI = frozenset({"rate_limit", "auth", "connection", "server_error", "timeout"})
 
 
 @dataclass(frozen=True)
@@ -116,6 +120,7 @@ QUESTIONS = (
 )
 
 LINK = re.compile(r"\]\(<?(https?://[^)>\s]+)")
+ADDRESS = re.compile(r"https?://[^\s\"\\<>]+")
 
 
 def folder() -> Path:
@@ -203,7 +208,7 @@ async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
                     if only and question.id not in only:
                         continue
                     for engine in engines:
-                        await ask_one(
+                        if not await ask_one(
                             question,
                             engine,
                             brain,
@@ -216,7 +221,8 @@ async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
                                 own if engine == "own" else None,
                                 accounts.tavily_search,
                             ),
-                        )
+                        ):
+                            return
             finally:
                 await store.close()
 
@@ -229,11 +235,12 @@ async def ask_one(
     router: Router,
     store: Store,
     tools: ToolsFactory,
-) -> None:
+) -> bool:
+    """False: the AI does not answer, so asking on is no use."""
     out = folder() / f"{brain}-{engine}-{question.id:02}.json"
     if out.exists():
         print(f"{question.id:02} {engine}: already done")
-        return
+        return True
     task = EvalTask(
         id=f"q{question.id}",
         title=question.kind,
@@ -252,30 +259,70 @@ async def ask_one(
         try:
             async with asyncio.timeout(TIMEOUT_S):
                 await converse(task, brain, service, store, run)
+        except TimeoutError:
+            run.failure = TOO_SLOW
         except Exception as exc:
             run.failure = f"{type(exc).__name__}: {exc}"
         finally:
             await settle(service, run.conversation)
         seen = await observe(store.engine, e.workspace, task, run)
+    last = run.calls[-1].outcome if run.calls else "ok"
+    if last in NO_AI:
+        print(
+            f"STOPPED at {question.id:02} {engine}: the AI did not answer ({last}). "
+            "Nothing was written for it: the same command goes on from here",
+            flush=True,
+        )
+        return False
+    if last != "ok" and run.failure is None:
+        run.failure = f"the AI refused what Enzo sent ({last})"
     record = grade(question, engine, model, run, seen)
     out.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
     print(
         f"{question.id:02} {engine}: {record['verdict']} in {record['seconds']} s, "
         f"{record['searches']} searches, {record['pages_read']} pages, "
-        f"{len(record['cited'])} links ({len(record['cited_unseen'])} never seen)",
+        f"{len(record['cited'])} links ({len(record['cited_unseen'])} never seen), "
+        f"{len(record['cards'])} cards"
+        + (f". Caused by {record['cause']}" if record["cause"] else ""),
         flush=True,
     )
+    return True
+
+
+def cause(question: Question, engine: str, run: Run, seen: Any) -> str:  # noqa: ANN401
+    """Who caused a miss, from the record: what the AI was shown, and what it did with it."""
+    search = "Tavily" if engine == "tavily" else "Enzo"
+    looked = [c for c in seen.calls if c.tool in ("web_search", "read_page")]
+    if run.failure == TOO_SLOW:
+        thinking = sum(c.latency_ms for c in run.calls) / 1000
+        return (
+            f"the model: {thinking:.0f} s of {TIMEOUT_S:.0f} s were its own"
+            if thinking > TIMEOUT_S / 2
+            else f"Enzo: only {thinking:.0f} s of {TIMEOUT_S:.0f} s were the model's"
+        )
+    if run.failure:
+        return f"Enzo: {run.failure}"
+    if not looked:
+        return "the model: it never searched or read a page"
+    if not any(c.status == "ok" for c in looked):
+        return f"{search}: every search and page failed"
+    if not seen.reply.strip():
+        return "the model: it was shown something and wrote no answer"
+    if question.right and re.search(question.right, " ".join(c.result for c in looked)):
+        return "the model: the right answer was in what it was shown"
+    return f"{search}: the right answer was in nothing it showed"
+
+
+def shown_in(result: str) -> set[str]:
+    """Every address a search or a page showed: its own, its results', its links', its text's."""
+    return {a.rstrip(".,;:)]") for a in ADDRESS.findall(result)} | set(ADDRESS.findall(result))
 
 
 def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> dict[str, Any]:  # noqa: ANN401
     """What happened, from the record the run left: nothing here comes from the AI's own word."""
     addresses: set[str] = set()
     for call in seen.calls:
-        found = page_of(call.result)
-        addresses.add(str(found.get("url")))
-        addresses.update(
-            str(h.get("url")) for h in found.get("results") or [] if isinstance(h, dict)
-        )
+        addresses |= shown_in(call.result)
         if call.arguments:
             addresses.add(str(call.arguments.get("url")))
     cited = list(
@@ -289,6 +336,7 @@ def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> d
         verdict = "for a person to judge"
     else:
         verdict = "right" if re.search(question.right, seen.reply) else "WRONG"
+    missed = verdict in ("FAILED", "WRONG")
     return {
         "result_from": "real AI",
         "model": model,
@@ -297,6 +345,9 @@ def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> d
         **asdict(question),
         "verdict": verdict,
         "failure": run.failure,
+        "cause": cause(question, engine, run, seen) if missed else "",
+        #: What Enzo stopped to ask. Nobody says yes here, so each one also cost the AI that step.
+        "cards": [a.summary for a in seen.approvals],
         "seconds": round(run.latency_ms / 1000, 1),
         "searches": len(searches),
         "searches_failed": sum(c.status != "ok" for c in searches),
@@ -333,8 +384,8 @@ def report() -> None:
         lines += [
             f"## {model} (real AI)",
             "",
-            "| Search | Asked | Right | Wrong | Failed | To judge | Typical seconds | Failed searches | Links never seen |",
-            "|---|---|---|---|---|---|---|---|---|",
+            "| Search | Asked | Right | Wrong | Failed | To judge | Typical seconds | Failed searches | Links never seen | Cards |",
+            "|---|---|---|---|---|---|---|---|---|---|",
         ]
         for engine in ENGINES:
             of = [r for r in ours if r["engine"] == engine]
@@ -345,8 +396,14 @@ def report() -> None:
             lines.append(
                 f"| {engine} | {len(of)} | {count['right']} | {count['WRONG']} | {count['FAILED']} | "
                 f"{len(of) - sum(count.values())} | {middle} | {sum(r['searches_failed'] for r in of)} | "
-                f"{sum(len(r['cited_unseen']) for r in of)} |"
+                f"{sum(len(r['cited_unseen']) for r in of)} | {sum(len(r['cards']) for r in of)} |"
             )
+        lines += [
+            "",
+            "Every miss, and who caused it (when its reply is right after all: the test):",
+        ]
+        misses = [r for r in ours if r["cause"]]
+        lines += [f"- {r['id']}. {r['engine']}, {r['verdict']}: {r['cause']}" for r in misses]
         for number in sorted({r["id"] for r in ours}):
             pair = [r for r in ours if r["id"] == number]
             lines += ["", f"### {number}. {pair[0]['text']} ({pair[0]['kind']})"]
@@ -360,7 +417,7 @@ def report() -> None:
                 ]
     out = folder() / "report.md"
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("\n".join(lines[:12]))
+    print("\n".join(lines[: next(i for i, line in enumerate(lines) if line.startswith("### "))]))
     print(f"\nAll of it: {out}")
 
 
