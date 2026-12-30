@@ -341,6 +341,7 @@ def code_tools(  # noqa: PLR0915 - closures
         name="list_projects",
         description="The project folders the user lets Enzo work in.",
         activity=lambda _a: "Looking at your projects",
+        reads=True,
     )
     async def list_projects(_args: NoParams) -> ProjectList:
         return ProjectList(projects=[_out(p) for p in await projects.all()])
@@ -364,6 +365,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_find_words,
+        reads=True,
     )
     async def find_code_files(args: FindParams) -> Found:
         project = await projects.find(args.project)
@@ -385,6 +387,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_search_words,
+        reads=True,
     )
     async def search_code(args: SearchParams) -> Matches:
         project = await projects.find(args.project)
@@ -429,6 +432,7 @@ def code_tools(  # noqa: PLR0915 - closures
         local_output=True,
         activity=lambda a: plain_words(f"Reading {a.path}"),
         prepare=prepare_read,
+        reads=True,
     )
     async def read_code(args: ReadParams) -> CodeText:
         project = await projects.find(args.project)
@@ -645,6 +649,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_status_words,
+        reads=True,
     )
     async def git_status(args: ProjectParams) -> GitText:
         project = await repo(args.project)
@@ -657,6 +662,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_diff_words,
+        reads=True,
     )
     async def git_diff(args: DiffParams) -> GitText:
         project = await repo(args.project)
@@ -674,6 +680,7 @@ def code_tools(  # noqa: PLR0915 - closures
         untrusted_output=True,
         local_output=True,
         activity=_log_words,
+        reads=True,
     )
     async def git_log(args: LogParams) -> GitText:
         project = await repo(args.project)
