@@ -1961,6 +1961,15 @@ export class GatewayClient {
     return this.#json("GET", "/update") as Promise<UpdateStatus>;
   }
 
+  /** Whether Enzo stays on with no app open; null where there is nothing to switch (ADR 0134). */
+  async staysOn(): Promise<boolean | null> {
+    return ((await this.#json("GET", "/stay-on")) as { on: boolean | null }).on;
+  }
+
+  async setStaysOn(on: boolean): Promise<boolean | null> {
+    return ((await this.#json("PUT", "/stay-on", { on })) as { on: boolean | null }).on;
+  }
+
   /** Install `version` (the one shown to the user); the gateway then restarts on it. */
   applyUpdate(version: string): Promise<Updated> {
     return this.#json("POST", "/update", { version }) as Promise<Updated>;

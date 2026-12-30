@@ -61,6 +61,7 @@ import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
 import { RunningNow } from "./Running.tsx";
 import { clockLines, toNextMinute } from "./Shell.tsx";
+import type { StaysOnClient } from "./StaysOn.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import { MAX_MS, type VoiceClient } from "./Voice.tsx";
 import { CHATS_MOST, CHATS_PAGE, chatName, SEARCH_MOST, since } from "./Workbench.tsx";
@@ -117,6 +118,7 @@ type Client = ChatClient &
   PreviewClient &
   RunningClient &
   VoiceClient &
+  StaysOnClient &
   UpdateClient &
   Pick<
     GatewayClient,
@@ -313,6 +315,8 @@ function client(overrides: Partial<Client> = {}): Client {
       how: null,
       notes: "https://github.com/Atishay8192261/Enzo/releases",
     })),
+    staysOn: vi.fn(async () => true),
+    setStaysOn: vi.fn(async (on: boolean) => on),
     applyUpdate: vi.fn(async () => {
       throw new Error("not in this test");
     }),

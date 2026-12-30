@@ -98,6 +98,7 @@ from enzo.gateway.quiet import quiet_routes
 from enzo.gateway.same_user import SameUserSignIns
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
+from enzo.gateway.stays_on import stay_on_routes
 from enzo.gateway.tavily import tavily_routes
 from enzo.gateway.updates import update_routes, working_route
 from enzo.gateway.voice import build_voice, voice_routes
@@ -361,6 +362,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
+    app.include_router(stay_on_routes(auth))
     app.include_router(working_route(auth))
 
 

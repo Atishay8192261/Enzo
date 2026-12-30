@@ -1,35 +1,21 @@
 name: mac proof
-# Only on this test branch, never merged: a real Mac answers what clients/mac/prove.sh asks.
+# Only on this test branch, never merged.
 on:
   push:
     branches: [test/mac-enzo-app]
 permissions:
   contents: read
 jobs:
-  prove:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-latest, macos-26]
-    runs-on: ${{ matrix.runner }}
+  build:
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: command -v uv || brew install -q uv
-      - run: clients/mac/prove.sh check
-      - name: Turn the two switches on, as a person would, for the app only
-        run: |
-          app="$HOME/Library/Application Support/EnzoProof/EnzoProof.app"
-          codesign -dr - "$app" 2>/dev/null | sed -n 's/^.*designated => //p' > /tmp/req.txt
-          cat /tmp/req.txt
-          csreq -r /tmp/req.txt -b /tmp/req.bin
-          hex=$(xxd -p /tmp/req.bin | tr -d '\n')
-          db="/Library/Application Support/com.apple.TCC/TCC.db"
-          for s in kTCCServiceAccessibility kTCCServiceScreenCapture; do
-            sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags) VALUES('$s','enzo.proof',0,2,4,1,X'$hex',0,'UNUSED',0);" || echo "no write"
-          done
-          sudo pkill tccd || true
-      - run: clients/mac/prove.sh after
-        if: always()
+      - run: |
+          clients/mac/build.sh /tmp/one && clients/mac/build.sh /tmp/two
+          diff -r /tmp/one /tmp/two && echo "built twice: the same bytes"
+      - run: clients/mac/prove.sh /tmp/one
+      - name: The app, to keep in the package
+        run: tar -C /tmp/one -cf - Enzo.app | base64 | sed 's/^/APP /'

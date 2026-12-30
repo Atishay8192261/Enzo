@@ -94,11 +94,21 @@ import { Quiet } from "./Quiet.tsx";
 import { ScheduledTasks, type ScheduledTasksClient } from "./ScheduledTasks.tsx";
 import { SearchOverlay, useSearchShortcut } from "./Search.tsx";
 import { AboutEnzo, Settings, type SettingsSection } from "./Settings.tsx";
-import { Clock, Controls, hashOf, Icon, type PlaceName, parseHash, useHash } from "./Shell.tsx";
+import {
+  Clock,
+  Controls,
+  hashOf,
+  Icon,
+  type PlaceName,
+  parseHash,
+  UNREACHED,
+  useHash,
+} from "./Shell.tsx";
 import { SignedIn, type SignedInClient } from "./SignedIn.tsx";
 import { Sky } from "./Sky.tsx";
 import { Sources } from "./Sources.tsx";
 import { Spending } from "./Spending.tsx";
+import { StaysOn, type StaysOnClient } from "./StaysOn.tsx";
 import {
   Bubble,
   copyText,
@@ -300,6 +310,7 @@ export function App({
     ControlClient &
     ScheduledTasksClient &
     SignedInClient &
+    StaysOnClient &
     Pick<GatewayClient, "finishSetup"> &
     Partial<Pick<GatewayClient, "setup" | "callMe" | "name">>;
 }) {
@@ -1185,6 +1196,7 @@ export function App({
           card={<UpdateCard update={update} />}
           upToDate={update.found?.latest != null && !update.found.available}
         />,
+        <StaysOn key="b" client={client} />,
         <Feedback key="f" version={update.found?.current ?? null} />,
       ],
     })[to];
@@ -1383,7 +1395,7 @@ export function App({
                 )}
                 {state.status === "offline" && (
                   <p className="banner error" role="alert">
-                    Can't reach Enzo right now. It keeps trying and picks up by itself.
+                    {UNREACHED}
                     {/* A bare HTTP code says nothing more; a reason (a wrong address) does. */}
                     {!/failed: HTTP \d+$/.test(state.error ?? "") && (
                       <small> {reasonOf(state.error)}</small>
@@ -1501,6 +1513,11 @@ export function App({
                 {state.error && state.status !== "offline" && (
                   <p className="banner error" role="alert">
                     {state.error}
+                  </p>
+                )}
+                {!state.online && ready && (
+                  <p className="banner error" role="alert">
+                    {UNREACHED}
                   </p>
                 )}
                 <div ref={end} className="end" />
