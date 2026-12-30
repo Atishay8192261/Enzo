@@ -31,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - run: command -v uv || brew install -q uv
-      - run: uv tool install -q ./server && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: uv tool install --python 3.13 -q ./server && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: clients/mac/live.sh ./server
       - if: always()
         run: tail -30 ~/.local/state/enzo/logs/service.log ~/.local/state/enzo/logs/*.log | cut -c1-300 | tail -60
