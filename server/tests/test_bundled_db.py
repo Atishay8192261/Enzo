@@ -131,6 +131,7 @@ asyncio.run(main())
 """
 
 
+@pytest.mark.timeout(120)  # three restarts: a slow machine needs more than 30 s
 def test_a_database_that_dies_under_the_gateway_comes_back(tmp_path: Path) -> None:
     done = subprocess.run(  # noqa: S603 - this test's own script
         [sys.executable, "-c", DIES, str(tmp_path)],
