@@ -1,6 +1,7 @@
 """Gemini as a person connects and uses it, on real Gemini: a fresh Enzo of its own, as it ships.
 
     uv run python -m tests.real.gemini_account             about 35 cents of the Google credit
+    uv run python -m tests.real.gemini_account --free      $0, on a key with no billing: no Neon
     uv run python -m tests.real.gemini_account --scripted  tries this script with no AI: no proof
 
 The key is read from the Mac's Keychain (gemini.py) into this process, which gives it to that Enzo
@@ -26,11 +27,16 @@ import httpx2
 from enzo.brain.config import load_config
 from tests.fakes import fake_key
 from tests.real import fake_gemini
-from tests.real.gemini import key_from_keychain
+from tests.real.gemini import FREE_ITEM, ITEM, key_from_keychain
 from tests.real.run import picture
 from tests.schedule.test_delivery import free_port
 
 MODELS = [n for n, b in load_config().brains.items() if b.provider_name == "gemini"][::-1]
+#: The strongest has no free tier (aistudio.google.com/docs/pricing, read 2026-12-30).
+FREE = [n for n in MODELS if n != "gemini-neon"]
+#: Between two asks on a free key. Google prints no free limits: 5 calls a minute is what others
+#: measured on its older Flash models, and an ask takes one call, or two with a tool.
+WAIT_S = 30.0
 #: Said and stopped at: it should take a third of it.
 MOST_USD = 1.0
 
@@ -93,7 +99,15 @@ def _say(http: httpx2.Client, chat: str, message: str, images: list[str]) -> dic
     return done
 
 
-def _use(http: httpx2.Client, home: Path, check: Checks, *, scripted: bool) -> None:
+def _use(
+    http: httpx2.Client,
+    home: Path,
+    check: Checks,
+    models: list[str],
+    *,
+    scripted: bool,
+    wait: float,
+) -> None:
     listed = {b["name"]: b for b in http.get("/brains").json()}
     check("three models to pick, all see pictures",
           all(listed[n]["available"] and listed[n]["vision"] for n in MODELS), MODELS)  # fmt: skip
@@ -101,8 +115,8 @@ def _use(http: httpx2.Client, home: Path, check: Checks, *, scripted: bool) -> N
         "/images", content=picture("Gate code\nB 4172"), headers={"content-type": "image/png"}
     ).raise_for_status()
     # One chat, on to the next model each time: what one model signed goes to the next one.
-    chat = http.post("/conversations", json={"brain": MODELS[0]}).raise_for_status().json()["id"]
-    for n, name in enumerate(MODELS):  # never the same ask twice: Enzo offers a playbook then
+    chat = http.post("/conversations", json={"brain": models[0]}).raise_for_status().json()["id"]
+    for n, name in enumerate(models):  # never the same ask twice: Enzo offers a playbook then
         http.put(f"/conversations/{chat}/brain", json={"brain": name}).raise_for_status()
         write = f'tool create_file {{"path": "{name}.txt", "content": "made by {name}"}}'
         if not scripted:
@@ -127,6 +141,7 @@ def _use(http: httpx2.Client, home: Path, check: Checks, *, scripted: bool) -> N
             ),
         )
         for what, message, images, wanted in asks:
+            time.sleep(wait)
             done = _say(http, chat, message, images)
             held = done["stop"] == "final_answer" and done["brain"] == name
             if what == "uses a tool":
@@ -146,7 +161,9 @@ def _use(http: httpx2.Client, home: Path, check: Checks, *, scripted: bool) -> N
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m tests.real.gemini_account")
     parser.add_argument("--scripted", action="store_true", help="try the script with no AI")
-    scripted = parser.parse_args().scripted
+    parser.add_argument("--free", action="store_true", help="a key with no billing, without Neon")
+    said = parser.parse_args()
+    scripted = said.scripted
     print("SCRIPTED AI: this proves nothing about Gemini" if scripted else "REAL Gemini")
     check = Checks()
     shipped = (resources.files("enzo") / "brain" / "brains.toml").read_text(encoding="utf-8")
@@ -160,7 +177,9 @@ def main() -> int:
         brains.write_text(
             shipped.replace(line, f'{line}base_url = "{base}"\n') if base else shipped
         )
-        key = fake_key("gemini") if scripted else key_from_keychain()
+        key = (
+            fake_key("gemini") if scripted else key_from_keychain(FREE_ITEM if said.free else ITEM)
+        )
         with _enzo(home, brains) as http:
             if not scripted:
                 wrong = http.put("/connections/gemini", json={"api_key": fake_key("not-one")})
@@ -168,7 +187,9 @@ def main() -> int:
             right = http.put("/connections/gemini", json={"api_key": key})
             check("the key connects", right.status_code == 200, right.text)
             if right.status_code == 200:
-                _use(http, home, check, scripted=scripted)
+                models = FREE if said.free else MODELS
+                wait = WAIT_S if said.free and not scripted else 0.0
+                _use(http, home, check, models, scripted=scripted, wait=wait)
                 again = http.post("/connections/gemini/check").json()
                 check("Check says it works", again["ok"], again)
                 http.delete("/connections/gemini").raise_for_status()
@@ -178,6 +199,8 @@ def main() -> int:
         held = [str(f.relative_to(home)) for f in home.rglob("*")
                 if f.is_file() and key.encode() in f.read_bytes()]  # fmt: skip
         check("the key is in no file, log or database", not held, held)
+    if scripted:
+        print(f"{len(fake_gemini.SIZES)} calls to the AI, the biggest {max(fake_gemini.SIZES):,}")
     print(f"\n{'all held' if not check.failed else f'{check.failed} FAILED'}")
     return min(check.failed, 1)
 

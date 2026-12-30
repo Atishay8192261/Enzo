@@ -32,20 +32,24 @@ ITEM = "enzo-gemini-test"
 #: Set for every test of a run that goes through the meter.
 METERED = "REAL_TESTS_METERED"
 #: What the person types once, in a terminal: it asks for the key and shows nothing.
-ADD_KEY = f'security add-generic-password -U -a "$USER" -s {ITEM} -w'
+ADD_KEY = 'security add-generic-password -U -a "$USER" -s {} -w'
+#: A key of a project with no billing, for gemini_account --free. Never the paid one.
+FREE_ITEM = "enzo-gemini-free"
 OVER = "The money set for this run is used up."
 
 
-def key_from_keychain() -> str:
+def key_from_keychain(item: str = ITEM) -> str:
     """It never leaves this process."""
     if sys.platform != "darwin":
         sys.exit("The Gemini key is read from a Mac's Keychain, and this is not a Mac.")
     found = subprocess.run(  # noqa: S603 - the Mac's own command, nothing typed in it
-        ["/usr/bin/security", "find-generic-password", "-s", ITEM, "-w"],
+        ["/usr/bin/security", "find-generic-password", "-s", item, "-w"],
         capture_output=True, text=True, check=False,
     )  # fmt: skip
     if found.returncode != 0 or not found.stdout.strip():
-        sys.exit(f"No key named {ITEM} in the Keychain. In a terminal, once:\n  {ADD_KEY}")
+        sys.exit(
+            f"No key named {item} in the Keychain. In a terminal, once:\n  {ADD_KEY.format(item)}"
+        )
     return found.stdout.strip()
 
 
