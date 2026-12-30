@@ -67,6 +67,9 @@ CONFIG_PARTS = (
     "phone.json",
     "mcp-servers.json",
 )
+#: Newer than 0.4.1, whose restore refuses a backup that holds them. The copy made before an
+#: update is for the Enzo that was updated, so it leaves them out: they stay where they are.
+NOT_IN_0_4_1 = ("home.json", "quiet.json")
 NAME = re.compile(r"(enzo-\d{4}-\d{2}-\d{2}-\d{4})(?:-(\d+))?\.tar\.gz")
 #: A backup being written: its own name per run, so two runs at once never share one.
 PARTIAL = re.compile(r"\.enzo-backup-.+\.part")
@@ -104,6 +107,8 @@ class Folders:
     workspace: Path
     data: Path
     config: Path
+    #: Which of the settings files.
+    settings: tuple[str, ...] = CONFIG_PARTS
 
 
 @dataclass(slots=True)
@@ -207,7 +212,9 @@ def before_update(url: str, folders: Folders, *, to: Path | None = None) -> Made
     if to is None and not default_folder().exists():
         _folder(default_folder())  # made only as a parent, everyone on the computer could open it
     target = _folder((to or before_updates_folder()).expanduser().resolve())
-    need = _database_bytes(url) + sum(p.stat().st_size for p, _ in _listing(folders, target)[0])
+    settings = tuple(part for part in CONFIG_PARTS if part not in NOT_IN_0_4_1)
+    older = Folders(folders.workspace, folders.data, folders.config, settings)
+    need = _database_bytes(url) + sum(p.stat().st_size for p, _ in _listing(older, target)[0])
     free = shutil.disk_usage(target).free
     if free < need + SPARE:
         msg = (
@@ -217,7 +224,7 @@ def before_update(url: str, folders: Folders, *, to: Path | None = None) -> Made
         )
         raise BackupError(msg)
     try:
-        return make(url, folders, to=target, keep=KEEP_BEFORE_UPDATES)
+        return make(url, older, to=target, keep=KEEP_BEFORE_UPDATES)
     except (BackupError, OSError) as e:
         msg = (
             f"Enzo {__version__} changes its database on this start and backs it up first, but"
@@ -543,7 +550,7 @@ def _sources(folders: Folders) -> Iterator[tuple[Path, str]]:
     yield folders.workspace, WORKSPACE
     for part in DATA_PARTS:
         yield folders.data / part, f"{DATA}/{part}"
-    for part in CONFIG_PARTS:
+    for part in folders.settings:
         yield folders.config / part, f"{CONFIG}/{part}"
 
 

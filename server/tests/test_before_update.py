@@ -257,3 +257,36 @@ def test_the_gateway_stops_before_migrating_when_the_backup_fails(
     assert "Nothing was changed" in capsys.readouterr().err
     assert ran == []
     assert version(old_database) == _behind_head()
+
+
+#: The settings files that 0.4.1 takes back: its restore refuses a backup that holds any other.
+TAKEN_BY_0_4_1 = (
+    "skills",
+    "about.md",
+    "persona.json",
+    "persona.md",
+    "brief.json",
+    "memory.json",
+    "feed.json",
+    "phone.json",
+    "mcp-servers.json",
+)
+
+
+def test_the_enzo_that_was_updated_takes_the_copy_back(
+    old_database: Db, folders: backup.Folders, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (folders.config / "home.json").write_text('{"connect": {}}')
+    (folders.config / "quiet.json").write_text('{"start": "22:00"}')
+    (folders.config / "feed.json").write_text('{"seen": 1}')
+    copy = backup.before_update(old_database.url, folders)
+    assert copy is not None
+    (folders.config / "feed.json").write_text('{"seen": 2}')
+    monkeypatch.setitem(backup._PARTS, backup.CONFIG, TAKEN_BY_0_4_1)  # 0.4.1 reads it
+
+    backup.restore(copy.path, old_database.url, folders, replace=True, ports=[])
+
+    assert (folders.config / "feed.json").read_text() == '{"seen": 1}'
+    # Not in the copy, and still where they were.
+    assert (folders.config / "home.json").read_text() == '{"connect": {}}'
+    assert (folders.config / "quiet.json").read_text() == '{"start": "22:00"}'
