@@ -159,5 +159,7 @@ async def test_changing_the_users_git_settings_is_refused_before_a_card(
 ) -> None:
     [tool] = shell_tools(computer / "home/Enzo")
     assert tool.prepare is not None
-    with pytest.raises(ValueError, match="Git already signs in as gh here: run the git command itself"):
+    with pytest.raises(
+        ValueError, match="Git already signs in as gh here: run the git command itself"
+    ):
         await tool.prepare(tool.params(command=command))
