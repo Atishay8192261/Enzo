@@ -94,6 +94,7 @@ def chat_tools(store: Store) -> list[Tool[Any, Any]]:
             "when it was last used and how many messages it has. This chat is left out."
         ),
         activity=lambda p: "Looking at your chats",
+        reads=True,
     )
     async def list_chats(p: ListChatsParams) -> ChatList:
         _asked()
@@ -121,6 +122,7 @@ def chat_tools(store: Store) -> list[Tool[Any, Any]]:
         ),
         untrusted_output=True,
         activity=lambda p: "Reading another of your chats",
+        reads=True,
     )
     async def read_chat(p: ReadChatParams) -> ChatText:
         _asked()

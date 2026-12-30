@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from enzo import __version__
+from enzo import __version__, disk
 from enzo.about import About
 from enzo.accounts import shipped
 from enzo.accounts.chatgpt import host_id
@@ -100,7 +100,7 @@ from enzo.gateway.same_user import SameUserSignIns
 from enzo.gateway.scheduled import scheduled_routes
 from enzo.gateway.spending import spending_routes
 from enzo.gateway.tavily import tavily_routes
-from enzo.gateway.updates import update_routes
+from enzo.gateway.updates import update_routes, working_route
 from enzo.gateway.voice import build_voice, voice_routes
 from enzo.gateway.watches import watch_routes
 from enzo.gateway.web_sign_in import WebSessions, set_session_cookie, web_sign_in_routes
@@ -362,6 +362,7 @@ def _include_routes(app: FastAPI, auth: params.Depends, cfg: Settings) -> None:
     app.include_router(spending_routes(auth))
     app.include_router(voice_routes(auth))
     app.include_router(update_routes(auth, cfg))
+    app.include_router(working_route(auth))
 
 
 @asynccontextmanager
@@ -496,35 +497,64 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     app.state.panels = panels = _panels(store, service, runner)
     # Scheduled tasks run as agent turns: the runner hands each due one to the task runner.
     tasks = TaskRunner(schedule, service, runner.bus, finished, notify=reports)
-    runner.connect(tasks.start, lambda: tasks.running > 0 or helpers.busy or flows.busy)
+    runner.connect(
+        tasks.start,
+        lambda: tasks.running > 0 or helpers.busy or flows.busy or service.working() > 0,
+    )
     watcher.connect(service, runner.poke)
     service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
+    unsure = await service.recover(await helpers.chats())
+    runner.unsure = unsure
     runner.start()  # reminders due while Enzo was not running arrive now, marked late
     awake = Awake(lambda: bool(service.working()))  # a Mac does not sleep in the middle of a job
     awake.start()
     index.start()  # fetch the model if needed, then index what is new (the first time: all)
-    await helpers.recover()  # helpers that were working pick up where they stopped
+    await helpers.recover(unsure)  # helpers that were working pick up where they stopped
     await flows.recover()  # then workflow runs go on from their last finished step
     try:
         yield
     finally:
-        await flows.close()
-        await helpers.close()
-        await index.close()
-        await runner.stop()
-        await tasks.stop()
-        await panels.stop()
-        await mailbox.stop()
-        await app.state.background.close()  # watches and briefs
-        await _close_apps(browsers, desktops)
-        await connectors.close()
-        await awake.stop()
-        await http.aclose()
-        await web.aclose()
-        await store.close()
+        await _close(
+            flows.close,
+            helpers.close,
+            index.close,
+            runner.stop,
+            tasks.stop,
+            panels.stop,
+            mailbox.stop,
+            service.close,
+            app.state.background.close,  # watches and briefs
+            functools.partial(_close_apps, browsers, desktops),
+            connectors.close,
+            awake.stop,
+            http.aclose,
+            web.aclose,
+            store.close,
+        )
+
+
+#: How long closing may take altogether: the launcher kills a gateway after 20 s.
+CLOSE_S = 10.0
+
+
+async def _close(*parts: Callable[[], Awaitable[object]]) -> None:
+    """Close the gateway's parts in order. A database that hangs must not keep Enzo from ending:
+    once ``CLOSE_S`` is over the rest get a moment each, and the log names what was cut. The
+    next start settles what that left (ADR 0116)."""
+    now = asyncio.get_running_loop().time
+    deadline = now() + CLOSE_S
+    for part in parts:
+        try:
+            async with asyncio.timeout_at(max(deadline, now() + 0.2)):
+                await part()
+        except TimeoutError:
+            log.error("gateway.close_cut", extra={"part": getattr(part, "__qualname__", "apps")})
+        except Exception:  # one part that breaks must not leave the rest open
+            log.exception("gateway.close_failed")
 
 
 async def _connectors(
@@ -904,6 +934,8 @@ async def _invalid_request(_request: Request, exc: RequestValidationError) -> JS
 
 async def _database_down(request: Request, exc: Exception) -> JSONResponse:
     """While Enzo's own database is down the apps say so, not "internal error" (ADR 0016)."""
+    if disk.is_full(exc):
+        return JSONResponse(status_code=507, content={"detail": disk.FULL})
     watch: Watch | None = getattr(request.app.state, "database", None)
     problem = watch.problem if watch is not None else None
     if problem is None:
