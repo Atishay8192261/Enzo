@@ -322,7 +322,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   never repeated by Enzo unless its tool is marked `reads=True`. A new tool that only looks something up gets that mark, one
   that changes anything does not. `enzo.agent.unfinished.settle` closes a cut turn; `service.recover()` runs first at a start.
   A test that leaves a rig working ends with `idle()`; closing waits for turns to be written down (`service.close`).
-- The saved line (ADR 0117, migration 0045, `enzo.store.turns`): every message and job is a row in `turns` before anything is
+- The saved line (ADR 0117, migration 0048, `enzo.store.turns`): every message and job is a row in `turns` before anything is
   done with it; `turns.id` is the turn id everywhere. `service.send` never refuses a second message, it waits. The answer to
   the last open card starts its turn on the server. At a start `recover()` settles, then `go_on()` runs what waited, last.
   The user's message joins a running turn after its step (`enzo.steer`): a turn starts at `turn_starts`, not at each user message.
