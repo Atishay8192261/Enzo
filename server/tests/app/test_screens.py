@@ -169,13 +169,13 @@ def test_the_button_that_ends_arranging_can_be_read(
     assert shown == colors
 
 
-def test_a_card_says_what_a_command_opens_on_a_line_of_its_own(
+def test_a_card_says_what_a_command_opens_before_its_text(
     enzo: Enzo, open_enzo: Open, tmp_path: Path
 ) -> None:
-    """Run together, the end of the command's text could pass for Enzo's own words."""
+    """After it, the end of the command's text could pass for Enzo's own words."""
     enzo.say(f'tool run_command {{"command": "ls {tmp_path}"}}')
     page = open_enzo(DESKTOP)
     page.get_by_role("button", name="Review").first.click()
     words = page.locator(".approval .summary").last.inner_text()
     page.get_by_role("button", name="Deny", exact=True).last.click()
-    assert words == f"Run this in your Enzo folder: ls {tmp_path}\nIt can also open: {tmp_path}"
+    assert words == f"Run this in your Enzo folder, opening {tmp_path}: ls {tmp_path}"

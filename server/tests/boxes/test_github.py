@@ -244,7 +244,7 @@ async def test_a_push_from_a_project_elsewhere(signed_in: Path, home: Path) -> N
     command = f"cd {project} && git branch -m tents && gh issue create -t Hi -b Hi"
     words, params = await asked(signed_in, command)
     assert "signed in to GitHub as you" in words
-    assert f"It can also open: {project}".replace(str(home), "~") in words
+    assert f"opening {project}:".replace(str(home), "~") in words
     done = await ran(signed_in, params)
     assert FROM_GH in done["output"]
     assert (done["exit_code"], config.exists()) == (0, True)
@@ -275,4 +275,4 @@ async def test_other_places_are_left_to_the_ordinary_card(
     words, params = await asked(signed_in, command, internet=True)
     if can_box():
         assert params.github is github_too
-        assert ("signed in" in words, "internet access" in words) == (github_too, not github_too)
+        assert ("signed in" in words, "with internet" in words) == (github_too, not github_too)

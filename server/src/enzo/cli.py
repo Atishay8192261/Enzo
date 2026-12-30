@@ -896,8 +896,8 @@ def _check_boxes() -> tuple[str, str]:
         how = "macOS" if sys.platform == "darwin" else "Linux"
         return OK, f"Commands: each runs in its own sandbox ({how})"
     return NOTE, (
-        "Commands: no sandbox on this computer (it needs macOS, or Linux 5.13 or later with "
-        "Landlock), so a command you approve can reach everything on it"
+        "Commands: no sandbox on this computer (it needs macOS, or Linux 5.13 or later), so a "
+        "command you approve can reach all of it"
     )
 
 

@@ -34,7 +34,7 @@ from typing import Any, ClassVar, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
-from enzo.boxes import github, keeper
+from enzo.boxes import github, keeper, needs
 from enzo.boxes.kept import kept
 from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
 from enzo.boxes.reach import (
@@ -198,8 +198,7 @@ def shell_tools(
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         last_way_out(params)
         refuse_hidden(params, folder, root, private)
-        signed = await signs_in(params, folder, root)
-        params = params.model_copy(update={"github": signed})
+        params = params.model_copy(update=await needed(params, folder, root))
         opens = opened(params, folder)
         return Prepared(
             params.model_copy(update={"files": pins, "opens": opens}),
@@ -413,6 +412,24 @@ def check_opens(opens: list[str] | None, asked: Asked, folder: Path) -> None:
         raise FileToolError(msg)
 
 
+async def needed(asked: Asked, folder: Path, top: Path) -> dict[str, bool]:
+    """What the command plainly needs beyond what was asked for, so the first card says it. Refuses,
+    before the user is asked, one that no sandbox can run."""
+    if asked.outside_sandbox or not can_box():
+        return {"github": False}
+    if program := needs.never_boxed(asked.command):
+        _may_leave(asked.command)
+        msg = f"{program} does not work in the sandbox. Ask again with outside_sandbox: true."
+        raise FileToolError(msg)
+    if await signs_in(asked, folder, top):
+        return {"github": True, "internet": False}
+    return {
+        "github": False,
+        "internet": asked.internet or needs.internet(asked.command),
+        "this_computer": asked.this_computer or needs.this_computer(asked.command),
+    }
+
+
 async def signs_in(asked: Asked, folder: Path, top: Path) -> bool:
     """Whether ``asked`` gets the sign-in of the user's ``gh`` in its box. Refuses, before the user
     is asked, one that needs it and cannot get it."""
@@ -479,33 +496,27 @@ def how_it_ended(result: CommandResult) -> str | None:
 def card_words(
     where: str, asked: Asked, folder: Path, top: Path, private: Sequence[Path] = ()
 ) -> str:
-    """The approval card for one command: where it runs, what it may reach beyond that, and the
-    exact text."""
+    """The approval card for one command: where it runs, what it may reach beyond that, and then the
+    exact text, last, so that nothing in it can pass for Enzo's words."""
     if asked.outside_sandbox:
         why = f"\nWhy: {plain_words(asked.why_outside, 200)}" if asked.why_outside else ""
-        return (
-            f"Run this in {where}, outside the sandbox, so it can reach everything on your "
-            f"computer: {asked.command}{why}"
-        )
-    network = _network(asked)
+        return f"Run this in {where}, outside the sandbox ({_ALL}): {asked.command}{why}"
     if not can_box():
-        return (
-            f"Run this in {where}{network} (no sandbox on this computer, so it can reach "
-            f"everything on it): {asked.command}"
-        )
-    lines = [f"Run this in {where}{network}: {asked.command}"]
+        return f"Run this in {where} (no sandbox here: {_ALL}): {asked.command}"
     reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
+    more = _network(asked)
     if reach.named:
-        lines.append(f"It can also open: {', '.join(shown(p) for p in reach.named)}")
+        more += f", opening {_listed(reach.named)}"
     if reach.hidden:
-        hidden = ", ".join(shown(p) for p in reach.hidden)
-        lines.append(
-            f"It can also read: {hidden}. That is hidden, because programs keep their settings "
-            "there, and sometimes passwords or keys."
-        )
-    if "internet" in network:
-        lines.append(f"With the internet, it could send out files from {where}.")
-    return "\n".join(lines)
+        more += f", reading {_listed(reach.hidden)} (hidden files can hold passwords or keys)"
+    return f"Run this in {where}{more}: {asked.command}"
+
+
+_ALL = "it can reach your whole computer"
+
+
+def _listed(paths: Sequence[Path]) -> str:
+    return ", ".join(plain_words(shown(p), 1_000) for p in paths)
 
 
 def _network(asked: Asked) -> str:
@@ -513,10 +524,10 @@ def _network(asked: Asked) -> str:
     if asked.github:
         return ", signed in to GitHub as you"
     local = asked.this_computer or (asked.internet and not shuts_off_this_computer())
-    internet = asked.internet or (asked.this_computer and not MAC)
-    has = ["internet access"] if internet else []
-    has += ["access to programs on this computer"] if local else []
-    return f", with {' and '.join(has)}" if has else ""
+    if not (asked.internet or (asked.this_computer and not MAC)):
+        return ", with access to programs on this computer" if local else ""
+    also = " and programs on this computer" if local else ""
+    return f", with internet (it could send files out){also}"
 
 
 #: Commands that failed in the sandbox though neither a path nor the internet would help, per

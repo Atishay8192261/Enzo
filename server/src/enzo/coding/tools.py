@@ -61,11 +61,11 @@ from enzo.tools.shell import (
     command_rule,
     how_it_ended,
     last_way_out,
+    needed,
     opened,
     refuse_hidden,
     refuse_private,
     run,
-    signs_in,
     space_for,
 )
 
@@ -603,7 +603,7 @@ def code_tools(  # noqa: PLR0915 - closures
             raise ProjectError(msg)
         last_way_out(args)
         refuse_hidden(args, folder, project.path, private)
-        args = args.model_copy(update={"github": await signs_in(args, folder, project.path)})
+        args = args.model_copy(update=await needed(args, folder, project.path))
         opens = opened(args, folder)
         return Prepared(
             args.model_copy(update={"opens": opens}),
