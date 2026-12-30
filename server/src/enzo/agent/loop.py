@@ -618,6 +618,15 @@ def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> 
     return True
 
 
+def step_up(ask: _Ask, turn: _Turn, why: str) -> bool:
+    """Give the job to the next stronger model that this chat may go to (ADR 0139). It goes on
+    from ``turn.messages`` as they stand, so take out first what it must not see. True: do not
+    end the turn, the loop asks that model next, or first shows the one-time card for leaving a
+    local AI. False: none is left. ``why``: for the log."""
+    log.info("step_up.none", extra={"why": why, "steps": turn.steps, "task": ask.task})
+    return False
+
+
 def _why(exc: BrainError | AllBrainsFailedError) -> str:
     kind = exc.kind if isinstance(exc, BrainError) else "all_brains_failed"
     return {
