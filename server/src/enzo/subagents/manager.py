@@ -273,13 +273,11 @@ class Subagents:
         assert chat is not None  # noqa: S101 - only helpers with a chat are started
         try:
             if resume:
-                events = await self.service.resume(chat, background=True)
+                events = await self.service.resume(chat)
             else:
                 note = STEP_NOTE if helper.step_id is not None else helper_note(helper)
                 meta = TurnMeta(timezone=timezone, device="helper", note=note)
-                events = await self.service.send(
-                    chat, helper.brief, meta, origin="brief", background=True
-                )
+                events = await self.service.send(chat, helper.brief, meta, origin="brief")
         except Exception as exc:  # never left "working" with nothing running
             log.exception("child.start_failed", extra={"helper": helper.id})
             await self._finish(helper, "failed", f"It could not start ({type(exc).__name__}).")
@@ -578,7 +576,7 @@ class Subagents:
         text = f"Reports came back from {'helper' if len(reports) == 1 else 'helpers'} {names}."
         meta = TurnMeta(device="helpers", note=HANDOFF_NOTE)
         try:
-            events = await self.service.send(chat, text, meta, origin="handoff", background=True)
+            events = await self.service.send(chat, text, meta, origin="handoff")
         except (TurnInProgressError, ConversationNotFoundError):
             return  # the user is talking there: the reports ride with their message
         await _drain(events)

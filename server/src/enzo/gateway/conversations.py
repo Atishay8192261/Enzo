@@ -29,6 +29,7 @@ from enzo.agent.loop import (
     TurnDone,
 )
 from enzo.agent.service import (
+    AlreadyAnswered,
     ConversationNotFoundError,
     ConversationService,
     ImageNotFoundError,
@@ -49,6 +50,7 @@ from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.store.repository import ConversationInfo, ConversationKind
+from enzo.store.turns import LineFullError, NotTheSameMessageError
 from enzo.tools.focus import focused
 from enzo.tools.registry import GENERIC_ACTIVITY, ToolRegistry
 from enzo.tools.unstored import sources_of, sources_of_turn
@@ -208,6 +210,9 @@ class TurnIn(_In):
     message: str = Field(default="", max_length=MAX_MESSAGE_CHARS)
     timezone: str | None = Field(default=None, max_length=64)
     device: str | None = Field(default=None, max_length=64)
+    #: The app's own id for this message. Sent again with it (the answer never arrived), the
+    #: message is not run twice: the reply streams from its start again (ADR 0117).
+    id: uuid.UUID | None = None
     #: Images kept with ``POST /images`` first, in the order the user attached them.
     images: list[str] = Field(default_factory=list, max_length=MAX_IMAGES)
 
@@ -351,7 +356,9 @@ def conversation_routes(auth: params.Depends) -> APIRouter:
         conversation_id: uuid.UUID, body: TurnIn, s: ServiceDep
     ) -> AsyncIterator[ServiceEvent]:
         meta = TurnMeta(timezone=body.timezone, device=body.device)
-        return await _guard(s.send(conversation_id, body.message, meta, images=body.images))
+        return await _guard(
+            s.send(conversation_id, body.message, meta, images=body.images, turn=body.id)
+        )
 
     async def start_resume(
         conversation_id: uuid.UUID, s: ServiceDep
@@ -472,6 +479,7 @@ async def _erase(s: ConversationService, conversation_id: uuid.UUID | None) -> l
     """Chats in the trash, deleted for good with what they kept on disk (see Store.erase_trashed).
     Memories, people, goals and the files in the user's Enzo folder stay."""
     gone, _loose = await s.store.erase_trashed(conversation_id)
+    await s.deleted(gone)
     stored = s.outputs.root if s.outputs is not None else None
     await remove_pending(s.store, stored=stored, images=s.images, now=datetime.now(UTC))
     if gone:
@@ -557,6 +565,10 @@ async def _guard(
         raise HTTPException(
             409, "Enzo is still finishing the last reply in this chat. Stop it, or wait."
         ) from exc
+    except NotTheSameMessageError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except LineFullError as exc:
+        raise HTTPException(429, str(exc)) from exc
     except (CantSeeImagesError, ImageNotFoundError) as exc:
         # Said before sending, and nothing was saved: the message stays with the user (#53).
         raise HTTPException(422, str(exc)) from exc
@@ -705,6 +717,8 @@ def _sse(  # noqa: PLR0911 - one return per event kind
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
+        case AlreadyAnswered():  # the app reads the chat again
+            return ServerSentEvent(event="answered", data={})
         case TextDelta(text=text):
             return ServerSentEvent(event="text", data={"text": text})
         case ToolStarted(call=call, label=label):
