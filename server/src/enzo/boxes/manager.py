@@ -5,7 +5,8 @@ Each box has a folder of its own (``<state>/boxes/<id>``), written before its fi
 - ``box.json``: which turn it belongs to, and the mark its processes carry. Its keeper holds a
   lock on it for as long as the keeper lives;
 - ``tmp/``: the command's temporary folder and caches, gone with it;
-- ``gitconfig``: the user's git settings that run nothing, name nothing secret and lead nowhere.
+- ``gitconfig``: the user's git settings that run nothing, name nothing secret and lead nowhere;
+- ``gh/``: their GitHub sign-in, only for a command that is only git and gh (``enzo.boxes.github``).
 
 The keeper deletes the folder once nothing of the command is left. So no folder means gone, a locked
 one means its keeper is still stopping it, and one nobody holds has lost its keeper: then Enzo looks
@@ -22,11 +23,11 @@ import shutil
 import signal
 import time
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from enzo.boxes import keeper, mac
+from enzo.boxes import github, keeper, mac
 from enzo.boxes.kept import harmless_git_settings
 from enzo.boxes.reach import Reach, openings
 from enzo.context import turn_var
@@ -73,6 +74,8 @@ class Space:
     outside_sandbox: bool = False
     #: ``top`` is the Enzo folder: the files Enzo reads back in it are not the command's to change.
     own_words: bool = False
+    #: Where the user's ``gh`` is, and its sign-in: for a command that is only git and gh.
+    github: tuple[str, str] | None = field(default=None, repr=False)
 
 
 def can_box() -> bool:
@@ -103,9 +106,11 @@ class Boxes:
         *,
         internet: bool = False,
         this_computer: bool = False,
+        sign_in: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         """A new box for ``command``: what its keeper is told. ``reach`` None: no box (the user
-        said yes to that), but still a keeper and a folder of its own."""
+        said yes to that), but still a keeper and a folder of its own. ``sign_in``: see
+        ``Space.github``."""
         name = secrets.token_hex(8)
         own = private_dir(private_dir(self.root) / name).resolve()
         tmp = private_dir(own / "tmp")
@@ -118,11 +123,17 @@ class Boxes:
             settings = own / "gitconfig"
             settings.write_text(harmless_git_settings(), encoding="utf-8")
             env = env | _NO_SETTINGS | {"GIT_CONFIG_GLOBAL": str(settings)}
+            given = [settings]
+            if sign_in is not None:
+                program, token = sign_in
+                given.append(private_dir(own / "gh"))
+                github.write_sign_in(given[-1], token)
+                env |= github.settings(program, given[-1], env.get("PATH", os.defpath), reach.top)
             if keeper.LINUX:
-                read, write = openings(reach, own)
+                read, write = openings(reach, own, given)
                 box = {"read": read, "write": write, **network}
             else:
-                box = {"profile": mac.profile(reach, own, mark, **network)}
+                box = {"profile": mac.profile(reach, own, given, mark, **network)}
         env = env | {MARK: name, "TMPDIR": str(tmp)}
         env |= {setting: str(tmp / part) for setting, part in _CACHES.items()}
         return {

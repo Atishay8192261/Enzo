@@ -95,11 +95,19 @@ def _plain(path: Path | str) -> str:
     return re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", str(path)).replace('"', ".")
 
 
-def profile(reach: Reach, own: Path, mark: str, *, internet: bool, this_computer: bool) -> str:
-    """``own``: the command's own folder, with ``tmp`` and the cleaned git settings in it.
+def profile(
+    reach: Reach,
+    own: Path,
+    given: Iterable[Path],
+    mark: str,
+    *,
+    internet: bool,
+    this_computer: bool,
+) -> str:
+    """``own``: the command's own folder, with ``tmp`` in it. ``given``: what it may read there.
     ``mark``: a service name nothing has; only this box allows it, so the keeper finds every
     process in it by asking the system."""
-    tmp, settings = own / "tmp", own / "gitconfig"
+    tmp = own / "tmp"
     opened = [*reach.named, *reach.tools, *reach.hidden, reach.top, tmp]
     above = dict.fromkeys(folder for path in opened for folder in path.parents)
     all_ = f"{_READ} file-write*"
@@ -118,7 +126,7 @@ def profile(reach: Reach, own: Path, mark: str, *, internet: bool, this_computer
             _line("deny file-write*", reach.fixed),
             _temporary(),
             _line(f"deny {all_}", reach.never),
-            _line(f"allow {_READ}", [tmp, settings]),
+            _line(f"allow {_READ}", [tmp, *given]),
             _line("allow file-write*", [tmp]),
             f"(allow mach-lookup (global-name {_quoted(mark)}))\n",
             network,

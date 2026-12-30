@@ -34,7 +34,7 @@ from typing import Any, ClassVar, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
-from enzo.boxes import keeper
+from enzo.boxes import github, keeper
 from enzo.boxes.kept import kept
 from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
 from enzo.boxes.reach import (
@@ -49,7 +49,7 @@ from enzo.context import conversation_var
 from enzo.paths import shown
 from enzo.tools.boundaries import FACE_REFUSAL, installs_or_runs_face_library
 from enzo.tools.files import FileToolError, Workspace
-from enzo.tools.gh_git import refuse_bare_clone, refuse_setup, settings
+from enzo.tools.gh_git import refuse_bare_clone, refuse_setup, settings, token
 from enzo.tools.registry import AlwaysAsks, Outgoing, Prepared, SessionRule, Tool, plain_words, tool
 from enzo.tools.risky import risk
 
@@ -152,6 +152,8 @@ class ShellParams(BaseModel):
     #: Where the paths it names led when the user was asked: the box opens them, so a link
     #: changed since then stops the command. Never from the brain.
     opens: SkipJsonSchema[list[str] | None] = None
+    #: The card said that it is signed in to GitHub. Never from the brain.
+    github: SkipJsonSchema[bool] = False
 
 
 class CommandResult(BaseModel):
@@ -196,6 +198,8 @@ def shell_tools(
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         last_way_out(params)
         refuse_hidden(params, folder, root, private)
+        signed = await signs_in(params, folder, root)
+        params = params.model_copy(update={"github": signed})
         opens = opened(params, folder)
         return Prepared(
             params.model_copy(update={"files": pins, "opens": opens}),
@@ -248,7 +252,7 @@ def shell_tools(
             params.command,
             folder,
             params.timeout_s,
-            space_for(params, boxes, top, own_words=True),
+            await space_for(params, boxes, folder, top, own_words=True),
         )
         changed = made(before, await asyncio.to_thread(stamps, top), params.command)
         return result.model_copy(update={"made": changed or None})
@@ -371,6 +375,7 @@ class Asked(Protocol):
     hidden: list[str]
     outside_sandbox: bool
     why_outside: str | None
+    github: bool
 
 
 def command_rule(asked: Asked, folder: Path) -> SessionRule | AlwaysAsks:
@@ -408,7 +413,31 @@ def check_opens(opens: list[str] | None, asked: Asked, folder: Path) -> None:
         raise FileToolError(msg)
 
 
-def space_for(asked: Asked, boxes: Boxes, top: Path, *, own_words: bool = False) -> Space:
+async def signs_in(asked: Asked, folder: Path, top: Path) -> bool:
+    """Whether ``asked`` gets the sign-in of the user's ``gh`` in its box. Refuses, before the user
+    is asked, one that needs it and cannot get it."""
+    if asked.outside_sandbox or not can_box() or not github.named(asked.command):
+        return False
+    try:
+        only = github.plain(asked.command, folder, top)
+    except github.ElsewhereError:
+        return False
+    except github.NotPlainError:
+        if not github.needs(asked.command) or await token(_env()) is None:
+            return False
+        _may_leave(asked.command)
+        raise
+    return only is not None and await token(_env()) is not None
+
+
+async def space_for(
+    asked: Asked, boxes: Boxes, folder: Path, top: Path, *, own_words: bool = False
+) -> Space:
+    if asked.github and not asked.outside_sandbox:  # looked at again: the yes may be hours old
+        only, sign_in = github.plain(asked.command, folder, top), await token(_env())
+        if only is not None and sign_in is not None:
+            own_words = own_words and only.top.samefile(top)
+            return Space(boxes, only.top, internet=True, own_words=own_words, github=sign_in)
     return Space(
         boxes,
         top,
@@ -481,6 +510,8 @@ def card_words(
 
 def _network(asked: Asked) -> str:
     """What a command may connect to, as the system can really keep it."""
+    if asked.github:
+        return ", signed in to GitHub as you"
     local = asked.this_computer or (asked.internet and not shuts_off_this_computer())
     internet = asked.internet or (asked.this_computer and not MAC)
     has = ["internet access"] if internet else []
@@ -607,7 +638,12 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
         else None
     )
     env = _env() if boxed else _env() | await settings(command, _env())
-    job = await asyncio.to_thread(boxes.make, command, folder, env, reach, **network)
+    sign_in = space.github if boxed else None
+    if sign_in and not github.inside(folder, space.top):
+        folder = space.top  # it goes there first, and could not see where it started
+    job = await asyncio.to_thread(
+        boxes.make, command, folder, env, reach, **network, sign_in=sign_in
+    )
     started = time.perf_counter()
     loop = asyncio.get_running_loop()
     exited = asyncio.Event()
@@ -651,7 +687,10 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
     text = chunks.decode("utf-8", errors="replace")
-    kept_from = refusal(text, reach, **network) if reach and code else None
+    kept_from = None
+    if reach and code:
+        kept_from = github.refusal(text) if sign_in else None
+        kept_from = kept_from or refusal(text, reach, **network)
     if reach and code and not (kept_from and kept_from.narrower):
         _may_leave(command)
     truncated = len(text) > MAX_OUTPUT_CHARS

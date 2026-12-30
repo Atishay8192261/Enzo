@@ -65,6 +65,7 @@ from enzo.tools.shell import (
     refuse_hidden,
     refuse_private,
     run,
+    signs_in,
     space_for,
 )
 
@@ -245,6 +246,7 @@ class CommandParams(_Params):
     outside_sandbox: bool = OUTSIDE_SANDBOX
     why_outside: str | None = WHY_OUTSIDE
     opens: SkipJsonSchema[list[str] | None] = None
+    github: SkipJsonSchema[bool] = False
 
 
 class DiffParams(_Params):
@@ -601,6 +603,7 @@ def code_tools(  # noqa: PLR0915 - closures
             raise ProjectError(msg)
         last_way_out(args)
         refuse_hidden(args, folder, project.path, private)
+        args = args.model_copy(update={"github": await signs_in(args, folder, project.path)})
         opens = opened(args, folder)
         return Prepared(
             args.model_copy(update={"opens": opens}),
@@ -636,7 +639,7 @@ def code_tools(  # noqa: PLR0915 - closures
             args.command,
             folder,
             args.timeout_s,
-            space_for(args, boxes, project.path),
+            await space_for(args, boxes, folder, project.path),
         )
         return ProjectCommand(**ran.model_dump(), project_notes=notes_once(project))
 

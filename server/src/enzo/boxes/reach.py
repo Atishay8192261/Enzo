@@ -279,10 +279,10 @@ def named_paths(command: str, folder: Path) -> Iterator[Path]:
         yield path.resolve()
 
 
-def openings(reach: Reach, own: Path) -> tuple[list[str], list[str]]:
+def openings(reach: Reach, own: Path, given: Iterable[Path]) -> tuple[list[str], list[str]]:
     """For Linux, which can only open, never close inside what it opened: the folders and files to
     open for reading and for changing, going around everything closed. ``own``: the command's own
-    folder, with ``tmp`` and the cleaned git settings in it."""
+    folder, with ``tmp`` in it. ``given``: what it may read there."""
     never = {str(p) for p in reach.never}
     fixed = {str(p) for p in reach.fixed}
 
@@ -302,7 +302,7 @@ def openings(reach: Reach, own: Path) -> tuple[list[str], list[str]]:
                 yield from around(Path(entry.path), shut)
 
     read = [*around(Path("/"), {str(p) for p in reach.closed} | never)]
-    read.append(str(own / "gitconfig"))
+    read += map(str, given)
     write = [*DEVICES, str(own / "tmp"), *around(reach.top, never | fixed)]
     for path in (reach.top, *reach.tools, *reach.hidden):
         read += around(path, never)

@@ -66,6 +66,16 @@ def refuse_bare_clone(command: str, folder: Path) -> None:
             raise NotNeededError(msg)
 
 
+async def token(env: Mapping[str, str]) -> tuple[str, str] | None:
+    """Where ``gh`` is, and its sign-in for github.com. None when it is not signed in. For a box
+    (``enzo.boxes.github``): it goes nowhere else."""
+    program = installed()
+    if program is None:
+        return None
+    said = await _said((program, "auth", "token", "--hostname", "github.com"), env)
+    return (program, said) if said else None
+
+
 async def settings(command: str, env: Mapping[str, str]) -> dict[str, str]:
     """What ``command`` gets on top of ``env``. Nothing when it names neither git nor ``gh``, or
     ``gh`` is not signed in. Ssh that works is left alone."""
@@ -93,7 +103,12 @@ async def settings(command: str, env: Mapping[str, str]) -> dict[str, str]:
 
 
 async def _works(words: tuple[str, ...], env: Mapping[str, str]) -> bool:
-    """Whether ``words`` ends well. What it prints (a token) goes nowhere, not even to Enzo. It runs
+    """Whether ``words`` ends well."""
+    return await _said(words, env) is not None
+
+
+async def _said(words: tuple[str, ...], env: Mapping[str, str]) -> str | None:
+    """What ``words`` prints, when it ends well. It runs
     outside every repository: git runs the program a repository's own settings name for ssh, and
     nobody approved that."""
     try:
@@ -101,18 +116,19 @@ async def _works(words: tuple[str, ...], env: Mapping[str, str]) -> bool:
             *words,
             cwd=os.sep,
             stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             env={**env, "GIT_TERMINAL_PROMPT": "0"},
             start_new_session=True,
         )
     except OSError:
-        return False
+        return None
     try:
         async with asyncio.timeout(_CHECK_TIMEOUT_S):
-            return await proc.wait() == 0
+            out, _ = await proc.communicate()
+            return out.decode("utf-8", errors="replace").strip() if proc.returncode == 0 else None
     except TimeoutError:
-        return False
+        return None
     finally:  # also when the turn was stopped: nothing it started keeps running
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
