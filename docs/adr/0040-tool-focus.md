@@ -39,6 +39,9 @@ OpenAI's tool-search guide (read 2026-11-30):
 2. **`load_tools` carries the catalog**: each toolbox, what it is for, and its tools' names
    (like an OpenAI namespace's description), so the brain knows every tool exists and which
    toolbox holds it. The system prompt says to load before saying a tool is missing.
+   A connector whose account is not connected is listed too, with its sign-in command
+   (2026-12-26): unnamed, a real AI asked to email someone opened the computer's Mail app
+   instead and never said that Gmail was not connected.
 3. **Stable for the cache.** The offered list is: core in registry order, `load_tools`, then the
    loaded toolboxes in load order. What a chat loaded is read back from the `load_tools` results
    in the messages sent (no new table, no migration), so it stays loaded turn after turn and the
