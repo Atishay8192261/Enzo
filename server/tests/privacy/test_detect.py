@@ -237,6 +237,24 @@ def test_a_row_of_sizes_is_no_account_number() -> None:
     assert found("424 242 424 242 424 2") == [("ids", "ending 4242")]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "4242 4242 4242 4242 12 27",
+        "4242 4242 4242 4242 12/27 123",
+        "2 4242 4242 4242 4242",
+        "12 27 4242-4242-4242-4242",
+        "4242424242424242 12 27",
+    ],
+)
+def test_a_card_with_its_date_or_a_number_beside_it_is_found(text: str) -> None:
+    assert ("ids", "ending 4242") in found(text)
+
+
+def test_a_card_of_another_form_is_found_beside_its_date() -> None:
+    assert ("ids", "ending 0005") in found("3782 822463 10005 12 27")
+
+
 # ---------- the card's words ----------
 
 
