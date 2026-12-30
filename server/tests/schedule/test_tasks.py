@@ -158,7 +158,7 @@ def test_how_a_run_is_judged() -> None:
     plain, watch = _job(), _job(stop_when="it rains")
     assert judge(plain, _done("final_answer", "## Sunny, 21°C\nmore"), None) == (
         "reported",
-        "Sunny, 21°C",
+        "Sunny, 21°C: more",
     )
     assert judge(watch, _done("final_answer", "Not yet: dry all week."), None) == (
         "quiet",
@@ -174,6 +174,17 @@ def test_how_a_run_is_judged() -> None:
     assert first_line("\n\n- **Rain** at 3pm\n") == "Rain at 3pm"
     assert first_line("1. `Bus 12` leaves at 5") == "Bus 12 leaves at 5"
     assert first_line("*Note:* it is 5 * 3") == "*Note:* it is 5 * 3"  # single stars stay
+
+
+@pytest.mark.parametrize("heading", ["**Price Alert**", "**Price alert:**", "## Price alert"])
+def test_an_alert_says_the_news_under_its_heading(heading: str) -> None:
+    assert first_line(f"{heading}\n\nThe kettle is **$35** now.").endswith(
+        "lert: The kettle is $35 now."
+    )
+
+
+def test_a_report_that_is_only_a_heading_still_says_it() -> None:
+    assert first_line("**All good**\n") == "All good"
 
 
 # End to end: approved in a chat, run in its own chat, reported back.
