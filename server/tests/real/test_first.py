@@ -41,7 +41,7 @@ def _day(ahead: int) -> str:
 
 
 def _at_once(_heard: str) -> dict[str, Any]:
-    at = datetime.now(ZONE) + timedelta(seconds=1)
+    at = datetime.now(ZONE) + timedelta(seconds=4)  # not past yet when Enzo reads it
     return {"text": "Look at the kettle", "at": at.isoformat(timespec="seconds")}
 
 
