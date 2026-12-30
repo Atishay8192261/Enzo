@@ -34,6 +34,7 @@ class GitHub:
     setup_url: str = ""
     installed: bool = False
     renewals: int = 0
+    ended: bool = False
     challenges: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     def page(self, path: str, query: dict[str, str]) -> str | None:
@@ -52,6 +53,8 @@ class GitHub:
         if form.get("client_secret") != SECRET:
             return {"error": "incorrect_client_credentials"}
         if form.get("grant_type") == "refresh_token":
+            if self.ended:
+                return {"error": "bad_refresh_token"}
             self.renewals += 1
             return self.tokens()
         challenge, back = self.challenges.pop(form["code"], ("", ""))
@@ -59,7 +62,19 @@ class GitHub:
         proof = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
         if (proof, form["redirect_uri"]) != (challenge, back):
             return {"error": "bad_verification_code"}
+        self.ended = False
         return self.tokens()
+
+    def end(self, path: str, signed: str, token: str) -> int:
+        """Ending the app's access: signed with the client ID and secret, and a token that works."""
+        client_id = path.removeprefix("/applications/").removesuffix("/grant")
+        basic = base64.b64encode(f"{client_id}:{SECRET}".encode()).decode()
+        if signed != f"Basic {basic}":
+            return 401
+        if self.ended or token != f"ghu_made_up_{self.renewals}":
+            return 404
+        self.ended = True
+        return 204
 
     def tokens(self) -> dict[str, Any]:
         return {
@@ -83,6 +98,8 @@ def github() -> Iterator[GitHub]:
                 self.send_header("Location", f"{fake.setup_url}?installation_id=1")
                 self.end_headers()
                 return
+            if split.path == "/user" and fake.ended:
+                return self._send("{}", "application/json", 401)
             if split.path == "/user":
                 return self._send(json.dumps({"login": "ada"}), "application/json")
             if split.path == "/user/installations":
@@ -108,6 +125,11 @@ def github() -> Iterator[GitHub]:
             else:
                 body = fake.token(form)
             self._send(json.dumps(body), "application/json")
+
+        def do_DELETE(self) -> None:
+            token = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["access_token"]
+            self.send_response(fake.end(self.path, self.headers["Authorization"], token))
+            self.end_headers()
 
         def _send(self, body: str, kind: str, status: int = 200) -> None:
             self.send_response(status)

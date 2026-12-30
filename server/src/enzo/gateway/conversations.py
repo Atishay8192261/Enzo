@@ -51,7 +51,7 @@ from enzo.browser.held import login_card
 from enzo.browser.session import Browsers
 from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
-from enzo.context import BrowserInUse, ComputerInUse, StepSays
+from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
 from enzo.steer import joined
 from enzo.store.repository import ConversationInfo, ConversationKind
@@ -596,13 +596,13 @@ async def _erase(
     started (see Store.erase_trashed). Memories, people, goals and the files in the user's Enzo
     folder stay. Helpers and workflow runs still at work stop first, each after the step it is
     in: nothing is cut off in the middle of an approved action. That can take a while, so only
-    the chats in the trash now go, and only if they are still there."""
+    the chats in the trash now go, and only if they are still there. Returns those (not the
+    helpers' own)."""
     chats = await s.store.trashed_ids(conversation_id)
-    work = await _stop_owned(s, request, chats)
-    gone, _loose = await s.store.erase_trashed(chats)
-    # A chat taken back out of the trash meanwhile keeps its helpers' chats.
-    theirs = [c for c in work if await s.store.conversation(c) is None] if gone else []
-    await s.deleted([*gone, *theirs])
+    await _stop_owned(s, request, chats)
+    erased, _loose = await s.store.erase_trashed(chats)
+    await s.deleted(erased)  # what waited there went with it, in the helpers' chats too
+    gone = [chat for chat in erased if chat in set(chats)]
     stored = s.outputs.root if s.outputs is not None else None
     await remove_pending(s.store, stored=stored, images=s.images, now=datetime.now(UTC))
     if gone:
@@ -610,20 +610,21 @@ async def _erase(
     return gone
 
 
-async def _stop_owned(
-    s: ConversationService, request: Request, chats: list[uuid.UUID]
-) -> tuple[uuid.UUID, ...]:
-    """Stop what only ``chats`` started, and wait for any step it is in to finish. A helper may
-    have asked another meanwhile, so it looks again until nothing new is at work. Returns the
-    chats of those helpers, which go too."""
+async def _stop_owned(s: ConversationService, request: Request, chats: list[uuid.UUID]) -> None:
+    """Stop ``chats`` and what only they started, and wait for any step their helpers are in to
+    finish. A helper may have asked another meanwhile, so it looks again until nothing new is at
+    work."""
     flows = getattr(request.app.state, "workflows", None)
     helpers = s.planner if isinstance(s.planner, Subagents) else None
     for _ in range(3):
         owned = await s.store.owned_work(chats)
+        for chat in (*chats, *owned.chats):  # first: a turn that ends starts what waits behind it
+            await s.drop_waiting(chat)
+            s.stop_between_steps(chat)  # also one just taken from the line, not begun yet
         # Also a helper an earlier try stopped: it is closed, but its last step may still run.
-        busy = [chat for chat in owned.chats if s.running(chat)]
+        busy = [chat for chat in owned.chats if not await s.finished(chat, 0)]
         if not owned.open_helpers and not owned.open_runs and not busy:
-            return owned.chats
+            return
         if flows is not None and owned.open_runs:
             await flows.stop_for_delete(owned.open_runs)
         if helpers is not None:
@@ -995,9 +996,6 @@ def _sse(  # noqa: PLR0911 - one return per event kind
         case BrowserInUse(site=site):
             # "Enzo is using your browser: <site>"; null when the browser closed (ADR 0027).
             return ServerSentEvent(event="browser", data={"site": site})
-        case StepSays(call_id=call_id, label=label):
-            # A running step's words changed: it waits in line, or its turn came (ADR 0118).
-            return ServerSentEvent(event="tool_label", data={"id": call_id, "label": label})
         case ComputerInUse(app=app):
             # "Enzo is using your computer: <app>"; null when it stopped (ADR 0035).
             return ServerSentEvent(event="computer", data={"app": app})

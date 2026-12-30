@@ -279,7 +279,7 @@ async def test_a_command_asks_with_its_exact_text_and_runs_in_the_project(
     assert t.requires_approval
     assert t.summary is not None
     params = t.params.model_validate({"project": "calc", "command": "pwd && ls src"})
-    assert t.summary(params) == "Run this in calc: pwd && ls src"
+    assert t.summary(params) == "Run this command in calc: pwd && ls src"
     out = await run(t, project="calc", command="pwd && ls src")
     assert out.output.splitlines() == [str(repo), "calc.py"]
     assert out.exit_code == 0
@@ -301,6 +301,16 @@ async def test_pushing_is_never_run(tools: dict[str, Tool[Any, Any]], command: s
     assert pushes(command)
     with pytest.raises(Exception, match="does not push"):
         await prepared(tools["run_in_project"], project="calc", command=command)
+
+
+async def test_a_refused_push_names_the_exact_calls_that_make_it(
+    tools: dict[str, Tool[Any, Any]], repo: Path
+) -> None:
+    with pytest.raises(Exception, match="does not push") as refused:
+        await prepared(tools["run_in_project"], project="calc", command="git push", folder="src")
+    said = str(refused.value)
+    assert 'load_tools with toolboxes ["files"], then call run_command' in said
+    assert said.endswith(f"The command: cd {repo / 'src'} && git push")
 
 
 def test_other_git_commands_are_not_pushes() -> None:
@@ -411,3 +421,9 @@ async def test_the_search_programs_never_see_enzos_keys(
     assert code == 0
     assert "secret-value" not in out
     assert "LANG=C.UTF-8" in out
+
+
+async def test_the_project_list_says_github_is_elsewhere(tools: dict[str, Any]) -> None:
+    """Asked what is open on a GitHub repository, real AI looked here and asked for a folder."""
+    listed = await run(tools["list_projects"])
+    assert "GitHub" in listed.note

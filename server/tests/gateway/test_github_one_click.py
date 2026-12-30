@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -448,7 +448,7 @@ async def test_signing_out_while_choosing_stops_the_wait(
         pending = await enzo.start()
         back = enzo.github.consent(await enzo.github_page(pending))
         out = (await enzo.c.delete("/connections/github")).json()
-        assert (out["method"], out["remote_sign_out"]) == ("github", "not_confirmed")
+        assert (out["method"], out["remote_sign_out"]) == ("github", "confirmed")
         assert enzo.sign_in.credential() is None
         enzo.github.requests.clear()
         enzo.clock.advance(5)
@@ -707,4 +707,166 @@ async def test_a_sign_in_ended_at_github_is_forgotten(
         checked = (await enzo.c.post("/connections/github/check")).json()
         assert checked["ok"] is False
         assert "Sign in again: /login github" in checked["detail"]
+        assert (await enzo.row())["connected"] is False
+
+
+# ---------- signing out ends Enzo's access at GitHub ----------
+
+NO_ANSWER: list[int | Literal["offline"]] = ["offline", 503, 503]
+
+
+def end_requests(github: FakeGitHubOAuth) -> int:
+    return [path for _method, path, _form in github.requests].count(
+        f"/applications/{OURS.client_id}/grant"
+    )
+
+
+@pytest.fixture
+def no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
+
+
+@pytest.mark.parametrize("how", ["one click", "a code"])
+async def test_signing_out_ends_the_access_at_github(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, how: str
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    async with running(tmp_path, monkeypatch) as enzo:
+        if how == "one click":
+            await enzo.approve(await enzo.start())
+        else:
+            started = (await enzo.c.post(SIGN_IN)).json()
+            enzo.github.approve_latest()
+            enzo.clock.advance(5)
+            assert (await enzo.status(started))["status"] == "connected"
+        token = await enzo.sign_in.access_token()
+        out = await enzo.c.delete("/connections/github")
+        assert out.json() == {
+            "method": "github",
+            "label": "octocat",
+            "remote_sign_out": "confirmed",
+            "remote_failure": None,
+        }
+        assert end_requests(enzo.github) == 1
+        assert all(grant.revoked for grant in enzo.github.grants)
+        assert enzo.sign_in.credential() is None
+        for shown in (out.text, caplog.text, str([r.__dict__ for r in caplog.records])):
+            assert SECRET not in shown
+            assert token not in shown
+
+
+async def test_a_sign_in_that_ran_out_is_renewed_to_end_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        enzo.now[0] += timedelta(hours=9)
+        enzo.github.expire_access_tokens()
+        out = (await enzo.c.delete("/connections/github")).json()
+        assert (out["remote_sign_out"], enzo.github.refreshes) == ("confirmed", 1)
+        assert all(grant.revoked for grant in enzo.github.grants)
+        assert (await enzo.row())["connected"] is False
+
+
+@pytest.mark.parametrize(("ran_out", "answer"), [(False, 404), (False, 422), (True, 404)])
+async def test_access_the_user_already_ended_is_said_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ran_out: bool, answer: int
+) -> None:
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        enzo.github.revoke_all()
+        enzo.github.end_dead = answer
+        if ran_out:
+            enzo.now[0] += timedelta(hours=9)
+        out = (await enzo.c.delete("/connections/github")).json()
+        assert (out["method"], out["remote_sign_out"]) == ("github", "already_ended")
+        assert (await enzo.row())["connected"] is False
+
+
+@pytest.mark.parametrize("ran_out", [False, True])
+async def test_github_out_of_reach_still_signs_out_here_and_is_not_called_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_backoff: None, ran_out: bool
+) -> None:
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        if ran_out:
+            enzo.now[0] += timedelta(hours=9)
+            enzo.github.refresh_status = 503
+        enzo.github.end_answers = list(NO_ANSWER)
+        out = (await enzo.c.delete("/connections/github")).json()
+        assert (out["remote_sign_out"], out["remote_failure"]) == ("not_confirmed", "unavailable")
+        assert (await enzo.row())["connected"] is False
+
+
+async def test_one_lost_answer_is_asked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_backoff: None
+) -> None:
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        enzo.github.end_answers = ["offline"]
+        out = (await enzo.c.delete("/connections/github")).json()
+        assert (out["remote_sign_out"], end_requests(enzo.github)) == ("confirmed", 2)
+
+
+@pytest.mark.parametrize("ran_out", [False, True])
+async def test_a_replaced_secret_is_a_refusal_not_an_ended_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ran_out: bool
+) -> None:
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        enzo.github.client_secret = fake_key("the-next-secret")
+        if ran_out:
+            enzo.now[0] += timedelta(hours=9)
+        out = (await enzo.c.delete("/connections/github")).json()
+        assert (out["remote_sign_out"], out["remote_failure"]) == ("not_confirmed", "refused")
+        assert (await enzo.row())["connected"] is False
+
+
+async def test_a_limit_at_github_is_not_an_ended_sign_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        enzo.github.end_answers = [403]
+        enzo.github.user_status = 403
+        out = (await enzo.c.delete("/connections/github")).json()
+        assert (out["remote_sign_out"], out["remote_failure"]) == ("not_confirmed", "refused")
+
+
+async def test_without_the_secret_enzo_says_it_had_no_way_to_ask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        github = enzo.github
+    async with running(tmp_path, monkeypatch, secret=None, github=github) as clone:
+        out = (await clone.c.delete("/connections/github")).json()
+        assert (out["remote_sign_out"], out["remote_failure"]) == ("not_confirmed", None)
+        assert end_requests(github) == 0
+        assert (await clone.row())["connected"] is False
+
+
+async def test_a_sign_in_begun_while_github_ends_the_old_one_is_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub ends every token of the app, a brand new one too: it must not look connected."""
+    async with running(tmp_path, monkeypatch) as enzo:
+        await enzo.approve(await enzo.start())
+        asked, answer = asyncio.Event(), asyncio.Event()
+        send = enzo.sign_in._http.request
+
+        async def slow(method: str, url: str, **kwargs: Any) -> httpx2.Response:
+            if method == "DELETE":
+                asked.set()
+                await answer.wait()
+            return await send(method, url, **kwargs)
+
+        monkeypatch.setattr(enzo.sign_in._http, "request", slow)
+        leaving = asyncio.create_task(enzo.c.delete("/connections/github"))
+        await asyncio.wait_for(asked.wait(), 5)
+        started = await enzo.start()
+        back = enzo.github.consent(await enzo.github_page(started))
+        answer.set()
+        assert (await leaving).json()["remote_sign_out"] == "confirmed"
+        assert (await enzo.c.get(CALLBACK, params=back)).status_code == 400
         assert (await enzo.row())["connected"] is False

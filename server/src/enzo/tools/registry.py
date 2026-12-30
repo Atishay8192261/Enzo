@@ -22,7 +22,6 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, cast, get_type_hints
@@ -32,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
-from enzo.context import StepSays, approved_var, notify
+from enzo.context import approved_var
 from enzo.steer import last_turn
 from enzo.tools.fence import fence, holds_fenced
 
@@ -117,10 +116,6 @@ class Outgoing:
     #: For a form field: what it asks for (label, name, autocomplete hint), e.g. "Delivery
     #: address street-address". A detail of that kind typed into it is what the site needs.
     field: str | None = None
-
-
-#: Said when a change was sent and its answer got lost. A second go then always asks.
-MAY_BE_DONE = "It may have gone through"
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,11 +220,6 @@ class Tool[P: BaseModel, R: BaseModel]:
     #: Its result starts with the workspace files the call made (``made``), which go with the
     #: reply too: for a call whose files do not follow from its arguments (a command).
     reports_made: bool = False
-    #: What the user should know of how it ended, from its result, said on the step's own line.
-    ended: Callable[[Any], str | None] | None = None
-    #: Waits until the call may run (the line for commands, ADR 0118), outside its time limit. What
-    #: it is given says why on the step's own line.
-    line: Callable[[Callable[[str | None], None]], AbstractAsyncContextManager[None]] | None = None
     #: The toolbox it comes in (ADR 0040): offered once the brain loads it. None: always offered.
     toolbox: str | None = None
     #: Its result is a view of something live ("screen", "browser"): a newer result of the same
@@ -299,8 +289,6 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
     outbound: Callable[[P], Sequence[Outgoing]] | None = None,
     delivers: Callable[[P], str] | None = None,
     reports_made: bool = False,
-    ended: Callable[[Any], str | None] | None = None,
-    line: Callable[[Callable[[str | None], None]], AbstractAsyncContextManager[None]] | None = None,
     session: Callable[[P], SessionRule | AlwaysAsks | None] | None = None,
     always_asks: str | None = None,
     asks_after_outside_content: bool = False,
@@ -335,8 +323,6 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
             outbound=outbound,
             delivers=delivers,
             reports_made=reports_made,
-            ended=ended,
-            line=line,
             session=session,
             always_asks=always_asks,
             asks_after_outside_content=asks_after_outside_content,
@@ -430,9 +416,12 @@ class ToolRegistry:
         self._tools[t.name] = t
         self._note(t)
 
-    def replace_group(self, group: str, tools: Iterable[Tool[Any, Any]]) -> None:
-        """Swap a group's tools at once (a connector connected, reconnected or disconnected)."""
-        self._tools = self._staged(group, tools)
+    def replace_group(
+        self, group: str, tools: Iterable[Tool[Any, Any]], *, always: bool = False
+    ) -> None:
+        """Swap a group's tools at once (a connector connected, reconnected or disconnected).
+        ``always``: offered from the start, not in a toolbox of its own."""
+        self._tools = self._staged(group, tools, always=always)
         for t in self._tools.values():
             self._note(t)
 
@@ -449,8 +438,13 @@ class ToolRegistry:
         schema), changing nothing."""
         self._staged(group, tools)
 
-    def _staged(self, group: str, tools: Iterable[Tool[Any, Any]]) -> dict[str, Tool[Any, Any]]:
-        incoming = [dataclasses.replace(t, group=group, toolbox=t.toolbox or group) for t in tools]
+    def _staged(
+        self, group: str, tools: Iterable[Tool[Any, Any]], *, always: bool = False
+    ) -> dict[str, Tool[Any, Any]]:
+        incoming = [
+            dataclasses.replace(t, group=group, toolbox=None if always else t.toolbox or group)
+            for t in tools
+        ]
         kept = {n: t for n, t in self._tools.items() if t.group != group}
         clash = sorted(t.name for t in incoming if t.name in kept)
         if clash:
@@ -696,18 +690,10 @@ class ToolRegistry:
         """Validate, then run with a timeout. Tool problems become results; cancellation passes.
         ``approved``: the user said yes to this call's own card (``approved_var``)."""
         mark = approved_var.set(approved)
-        t = self._tools.get(call.name)
         try:
-            async with (
-                t.line(functools.partial(self._say, call)) if t and t.line else nullcontext()
-            ):
-                return await self._execute(call)
+            return await self._execute(call)
         finally:
             approved_var.reset(mark)
-
-    def _say(self, call: ToolCall, words: str | None) -> None:
-        label = self.activity(call)
-        notify(StepSays(call.id, f"{label} ({words})" if words else label))
 
     async def _execute(self, call: ToolCall) -> ToolOutcome:
         started = time.perf_counter()
@@ -749,7 +735,6 @@ class ToolRegistry:
             content = shortened
         elif t.untrusted_output:
             content = fence(content, source=call.name)
-        how = t.ended(value) if t.ended else None
         return ToolOutcome(
             call=call,
             result=ToolResult(
@@ -762,7 +747,6 @@ class ToolRegistry:
             status="ok",
             latency_ms=_since(started),
             started_at=began,
-            label=f"{self.activity(call)} ({how})" if how else None,
         )
 
     async def execute_all(

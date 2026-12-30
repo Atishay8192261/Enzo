@@ -77,14 +77,23 @@ computer. The code stays on for the backup, so that risk stays too, but Enzo no 
   approval page.
 - A new secret: a GitHub App can have two at once, so a release ships the new one before the old one is deleted.
   Deleting it stops one-click sign-in and renewal in older versions until they update. The code works there meanwhile.
-- With the secret, Enzo could also end a sign-in at GitHub when the user signs out. Not built: sign-out is as in ADR 0113.
-- **Not tested yet:** the real app and a real secret, GitHub's exact screens, the return from the repositories page, its
-  token against GitHub's hosted MCP server, and GitHub's answers in the release check.
+- **Signing out ends Enzo's access at GitHub** when this copy has the secret, for a sign-in made with a code too: it
+  asks GitHub to delete the app's authorization, as Google's sign-out does. GitHub then ends every token Enzo has for
+  that person, so Enzo on their other computers is signed out as well, and the next sign-in should show the approval
+  page again. GitHub's other call ends one token, and its page doesn't say what happens to the refresh token. Its call for
+  leaked tokens needs no secret, but it is meant for tokens found in public and tells the owner so. The repositories stay
+  chosen: that is the app's installation, which only the user can remove.
+- **Tested with the real app and a real secret** on a Mac, 2026-12-24: the release check, one click on both ports,
+  choosing a repository, renewing, and staying signed in after a restart.
+- **Not tested yet:** ending the access at GitHub on sign-out, its token against GitHub's hosted MCP server, and an
+  organization whose owner must approve.
 
-Read on 2026-12-24, in copies stored between 2026-10-28 and 2026-12-10: GitHub's pages on
+Read on 2026-12-24, in copies stored between 2026-10-23 and 2026-12-10: GitHub's pages on
 [user access tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
 [the callback URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url),
 [the setup URL](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url),
 [renewing](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens),
-[OAuth App sign-in](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) and
+[OAuth App sign-in](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps),
+[ending an app's access](https://docs.github.com/en/rest/apps/oauth-applications),
+[ending leaked tokens](https://docs.github.com/en/rest/credentials/revoke) and
 [best practices](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app).

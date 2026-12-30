@@ -32,8 +32,9 @@ with `/forget`. Deleting a memory also takes its words out of every chat where E
 with your message and the results of Enzo's memory tools. What you typed yourself stays until you delete the chat,
 and Enzo's own replies, its summaries of long chats and chat search keep what they already said. Backups made
 before still hold it. That includes the ones Enzo makes by itself once a day, in `~/Enzo-backups/automatic`: three
-newer ones replace them, or delete them yourself. The database keeps deleted text on disk until it reuses the space.
-Forgetting a person, or one fact about them, works the same way. `/memory sensitive on` stops Enzo keeping these topics at all.
+newer ones replace them, or delete them yourself. The database keeps deleted text on disk until it reuses the
+space. Forgetting a person, or one fact about them, works the same way. `/memory sensitive on` stops Enzo keeping
+these topics at all.
 
 What could hurt you if Enzo forgot it (an allergy, a medical need, what you never eat), and the same for people you told
 it about, goes to the AI model you chose with every message, so it is never missed. The list in Settings, Memories marks
