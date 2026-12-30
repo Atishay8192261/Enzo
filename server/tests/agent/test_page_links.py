@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from enzo.agent.loop import A_GUESS, ENOUGH_LINKS, TurnOutcome
+from enzo.agent.prompt import REPORTS_BACK
 from enzo.brain import Message, ToolCall
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import TextPart, ToolResult
@@ -27,6 +28,7 @@ from enzo.tools.web import (
     SearchHit,
     SearchParams,
     SearchResults,
+    _to_page,
     page_in,
     page_links,
 )
@@ -258,3 +260,77 @@ async def test_a_page_that_lists_a_private_detail_never_gets_it_unasked(watched:
     out, _ = await goes(net, opens(HOME, streets[1]), chat, privacy=HomeStreet())
     assert out.stop == "approval_pending"
     assert net.opened == [HOME]
+
+
+# -- what the limit on followed links counts -----------------------------------------------------
+
+LISTED = [f"https://other.example/{i}/" for i in range(80)]
+
+
+def listing(hits: Sequence[str] = ()) -> Net:
+    links = [f"a {u}" for u in LISTED]
+    return Net({HOME: Page(url=HOME, title="t", text="x", truncated=False, links=links)}, hits)
+
+
+@pytest.mark.parametrize("watched", [True, False])
+async def test_after_the_limit_a_search_hit_and_the_users_page_still_open(watched: bool) -> None:
+    hit = "https://shop.example/laptops/x1"
+    net = listing([hit])
+    last = [call("s1", "web_search", query="q"), call("h1", "read_page", url=hit),
+            call("u1", "read_page", url=HOME)]  # fmt: skip
+    script = [
+        *opens(HOME, *LISTED[:STEP_CAP])[:-1],
+        *(Message.assistant(tool_calls=(c,)) for c in last),
+        Message.assistant("done"),
+    ]
+    out, told = await goes(net, script, None if watched else helper(f"Start at {HOME}"))
+    assert (out.stop, told) == ("final_answer", [])
+    assert net.opened[-2:] == [hit, HOME]
+
+
+async def test_the_links_of_a_mail_that_started_the_turn_count() -> None:
+    net = listing()
+    mail = fence("Read these: " + " ".join(LISTED), source="email")
+    sent = f"[sent {datetime.now(UTC).isoformat()}; timezone: UTC; device: mail]\n{mail}"
+    chat = [Message(role="user", parts=(TextPart(text="Handle my new mail"), TextPart(text=sent)))]
+    out, _ = await goes(net, opens(*LISTED[:60]), chat)
+    assert out.stop == "approval_pending"
+    assert net.opened == LISTED[:STEP_CAP]
+
+
+async def test_links_opened_all_in_one_reply_count() -> None:
+    net = listing()
+    calls = tuple(call(f"m{i}", "read_page", url=u) for i, u in enumerate(LISTED))
+    first = Message.assistant(tool_calls=(call("a", "read_page", url=HOME),))
+    out, _ = await goes(net, [first, Message.assistant(tool_calls=calls)])
+    assert out.stop == "approval_pending"
+    assert (net.opened, out.pending[0].call.id) == ([HOME], f"m{STEP_CAP}")  # none before the yes
+
+
+async def test_a_helpers_report_does_not_start_the_count_again() -> None:
+    net = listing()
+    out, _ = await goes(net, opens(HOME, *LISTED[:19]))
+    back = Message(role="user", parts=(TextPart(text=f"{REPORTS_BACK}helper x."),))
+    out, _ = await goes(net, opens(*LISTED[19:60]), [*out.messages, back])
+    assert out.stop == "approval_pending"
+    assert net.opened == [HOME, *LISTED[:STEP_CAP]]
+
+
+async def test_a_brain_that_uses_an_id_again_is_counted_too() -> None:
+    net = listing()
+    guess = "https://other.example/not-listed"  # not run, so it does not count
+    script = [
+        Message.assistant(tool_calls=(call("call_0", "read_page", url=u),))
+        for u in (HOME, guess, *LISTED[:40])
+    ]
+    out, told = await goes(net, [*script, Message.assistant("x")], helper(f"Start at {HOME}"))
+    assert out.stop == "final_answer"
+    assert net.opened == [HOME, *LISTED[:STEP_CAP]]
+    assert A_GUESS in told[0]
+
+
+@pytest.mark.parametrize("base", ["http://[bad", "javascript:x", "", "//", "https://ok.example/d/"])
+def test_a_page_with_a_broken_base_address_is_still_read(base: str) -> None:
+    text = "Plain words here. " * 20
+    html = f'<html><head><base href="{base}"></head><body><article><p>{text}</p></article></body>'
+    assert "Plain" in _to_page(HOME, "text/html", html.encode(), 12_000).text

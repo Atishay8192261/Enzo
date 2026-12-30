@@ -449,7 +449,9 @@ def page_links(url: str, body: bytes) -> list[str]:
     tree = trafilatura.load_html(body)
     if tree is None:
         return []
-    base = next((urljoin(url, b.get("href", "")) for b in tree.iter("base")), url)
+    base = url
+    with contextlib.suppress(ValueError):  # a broken one is no reason to lose the page
+        base = next((urljoin(url, b.get("href", "")) for b in tree.iter("base")), url)
     here, own, around = without_hash(exact(url)), dict[str, str](), dict[str, str]()
     for a in islice(tree.iter("a"), _LINKS_READ):
         words = shorten(a.text_content(), _LINK_WORDS, placeholder="…")

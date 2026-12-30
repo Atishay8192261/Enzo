@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from enzo.brain.models import ImagePart, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.brain.toolcall import ToolCallRejection, ValidatedCall, validate_call
 from enzo.context import approved_var
-from enzo.steer import last_turn
+from enzo.steer import last_turn, turn_starts
 from enzo.tools.addresses import (
     carries_nothing,
     exact,
@@ -633,30 +633,48 @@ class ToolRegistry:
         return ran + ahead
 
     def links_followed(self, call: ToolCall, messages: Sequence[Message]) -> int:
-        """How many pages this turn opened before ``call`` that only another page named: not the
-        user, and no search. Which of its links Enzo follows tells a site something, a little."""
-        start = last_turn(messages, -1)
+        """How many pages Enzo opened before ``call`` that only another page or a mail named: not
+        the user, and no search. Which of its links Enzo follows tells a site something, a little.
+        Counted since the user last wrote: a helper's report starts no new count. 0 when ``call``
+        opens no such page itself."""
+        start = max(
+            (i for i in turn_starts(messages) if not _reports_back(messages[i])), default=-1
+        )
         turn = messages[start + 1 :]
-        left = {p.call_id for m in turn for p in m.parts if isinstance(p, ToolResult)
-                and not _ran(p)}  # fmt: skip
         opened: list[str] = []
-        for message in turn:
+        left: set[str] = set()  # of the reply above them: some brains use an id again in each
+        for message in reversed(turn):
+            for part in message.parts:
+                if isinstance(part, ToolResult) and not _ran(part):
+                    left.add(part.call_id)
             for earlier in message.tool_calls:
-                if earlier.id == call.id:
+                if message is turn[-1] and earlier.id == call.id:
                     break
-                t = self._tools.get(earlier.name)
-                if t is not None and t.reads and t.address is not None and earlier.id not in left:
-                    checked = self.validate(earlier)
-                    found = t.address(checked.args) if isinstance(checked, ValidatedCall) else ()
-                    opened += (found,) if isinstance(found, str) else found
+                if earlier.id not in left:
+                    opened += self._reads_page(earlier)
+            if message.role == "assistant":
+                left.clear()
         if len(opened) < STEP_CAP:
             return 0
         hits = {f for m in messages for p in m.parts if isinstance(p, ToolResult)
                 and p.name == "web_search" for text in self._whole(p)
                 for url in _hits(text) for f in forms(url)}  # fmt: skip
-        return sum(
-            exact(a) not in hits and not any(_named(exact(a), m) for m in messages) for a in opened
-        )
+        users = [_without_mail(m) for m in messages if m.role == "user"]
+
+        def followed(address: str) -> bool:
+            sent = exact(address)
+            return sent not in hits and not any(_named(sent, m) for m in users)
+
+        return sum(map(followed, opened)) if any(map(followed, self._reads_page(call))) else 0
+
+    def _reads_page(self, call: ToolCall) -> Sequence[str]:
+        """The addresses ``call`` reads, when its tool opens an address only to read it."""
+        t = self._tools.get(call.name)
+        if t is None or not t.reads or t.address is None:
+            return ()
+        checked = self.validate(call)
+        found = t.address(checked.args) if isinstance(checked, ValidatedCall) else ()
+        return (found,) if isinstance(found, str) else found
 
     def _acts(self, name: str) -> bool:
         t = self._tools.get(name)
@@ -1132,6 +1150,23 @@ def _stands(address: str, text: str) -> bool:
         address in written_in(one, people=True) or any(w in _letters(one) for w in sought)
         for one in _decoded(text)
     )
+
+
+def _reports_back(message: Message) -> bool:
+    """Enzo started this turn itself, to look at what its helpers brought."""
+    from enzo.agent.prompt import REPORTS_BACK  # noqa: PLC0415 - a cycle
+
+    first = message.parts[0] if message.parts else None
+    return isinstance(first, TextPart) and first.text.startswith(REPORTS_BACK)
+
+
+def _without_mail(message: Message) -> Message:
+    """``message`` without the mail or the readings that started its turn: not the user's words."""
+    parts = [
+        p.model_copy(update={"text": _STARTED_BY.sub("", p.text)}) if isinstance(p, TextPart) else p
+        for p in message.parts
+    ]
+    return message.model_copy(update={"parts": tuple(parts)})
 
 
 def in_background(messages: Sequence[Message]) -> bool:
