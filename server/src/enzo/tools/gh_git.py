@@ -10,10 +10,11 @@ import contextlib
 import os
 import re
 import shlex
-import shutil
 import signal
 from collections.abc import Mapping
 from pathlib import Path
+
+from enzo import programs
 
 #: Where installers put it, for a gateway started without the user's own PATH (a login item).
 USUAL = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/home/linuxbrew/.linuxbrew/bin/gh")
@@ -40,7 +41,7 @@ class NotNeededError(ValueError):
 
 def installed() -> str | None:
     """Where ``gh`` is on this computer, if it is."""
-    return shutil.which("gh") or next((p for p in USUAL if shutil.which(p)), None)
+    return programs.find("gh") or next((p for p in USUAL if programs.find(p)), None)
 
 
 def refuse_setup(command: str) -> None:
@@ -83,7 +84,7 @@ async def settings(command: str, env: Mapping[str, str]) -> dict[str, str]:
     if program is None:
         return {}
     path = env.get("PATH", os.defpath)
-    if shutil.which("gh", path=path) is None:
+    if not programs.on_users_path("gh", path):
         path = f"{path}{os.pathsep}{Path(program).parent}"
     out = {"PATH": path}
     if not _REACHES.search(command) or not await _works(
@@ -112,7 +113,7 @@ async def _said(words: tuple[str, ...], env: Mapping[str, str]) -> str | None:
     outside every repository: git runs the program a repository's own settings name for ssh, and
     nobody approved that."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await programs.start(
             *words,
             cwd=os.sep,
             stdin=asyncio.subprocess.DEVNULL,

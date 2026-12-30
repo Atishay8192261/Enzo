@@ -21,6 +21,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from enzo import programs
+
 MAC = sys.platform == "darwin"
 
 #: Where keys and sign-ins live, inside the home folder: closed even to a yes for a hidden file.
@@ -105,7 +107,7 @@ TOOLS = (
     "go",
 )
 #: Closed outside the home folder: other programs' temporary files, sockets and other drives.
-_ELSEWHERE = (
+OPEN_PLACES = (
     "/dev/shm",  # noqa: S108
     "/tmp",  # noqa: S108
     "/var/tmp",  # noqa: S108
@@ -118,7 +120,7 @@ _ELSEWHERE = (
     f"/run/user/{os.getuid()}",
 )
 #: The system and installed programs: what runs later comes from here, so it is never changed.
-_SYSTEM = (
+KEPT_FROM_BOXES = (
     "/Applications",
     "/Library",
     "/System",
@@ -126,6 +128,7 @@ _SYSTEM = (
     "/boot",
     "/dev",
     "/etc",
+    "/home/linuxbrew",
     "/lib",
     "/lib64",
     "/nix",
@@ -214,9 +217,9 @@ def reach_of(
             continue
         if home.is_relative_to(path) or path in _ROOTS:
             continue  # the home folder, one above it, /tmp: their names can be seen, no more
-        closed = _under(path, map(Path, _ELSEWHERE))
+        closed = _under(path, map(Path, OPEN_PLACES))
         if _under(path, [*never, SHARED_MEMORY]) or (
-            _under(path, map(Path, _SYSTEM)) and not closed
+            _under(path, map(Path, KEPT_FROM_BOXES)) and not closed
         ):
             continue
         opened = path
@@ -226,7 +229,7 @@ def reach_of(
                 continue
         named.append(opened)
     return Reach(
-        closed=(home, *map(Path, _ELSEWHERE)),
+        closed=(home, *map(Path, OPEN_PLACES)),
         top=top,
         tools=tuple(dict.fromkeys(tools)),
         named=tuple(dict.fromkeys(named)),
@@ -237,7 +240,7 @@ def reach_of(
 
 
 #: Never opened whole for one new file in them.
-_ROOTS = {Path("/"), *map(Path, _ELSEWHERE)}
+_ROOTS = {Path("/"), *map(Path, OPEN_PLACES)}
 
 
 def never_opened(private: Iterable[Path]) -> list[Path]:
@@ -324,7 +327,7 @@ def _hidden_in(folder: Path) -> set[str]:
         return set()
     args = ["find", str(folder), "-mindepth", "1", "-name", ".*", "-prune", "-print0"]
     try:
-        done = subprocess.run(args, capture_output=True, check=False, timeout=_LOOK_S)  # noqa: S603
+        done = programs.run(args, capture_output=True, check=False, timeout=_LOOK_S)
     except subprocess.TimeoutExpired:
         msg = f"{folder} holds too much to look through for hidden files; name a folder inside it"
         raise NotOpenedError(msg) from None

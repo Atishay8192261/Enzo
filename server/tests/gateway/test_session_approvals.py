@@ -29,8 +29,8 @@ from tests.agent.strict import StrictBrain
 from tests.gateway.test_api import client, config, events, new_conversation
 
 
-def run(cid: str, command: str) -> Message:
-    args = json.dumps({"command": command})
+def run(cid: str, command: str, **more: bool) -> Message:
+    args = json.dumps({"command": command, **more})
     return Message.assistant(
         tool_calls=(ToolCall(id=cid, name="run_command", arguments_json=args),)
     )
@@ -56,7 +56,7 @@ async def test_approve_for_this_session_covers_the_same_command_only(
         Message.assistant("ran it"),
         run("s2", "echo hi"),
         Message.assistant("ran it again"),
-        run("s3", "git push"),
+        run("s3", "git push", outside_sandbox=True),
         Message.assistant("did not push"),
         run("s4", "echo bye"),
         run("s5", "echo hi"),

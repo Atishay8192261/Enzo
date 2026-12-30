@@ -12,7 +12,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import tarfile
 import tempfile
 from dataclasses import asdict, dataclass
@@ -23,7 +22,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from enzo import bundled_db
+from enzo import bundled_db, programs
 from enzo.config import Settings
 from enzo.paths import data_dir, private_dir
 from enzo.schedule import Schedule
@@ -85,7 +84,7 @@ def tool(name: str) -> str:
     """``pg_dump`` / ``pg_restore``: the bundled Postgres's own, or the system's beside a
     developer's ``ENZO_DATABASE_URL``."""
     if os.environ.get("ENZO_DATABASE_URL"):
-        found = shutil.which(name)
+        found = programs.find(name)
         if found is None:
             msg = f"{name} isn't installed here (it comes with Postgres)."
             raise MoveError(msg)
@@ -163,7 +162,7 @@ def pack(url: str) -> bytes:
     out = io.BytesIO()
     with tempfile.TemporaryDirectory(prefix="enzo-move-") as tmp:
         dump = Path(tmp) / DUMP
-        done = subprocess.run(  # noqa: S603 - Postgres's own tool, fixed arguments
+        done = programs.run(
             dump_args(url, dump),
             capture_output=True,
             text=True,
@@ -224,7 +223,7 @@ def restore(stream: BinaryIO, *, replace: bool = False) -> Restored:
         with tempfile.TemporaryDirectory(prefix="enzo-move-") as tmp:
             with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
                 tar.extractall(tmp, filter="data")  # no paths outside tmp, no devices or links
-            done = subprocess.run(  # noqa: S603 - Postgres's own tool, fixed arguments
+            done = programs.run(
                 [
                     tool("pg_restore"),
                     "--clean",

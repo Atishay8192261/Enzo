@@ -27,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from enzo import programs
 from enzo.boxes import github, keeper, mac
 from enzo.boxes.kept import harmless_git_settings
 from enzo.boxes.reach import Reach, openings
@@ -112,6 +113,9 @@ class Boxes:
         """A new box for ``command``: what its keeper is told. ``reach`` None: no box (the user
         said yes to that), but still a keeper and a folder of its own. ``sign_in``: see
         ``Space.github``."""
+        programs.works_in(folder)
+        if reach is not None:
+            programs.works_in(reach.top)
         name = secrets.token_hex(8)
         own = private_dir(private_dir(self.root) / name).resolve()
         tmp = private_dir(own / "tmp")

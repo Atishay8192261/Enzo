@@ -366,6 +366,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
 - Boxes (`enzo.boxes`, ADR 0118): every command runs boxed (Landlock + seccomp by ctypes, Seatbelt), one folder per box under
   `<state>/boxes`. `reach.py` says what a command may touch (hidden files are closed by themselves: a new tool folder goes in
   `TOOLS`); `kept.py` undoes changes to Memory.md and git hooks. People read "sandbox", never "box". `github.py`: eight exact `gh` commands get `gh`'s sign-in, in a box with nothing of the user's in it; never widen it by letting the user's text, a file or a repository in. `needs.py`: what a command plainly needs, said on its first card. Two traps: in Seatbelt a rule for `file-read-data` beats a later one for `file-read*`, and `getcwd` needs the folders above readable (literal).
+  A program Enzo starts by itself goes through `enzo.programs` (`run`, `start`, `popen`, `find`), never `subprocess` or `shutil.which`: a command may have left one of that name in its folder.
   Landlock only opens, never closes inside what it opened. ctypes needs `argtypes` for variadic calls on Apple Silicon.
   Tests that must reach something real pass `Space(..., outside_sandbox=True)`.
 - `run_command` (ADR 0039): every command asks with its exact text; its environment is an allowlist (never `ENZO_*` or

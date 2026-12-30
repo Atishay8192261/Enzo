@@ -35,7 +35,7 @@ _NAME = r"\w[\w ./:@+-]*"
 _VALUES = {
     "text": re.compile(r"[^\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]*"),
     "name": re.compile(rf"{_NAME}(?:,{_NAME})*"),
-    "who": re.compile(r"@?[\w-]+(?:,@?[\w-]+)*", re.ASCII),
+    "who": re.compile(r"(?!.*copilot)(?:@me|[\w-]+)(?:,(?:@me|[\w-]+))*", re.ASCII | re.IGNORECASE),
     "branch": re.compile(r"(?:[\w-]+:)?\w[\w./-]*", re.ASCII),
     "repo": _REPO,
     "number": re.compile(r"[0-9]{1,9}"),
