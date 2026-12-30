@@ -87,10 +87,11 @@ async def test_a_message_for_later_never_holds_back_one_added_to_the_job(store: 
     ]
     # Moved behind the one for later, it goes later too: the list is the order they go in.
     await svc.reorder_waiting(chat, [french, sam])
-    waits = await svc.waiting(chat)
-    assert [(w.text, w.later) for w in waits][-2:] == [("for Sam", True), ("no museums", True)]
-    await svc.take_back(chat, waits[-1].id)
-    await svc.send(chat, "no museums")
+    assert [(w.text, w.later) for w in await svc.waiting(chat)] == [
+        ("no museums", False),
+        ("the same in French", True),
+        ("for Sam", True),
+    ]
     await until(brain=brain, asked=2)
     go.set()
     assert "Joined" in names(await reading)
@@ -100,6 +101,32 @@ async def test_a_message_for_later_never_holds_back_one_added_to_the_job(store: 
         "no museums",
         "the same in French",
         "for Sam",
+    ]
+
+
+async def test_moving_messages_never_puts_off_one_that_window_had_not_heard_of(
+    store: Store,
+) -> None:
+    """Found in the app: a correction sent from the phone, just as the computer moved what was
+    for later, came after the job it was for."""
+    svc, brain = await working(store, *says("No museums then.", "Two.", "One."))
+    go = brain.hold(HI, 2)
+    chat = await store.create_conversation()
+    reading = await in_step(svc, chat)
+    first, second = uuid.uuid4(), uuid.uuid4()
+    await svc.send(chat, "one for later", turn=first, later=True)
+    await svc.send(chat, "two for later", turn=second, later=True)
+    await svc.send(chat, "no museums")  # from the phone
+    await svc.reorder_waiting(chat, [second, first])  # the computer had not heard of it yet
+    await until(brain=brain, asked=2)
+    go.set()
+    assert "Joined" in names(await reading)
+    await idle(svc, chat)
+    assert [text for role, text in await chat_of(store, chat) if role == "user"] == [
+        HI,
+        "no museums",
+        "two for later",
+        "one for later",
     ]
 
 

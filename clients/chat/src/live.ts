@@ -484,14 +484,7 @@ export class LiveChat<D> {
   async reorder(order: string[]): Promise<void> {
     const chat = this.#chat;
     if (!chat) return;
-    const place = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
-    let later = false; // one put behind a message for later goes later too
-    this.#line = [...this.#line]
-      .sort((a, b) => place(a.id) - place(b.id))
-      .map((w) => {
-        later ||= w.later;
-        return { ...w, later };
-      });
+    this.#line = moved(this.#line, order);
     this.#redraw();
     try {
       await this.client.reorderWaiting(
@@ -531,6 +524,25 @@ export class LiveChat<D> {
 /** The order they go in: what was added to the job that runs, then what goes later. */
 const inOrder = (items: WaitingItem[]): WaitingItem[] =>
   [...items].sort((a, b) => Number(a.later) - Number(b.later));
+
+/**
+ * What waits, in the order a window asked for. One put behind a message for later goes later
+ * too; one it did not name (it had not heard of it yet) still goes when it was sent to go.
+ */
+export function moved<T extends { id: string; later: boolean }>(line: T[], order: string[]): T[] {
+  const named = line
+    .filter((w) => order.includes(w.id))
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const others = line.filter((w) => !order.includes(w.id));
+  const first = named.findIndex((w) => w.later);
+  const joins = first < 0 ? named.length : first;
+  return [
+    ...named.slice(0, joins),
+    ...others.filter((w) => !w.later),
+    ...named.slice(joins).map((w) => ({ ...w, later: true })),
+    ...others.filter((w) => w.later),
+  ];
+}
 
 const sendable = ({ unsent: _, ...item }: WaitingItem): WaitingItem => item;
 
