@@ -75,6 +75,8 @@ export type AgentEvent =
   | { type: "compacted"; text: string; turns: number; ok: boolean }
   /** A stronger model goes on: the words since the last step are not the reply (ADR 0140). */
   | { type: "unsaid" }
+  /** No AI answers: Enzo keeps trying and goes on by itself (ADR 0139). Sent at each new wait. */
+  | { type: "ai_away"; text: string }
   | { type: "error"; message: string }
   /** Enzo is using the browser for this chat, on `site`; null when it closed (ADR 0027). */
   | { type: "browser"; site: string | null }
@@ -270,6 +272,7 @@ const SHAPES: Record<AgentEvent["type"], Shape> = {
   session_approved: { id: "string", tool: "string", words: "string" },
   compacted: { text: "string", turns: "number", ok: "boolean" },
   unsaid: {},
+  ai_away: { text: "string" },
   error: { message: "string" },
   browser: { site: "string|null" },
   computer: { app: "string|null" },

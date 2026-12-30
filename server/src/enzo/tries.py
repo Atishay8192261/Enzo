@@ -13,6 +13,34 @@ GIVE_UP_S = 60.0
 #: Nobody is kept waiting longer than this for one more try, whatever the other side asks for.
 LONGEST_WAIT_S = 60.0
 
+#: An outage: how long to wait before each new try; the last one repeats.
+OUTAGE_WAITS_S: tuple[float, ...] = (30, 60, 120, 300, 900)
+#: A job that waits for one to end gives up after this long.
+OUTAGE_S = 24 * 60 * 60.0
+
+
+def outage_wait(tries: int) -> float:
+    """The wait in an outage after ``tries`` earlier ones."""
+    return OUTAGE_WAITS_S[min(tries, len(OUTAGE_WAITS_S) - 1)]
+
+
+class Outage:
+    """How a job waits for one to end: further apart each time, a day in all at most."""
+
+    def __init__(self) -> None:
+        #: The waits since something last worked: 0 when there is no outage.
+        self.tries = 0
+        self.waited_s = 0.0
+
+    def wait(self, at_least: float = 0.0) -> float | None:
+        """How long to wait for the next try, or None when it lasted too long."""
+        wait = max(outage_wait(self.tries), at_least)
+        if self.waited_s + wait > OUTAGE_S:
+            return None
+        self.tries += 1
+        self.waited_s += wait
+        return wait
+
 
 class Tries:
     """The tries of one piece of work."""

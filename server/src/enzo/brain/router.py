@@ -164,9 +164,11 @@ class AllBrainsFailedError(Exception):
 
     kind = "all_brains_failed"
 
-    def __init__(self, attempts: Sequence[CallRecord], last: BrainError) -> None:
+    def __init__(self, attempts: Sequence[CallRecord], errors: Sequence[BrainError]) -> None:
         self.attempts = tuple(attempts)
-        self.passing = last.passing
+        #: One of them may answer later, and how soon the first of those may be asked.
+        waits = [e.wait_s for e in errors if e.passing]
+        self.passing, self.wait_s = bool(waits), min(waits, default=0.0)
         tried = Counter(
             f"{a.brain} ({a.provider}/{a.model}): {a.outcome}: {a.error}" for a in self.attempts
         )
@@ -627,18 +629,21 @@ class Router:
         label: str | None = None,
         provider: str | None = None,
         instead_of: str | None = None,
+        try_for_s: float = TRY_FOR_S,
     ) -> AsyncIterator[TextDelta | RoutedDone]:
         """``fallback=False``: this brain only, e.g. a summary that must stay with the
         conversation's provider. ``label``: the task as the ledger records it ("compact").
         ``provider``: as in ``plan``. ``instead_of``: the brain that could not do this job (ADR
-        0140): the ledger says so, as for one that was down, and the chat stays with that one."""
+        0140): the ledger says so, as for one that was down, and the chat stays with that one.
+        ``try_for_s``: 0 asks each model once, for a caller that has a wait of its own."""
         vision = looks(messages)
         plan = self.plan(
             task, override=override, affinity=affinity, vision=vision, provider=provider
         )
         attempts: list[CallRecord] = []
+        failed: list[BrainError] = []
         others = [plan.fallback] if plan.fallback and fallback else []
-        name, tries = plan.primary, Tries(TRY_FOR_S)
+        name, tries = plan.primary, Tries(try_for_s)
         while True:
             number = len(attempts) + 1
             attempt = _Attempt(
@@ -688,12 +693,13 @@ class Router:
                 if not emitted:  # never after text reached the user
                     wait = tries.again(exc.wait_s) if exc.passing else None
                     if wait is None and exc.fallback_eligible and others:
-                        name, tries, wait = others.pop(), Tries(TRY_FOR_S), 0.0
+                        failed.append(exc)
+                        name, tries, wait = others.pop(), Tries(try_for_s), 0.0
                 if wait is None:
                     if name == plan.primary:
                         exc.attempts = tuple(attempts)
                         raise
-                    raise AllBrainsFailedError(attempts, exc) from exc
+                    raise AllBrainsFailedError(attempts, [*failed, exc]) from exc
                 log.warning(
                     "brain.again",
                     extra={"from": attempt.brain, "to": name, "kind": exc.kind, "wait": wait},

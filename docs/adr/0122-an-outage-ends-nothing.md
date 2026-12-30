@@ -1,6 +1,7 @@
 # ADR 0122 — An outage never ends a repeating task or a watch
 
 - **Status:** Accepted (2026-12-23), from the engineering gaps Atishay asked for the same day.
+- **Amended by:** ADR 0139 #12 and #13: a run waits out the outage first; what is here holds for one longer than a day.
 - **Spec:** §9.3 (scheduled tasks), §9.4 (watches), §8.3 (failures). Changes ADR 0022 #3 and ADR 0031 #4. Builds on
   ADR 0119.
 
@@ -30,5 +31,5 @@ watches read "not connected" and stopped at the first check.
 - A site that is gone for good is asked once an hour until the watch ends or the person removes it.
 - How long a watch has been without an answer is kept in memory: after a restart it checks soon again, and the day it
   waits before saying so starts over.
-- Not covered: a one-time task, or a change a watch saw, that meets an outage is reported as failed and not run again.
-  That belongs to the saved line (ADR 0117).
+- A one-time task, or a change a watch saw, waits out the outage too (ADR 0139). Closing Enzo while a task waits still ends
+  that run: only the user's own messages go on after a restart (ADR 0117).

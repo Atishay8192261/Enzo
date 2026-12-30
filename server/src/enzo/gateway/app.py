@@ -139,6 +139,7 @@ from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.quiet import QuietHours
 from enzo.recordings import recording_tools
 from enzo.schedule import Background, Bus, Event, FinishedTasks, Runner, Schedule
+from enzo.schedule.late import LateReply
 from enzo.schedule.notify import Notify, desktop, silent
 from enzo.schedule.tasks import TaskRunner
 from enzo.semantic import LocalEmbedder, Off, SemanticIndex
@@ -510,6 +511,7 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     )
     watcher.connect(service, runner.poke)
     service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
+    service.add_finished(LateReply(reports))
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)

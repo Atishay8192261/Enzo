@@ -1073,6 +1073,10 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
     }
     case "answered":
       return { ...state, status: "ready" }; // the reply is in the chat, which is read again
+    case "ai_away":
+      // Sent at each new wait: said once, for as long as nothing else happened.
+      if (state.items.at(-1)?.text === event.text) return state;
+      return { ...state, items: [...state.items, { role: "notice", text: event.text }] };
     case "compacted":
       // Before the reply: older messages were summarized (or could not be) for this reply.
       return { ...state, items: [...state.items, { role: "notice", text: event.text }] };

@@ -76,7 +76,7 @@ from enzo.tools.registry import (
     plain_words,
     tried,
 )
-from enzo.tries import Tries
+from enzo.tries import Outage, Tries
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +119,13 @@ class OutboundCheck(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class AiAway:
+    """No AI answers: the turn goes on by itself, and asks again after ``seconds``."""
+
+    seconds: float
+
+
+@dataclass(frozen=True, slots=True)
 class ToolStarted:
     call: ToolCall
     #: The step in plain words for the chat, e.g. "Reading plan.md" (#40).
@@ -157,6 +164,8 @@ class TurnOutcome:
     pending: tuple[ApprovalRequest, ...] = ()
     #: Why a brain_failure happened (e.g. "not_connected"), so each client can word it (#25).
     failure: str | None = None
+    #: How long it waited for an AI to answer again (ADR 0139).
+    waited_s: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +203,7 @@ type Steer = Callable[[Progress], Awaitable[Sequence[Message]]]
 type AgentEvent = (
     TextDelta
     | Unsaid
+    | AiAway
     | ToolStarted
     | ToolFinished
     | ApprovalNeeded
@@ -218,6 +228,8 @@ class _Turn:
     refused: set[TaskKind] = field(default_factory=set)
     #: The last call only found that out: ask again.
     again: bool = False
+    #: How the turn waits while no AI answers (ADR 0139).
+    away: Outage = field(default_factory=Outage)
     #: The words of a reply that broke off: the next call goes on from there (ADR 0139).
     begun: str = ""
     #: The tries of that reply, and how long the next one waits.
@@ -269,6 +281,7 @@ class _Turn:
                 tool_outcomes=tuple(self.tool_outcomes),
                 pending=tuple(pending),
                 failure=failure,
+                waited_s=self.away.waited_s,
             )
         )
 
@@ -295,6 +308,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
     steer: Steer | None = None,
     cards: bool = True,
     up: tuple[str, str] | None = None,
+    patient: bool = False,
 ) -> AsyncIterator[AgentEvent]:
     """Run one user turn. ``history`` already ends with the user's message (or a paused turn).
 
@@ -320,6 +334,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
     run, and the helper is told so (ADR 0134).
     ``up``: the turn waited or was cut off after its job went up to a stronger model: that one,
     and the one it began with (ADR 0140).
+    ``patient``: when no AI answers, the turn waits until one does, up to a day (ADR 0139).
     """
     turn = _Turn(messages=list(history))
     turn.went(up)
@@ -336,6 +351,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
         affinity,
         window,
         cards=cards,
+        patient=patient,
     )
     decided = decisions or {}
     # The calls the saved decisions answer: those this turn was waiting on when it resumed.
@@ -471,6 +487,8 @@ class _Ask:
     instead_of: str | None = None
     #: False: nobody can be shown a card.
     cards: bool = True
+    #: The turn waits out an outage.
+    patient: bool = False
 
     def auto(self, turn: _Turn) -> "_Ask":
         """How the next reply is routed, when the user left the model to Auto (ADR 0133)."""
@@ -538,7 +556,7 @@ def _halt(
 
 async def _ask_brain(
     ask: _Ask, turn: _Turn, stop: asyncio.Event | None
-) -> AsyncIterator[TextDelta | Compacted | TurnDone]:
+) -> AsyncIterator[TextDelta | Compacted | AiAway | TurnDone]:
     """Stream one brain reply into the turn; a failure ends the turn with an honest report.
 
     What already streamed is never thrown away: a reply that breaks off goes on from there, and
@@ -573,6 +591,7 @@ async def _ask_brain(
                 provider=ask.provider,
                 fallback=fit.stands_in and turn.up is None,
                 instead_of=ask.instead_of,
+                try_for_s=0.0 if turn.away.tries else TRY_FOR_S,
             ):
                 if isinstance(event, RoutedDone):
                     routed = event.routed
@@ -589,13 +608,14 @@ async def _ask_brain(
             yield stopped
         return
     except (BrainError, AllBrainsFailedError) as exc:
-        if (failed := _no_reply(ask, turn, exc, partial)) is not None:
-            yield failed
+        if (news := _no_reply(ask, turn, exc, partial)) is not None:
+            yield news
         return
     if routed is None:  # router.stream always ends in RoutedDone or raises; guard regardless
         yield turn.done("brain_failure", "I could not get an answer: no response.")
         return
     turn.steps += 1
+    turn.away.tries = 0
     turn.brain_calls.extend(routed.attempts)
     turn.last = _whole(turn, routed.response)
     turn.messages.append(turn.last.message)
@@ -607,9 +627,9 @@ async def _ask_brain(
 
 def _no_reply(
     ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError, partial: Sequence[str]
-) -> TurnDone | None:
-    """A call that ended without a whole reply. None: the turn goes on, by the model before it or
-    from the words that came (ADR 0139)."""
+) -> TurnDone | AiAway | None:
+    """A call that ended without a whole reply. The turn goes on, unless this is a ``TurnDone``:
+    from the words that came, with another model, or once an AI answers again (ADR 0139)."""
     attempts = [a for a in exc.attempts if isinstance(a, CallRecord)]
     turn.brain_calls.extend(attempts)
     turn.tried |= {a.brain for a in attempts}
@@ -617,13 +637,21 @@ def _no_reply(
     told = ask.router.no_answer(exc)
     if not partial and _go_back(ask, turn, exc):
         return None
-    if told and not (turn.begun or partial) and step_up(ask, turn, exc.kind):
+    its_own = exc.passing and bool(attempts) and attempts[-1].outcome in _ITS_OWN
+    if (told or its_own) and not (turn.begun or partial) and step_up(ask, turn, exc.kind):
         return None
     if partial and exc.passing and turn.goes_on():
         log.warning("reply.goes_on", extra={"kind": exc.kind, "wait": turn.wait_s})
         turn.begun += "".join(partial)
         turn.again = True
         return None
+    # A local AI waits for the user to start it, so they are told at once.
+    if ask.patient and exc.passing and not told and (wait := turn.away.wait(exc.wait_s)):
+        log.warning("ai.away", extra={"kind": exc.kind, "wait": wait, "so_far": turn.away.waited_s})
+        turn.wait_s, turn.tries = wait, None
+        turn.begun += "".join(partial)
+        turn.again = True
+        return AiAway(wait)
     if _keep_partial(turn, partial):
         text = f"The reply broke off ({_why(exc)}), and Enzo could not go on with it."
     else:
@@ -715,6 +743,8 @@ def _keep_partial(turn: _Turn, partial: Sequence[str]) -> bool:
 
 
 _GO_BACK = NO_ANSWER | {"bad_request", "auth"}
+#: Trouble that may be this one model's: a stronger one of its company may still answer.
+_ITS_OWN = {"rate_limit", "server_error"}
 
 
 def _go_back(ask: _Ask, turn: _Turn, exc: BrainError | AllBrainsFailedError) -> bool:

@@ -21,6 +21,9 @@ type Notify = Callable[[str, str], Awaitable[bool]]
 #: phone ping says "An approval is waiting" for it, and nothing more (ADR 0083).
 WAITING_TITLE = "Enzo: waiting for you"
 
+#: The title when a reply that waited for an AI is there (ADR 0139).
+LATE_TITLE = "Enzo: your answer is here"
+
 #: The titles of the reports Enzo makes on its own (set in code, never outside words). The user can
 #: set each kind to "Feed only" (ADR 0095). A reminder and ``WAITING_TITLE`` are not among them.
 BRIEF_TITLE = "Enzo: your daily brief"

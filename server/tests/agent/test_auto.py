@@ -378,3 +378,10 @@ async def test_a_model_that_stops_after_a_failed_step_leaves_the_job_to_the_next
     assert models.asked == [*[LUNA] * 3, SOL, SOL]
     assert outcome.text == "Done."
     assert "I could not." not in [m.text for m in outcome.messages]
+
+
+async def test_a_model_in_trouble_leaves_the_job_to_a_stronger_one_of_its_company() -> None:
+    models = Models([SAID], has=(LUNA, SOL), refuses=(LUNA,), error=ProviderServerError)
+    outcome, _ = await models.turn(ASK, override="gpt-luna")
+    assert outcome.stop == "final_answer"
+    assert models.asked == [*[LUNA] * 3, SOL]

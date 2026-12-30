@@ -52,6 +52,8 @@ async def store(database_url: str) -> AsyncIterator[Store]:
 def _no_wait_between_tries(monkeypatch: pytest.MonkeyPatch) -> None:
     """As many tries as in real use, without the waits (ADR 0139)."""
     monkeypatch.setattr("enzo.tries.WAITS_S", (0.0, 0.0))
+    # And an outage is over at once: the tests about one say how long it lasts.
+    monkeypatch.setattr("enzo.tries.OUTAGE_S", 0.0)
 
 
 @pytest.fixture(autouse=True)

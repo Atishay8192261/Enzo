@@ -37,6 +37,22 @@ something a second try one moment later would have done. The official SDKs, Lang
 11. **An error inside a reply that had begun** is known by its type, not by its HTTP status, which is 200: "overloaded" from
     Claude and a server error from OpenAI were read as mistakes in the request.
 
+## When no AI answers for a while
+
+12. **The turn waits, and goes on by itself.** After the quick tries and the other AI, it waits 30 seconds, then 1, 2, 5 and
+    15 minutes, 15 again and again, up to a day in all, and each time asks each AI once. A provider that names a longer
+    wait gets it. Steps that are done stay done, and words on screen stay and are gone on from. It adds no queue: the turn
+    is the one in the saved line, so a restart goes on with it (ADR 0117), Stop ends it, and what the user sends waits.
+13. **Everything that runs as a turn waits:** a message, a scheduled task (also one that runs once), a change that a watch
+    saw, a mail to Enzo, a helper. It replaces ADR 0122 #1's "nothing is retried in between". Not a script (`enzo ask`),
+    a test (`enzo eval`, `enzo verify`), or a helper that another turn waits for: they hear at once.
+14. **Only an outage is waited out.** Not a used-up plan, a refused sign-in or a bad request. Not a local AI that is off
+    either: only the user can start it, so they are told at once.
+15. **First a stronger model of the same company** (`step_up`, ADR 0140), when the trouble may be that one model's: busy, or
+    a server error. Not when the connection failed: the others are behind the same one.
+16. **It is said once** in the chat while Enzo waits. When the answer comes after 3 minutes or more of waiting, a
+    notification says so. A task or a watch has its own report.
+
 ## Consequences
 
 - A step that keeps failing takes about 5 seconds longer. One that hangs is tried a second time only within the minute.

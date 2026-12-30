@@ -19,11 +19,9 @@ from enzo.connectors.mcp import (
     refusal,
     unreachable,
 )
+from enzo.tries import outage_wait
 
 log = logging.getLogger("enzo.connectors.again")
-
-#: How long to wait before each new try; the last one repeats.
-WAITS_S: tuple[float, ...] = (30, 60, 120, 300, 900)
 
 KEEPS_TRYING = "Enzo keeps trying by itself"
 
@@ -56,7 +54,7 @@ class TryAgain:
     def later(self, name: str, *, busy: bool = False) -> None:
         tries = self._tries.get(name, 0)
         self._tries[name] = tries + 1
-        wait = WAITS_S[min(tries, len(WAITS_S) - 1)]
+        wait = outage_wait(tries)
         self.hold(name)
         self._waiting[name] = asyncio.get_running_loop().create_task(
             self._after(name, max(wait, RATE_LIMIT_PAUSE_S) if busy else wait)

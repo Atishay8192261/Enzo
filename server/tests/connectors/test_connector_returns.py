@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from enzo.connectors import again, sign_in
+from enzo.connectors import sign_in
 from enzo.gateway.custom_connectors import UserConnectors
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
@@ -91,7 +91,7 @@ async def test_a_connector_offline_when_enzo_starts_comes_back_by_itself(
     store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A laptop opened before its network is up: nobody should have to press Check."""
-    monkeypatch.setattr(again, "WAITS_S", (0.05, 0.05))
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.05, 0.05))
     there, custom = Service(), connectors(tmp_path)
     async with there.up() as url, app_with(service(store, {}), custom) as c:
         await connect(c, url)
@@ -112,7 +112,7 @@ async def test_a_connector_offline_when_enzo_starts_comes_back_by_itself(
 async def test_a_connector_that_was_refused_is_not_tried_again_by_itself(
     store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(again, "WAITS_S", (0.01,))
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.01,))
     there, custom = Service(), connectors(tmp_path)
     async with there.up() as url, app_with(service(store, {}), custom) as c:
         await connect(c, url)
@@ -132,7 +132,7 @@ async def test_a_connector_that_was_refused_is_not_tried_again_by_itself(
 async def test_a_removed_connector_is_not_tried_again(
     store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(again, "WAITS_S", (0.1,))
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.1,))
     there, custom = Service(), connectors(tmp_path)
     async with there.up() as url, app_with(service(store, {}), custom) as c:
         await connect(c, url)

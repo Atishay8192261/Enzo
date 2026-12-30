@@ -8,7 +8,6 @@ import httpx2
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-from enzo.connectors import again
 from enzo.connectors.mcp import ConnectorError
 from enzo.gateway import app as gateway
 from enzo.gateway.app import Connectors
@@ -64,7 +63,7 @@ class Accounts:
 async def test_github_out_of_reach_at_the_start(
     monkeypatch: pytest.MonkeyPatch, failure: Exception, says: str, *, comes_back: bool
 ) -> None:
-    monkeypatch.setattr(again, "WAITS_S", (0.05,))
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.05,))
     down = [failure]
 
     async def github_tools(*_args: Any, **_kwargs: Any) -> list[Any]:
