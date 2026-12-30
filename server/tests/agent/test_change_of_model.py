@@ -268,3 +268,19 @@ async def test_an_old_photo_does_not_take_the_chat_from_the_company_that_has_it(
     assert len(chat.brains["m-local"].calls) == 2
     await chat.say("and this?", kept.id)  # a photo sent now needs one that sees
     assert len(chat.brains["m-gpt"].calls) == 2
+
+
+async def test_a_picked_strength_does_not_take_it_away_for_an_old_photo_either(
+    store: Store, tmp_path: Path
+) -> None:
+    """The company that has the chat has a model of that strength; another only sees photos too."""
+    chat = Chat(store, tmp_path, gpt=[gpt("A boat.")], local=[Message.assistant(x) for x in "ab"])
+    chat.connected = {"openai", "local"}
+    kept = chat.images.keep(photo(300, 200), source="file")
+    await chat.start("gpt")
+    await chat.say("what is this?", kept.id)
+    await chat.pick("local")
+    await chat.say("only for you")
+    await chat.pick("balanced")
+    await chat.say("go on")
+    assert len(chat.brains["m-local"].calls) == 2

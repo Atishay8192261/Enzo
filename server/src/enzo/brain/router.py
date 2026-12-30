@@ -275,7 +275,7 @@ class Router:
                 sees = look(vision=True, quiet=True).primary
             except CantSeeImagesError:
                 return look(vision=False, quiet=quiet)
-            left = override is None and self._leaves(sees, look(quiet=True).primary, affinity)
+            left = self._leaves(sees, look(quiet=True).primary, affinity)
             return look(vision=not left, quiet=quiet)
         brains = self._config.brains
         if override is not None and override not in brains and override not in TIERS:
