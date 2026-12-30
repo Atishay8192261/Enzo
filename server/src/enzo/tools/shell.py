@@ -27,7 +27,8 @@ import shlex
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
@@ -630,13 +631,46 @@ async def run(command: str, folder: Path, timeout_s: float, space: Space) -> Com
     """Run ``command`` with ``sh -c`` in ``folder``, in a box that opens ``space.top`` and what the
     command names, under a keeper that stops all it started on timeout, on cancellation, and when
     Enzo dies (ADR 0118)."""
-    async with kept(space.top, own_words=space.own_words) as put_back:
+    async with _apart(space), kept(space.top, own_words=space.own_words) as put_back:
+        if space.github:  # what is on disk may have changed since it was looked at
+            await asyncio.to_thread(github.plain, command, folder, space.top)
         result = await _run(command, folder, timeout_s, space)
     if put_back.undone:
         undone = ", ".join(put_back.undone)
         words = f"Enzo put back what a command may not change: {undone}."
         result.refused = f"{result.refused} {words}" if result.refused else words
     return result
+
+
+#: Which folders commands work in now, and whether one is signed in to GitHub there.
+_working: list[tuple[Path, bool]] = []
+#: How long a command waits for one it may not run beside.
+APART_S = 20.0
+
+
+@asynccontextmanager
+async def _apart(space: Space) -> AsyncIterator[None]:
+    """A command that is signed in to GitHub never runs beside another in the same folder: that one
+    could change a repository's settings under it, after they were checked."""
+    mine = (space.top.resolve(), space.github is not None)
+
+    def beside() -> bool:
+        return any(
+            (signed or mine[1]) and (top.is_relative_to(mine[0]) or mine[0].is_relative_to(top))
+            for top, signed in _working
+        )
+
+    until = time.monotonic() + APART_S
+    while beside():
+        if time.monotonic() > until:
+            msg = "Not run: another command still works in this folder. Try again when it is done."
+            raise FileToolError(msg)
+        await asyncio.sleep(0.05)
+    _working.append(mine)
+    try:
+        yield
+    finally:
+        _working.remove(mine)
 
 
 async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
@@ -698,6 +732,8 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
     text = chunks.decode("utf-8", errors="replace")
+    if sign_in:
+        text = text.replace(sign_in[1], "[hidden]")
     kept_from = None
     if reach and code:
         kept_from = github.refusal(text) if sign_in else None

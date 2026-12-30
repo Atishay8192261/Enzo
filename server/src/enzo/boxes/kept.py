@@ -192,9 +192,15 @@ def _git_of(folder: Path) -> Path:
     if git.is_file():  # a worktree: the repository is elsewhere
         named = (_body(git) or b"").decode("utf-8", "replace").strip()
         git = (folder / named.removeprefix("gitdir:").strip()).resolve()
-        common = (_body(git / "commondir") or b"").decode("utf-8", "replace").strip()
-        git = (git / common).resolve()
-    return git
+    common = (_body(git / "commondir") or b"").decode("utf-8", "replace").strip()
+    return (git / common).resolve()
+
+
+def nested(folder: Path) -> list[Path]:
+    """The repositories inside the one at ``folder``: git looks into them too (``status``)."""
+    args = ["find", str(folder), "-mindepth", "2", "-iname", ".git", "-prune", "-print0"]
+    found = subprocess.run(args, capture_output=True, check=False).stdout  # noqa: S603
+    return [Path(os.fsdecode(name)).parent for name in found.split(b"\0") if name]
 
 
 def _put_hooks_back(

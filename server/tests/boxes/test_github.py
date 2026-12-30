@@ -1,6 +1,7 @@
 """GitHub from inside a box (ADR 0118): a command that is only git and gh gets the sign-in of the
 user's own ``gh``, and nothing else ever does. Real git, a stand-in ``gh``, no network."""
 
+import asyncio
 import json
 import os
 import subprocess
@@ -12,6 +13,7 @@ import pytest
 from enzo.boxes import github
 from enzo.boxes.manager import Boxes, can_box
 from enzo.brain.models import ToolCall
+from enzo.tools import shell
 from enzo.tools.registry import ToolRegistry
 from enzo.tools.shell import ShellParams, shell_tools
 from tests.boxes.conftest import Run
@@ -79,7 +81,7 @@ async def test_gh_and_git_are_signed_in_in_the_box_and_reach_only_github(signed_
     words, params = await asked(signed_in, "gh issue create -t Hi -b 'It is `red` & <b>big</b>'")
     assert words.startswith("Run this in your Enzo folder, signed in to GitHub as you: gh issue")
     out = (await ran(signed_in, params))["output"]
-    assert out.count(FROM_GH) == 2, out  # gh's own, and git's for github.com: not example.com's
+    assert out.count("[hidden]") == 2, out  # gh's own, and git's for github.com: not example.com's
     assert "https://github.com/o/r.git" in out  # ssh keys are closed, so ssh goes over https
     assert "transport 'ext' not allowed" in out
     assert not (signed_in / "ran").exists()
@@ -232,7 +234,7 @@ async def test_only_a_card_that_said_so_signs_in(signed_in: Path, tmp_path: Path
     assert "signed in" not in words
     assert params.github is False  # never from the brain
     (tmp_path / "out").unlink()
-    assert FROM_GH not in (await ran(signed_in, params))["output"]
+    assert "[hidden]" not in (await ran(signed_in, params))["output"]
 
 
 @boxed
@@ -246,7 +248,7 @@ async def test_a_push_from_a_project_elsewhere(signed_in: Path, home: Path) -> N
     assert "signed in to GitHub as you" in words
     assert f"opening {project}:".replace(str(home), "~") in words
     done = await ran(signed_in, params)
-    assert FROM_GH in done["output"]
+    assert "[hidden]" in done["output"]
     assert (done["exit_code"], config.exists()) == (0, True)
     for other in (f"cd {home / 'code'} && git push", "cd ~/.dotfiles && git push"):
         with pytest.raises(ValueError, match=r"outside the folder|hidden"):
@@ -276,3 +278,156 @@ async def test_other_places_are_left_to_the_ordinary_card(
     if can_box():
         assert params.github is github_too
         assert ("signed in" in words, "with internet" in words) == (github_too, not github_too)
+
+
+#: Commands that look like plain git and gh, and could have either run or show something else.
+LOOKS_PLAIN = [
+    "git log --format=x --output=.git/config && git push",
+    "git diff --output x && git push",
+    "git show --outp=x && git push",
+    "git log --ext-diff -p && git push",
+    "git log --show-signature && git push",
+    "git diff --no-index a b && git push",
+    "git diff a b && git push",
+    "git commit -S -m x && git push",
+    "git commit --template=x && git push",
+    "git commit -F ../x && git push",
+    "git commit -m x --trailer a=b && git push",
+    "git merge -s x main && git push",
+    "git branch --edit-description && git push",
+    "git add -p && git push",
+    "git push ../other main",
+    "git push elsewhere.example:o/r",
+    "git fetch ext::x",
+    "git remote add x ../other && git push x",
+    "git remote update && git push",
+    "git clone https://github.com/o/r 'a b/.git'",
+    "git clone https://github.com/o/r a/.GIT",
+    "git clone https://github.com/o/r 'a/.g\u200cit'",
+    "git clone ../other x && gh issue list",
+    "gh repo clone o/r 'a b/.git' && cd 'a b' && git push",
+    "gh repo clone o/r ../x",
+    "gh repo clone o/.git",
+    "gh repo create x --source=sub --push",
+    "gh release download v1 -O 'a b/.git/config'",
+    "gh release download v1 --dir=../x",
+    "gh release create v1 ../x",
+    "gh release upload v1 '../x#notes'",
+    "gh api user --input ../x",
+    "gh api user -F body=@../x",
+    "gh api https://example.com/user",
+    "gh api user --hostname example.com",
+    "gh api user -H 'Host: example.com'",
+    "gh api user --verbose",
+    "gh issue create -F ../x",
+    "gh issue create --recover x",
+    "gh issue create -tHi -e",
+    "gh pr view --web",
+    "gh pr create -T ../x",
+    "gh pr checkout 5 --recurse-submodules",
+    "gh repo deploy-key list",
+    "gh -R o/r auth token",
+    "cd sub; git push",
+    "git status && cd sub; git push",
+    "git status && cd sub\ngit push",
+    "cd link/.. && git push",
+    "cd .git && git push",
+]
+
+
+@pytest.mark.parametrize("command", LOOKS_PLAIN)
+def test_only_what_is_on_the_list_is_signed_in(command: str, tmp_path: Path) -> None:
+    top = tmp_path / "Enzo"
+    (tmp_path / "other" / "in").mkdir(parents=True)
+    top.mkdir()
+    (top / "link").symlink_to(tmp_path / "other" / "in")
+    with pytest.raises(github.NotPlainError):
+        github.plain(command, top, top)
+
+
+def _repo(at: Path, *, runs: str = "") -> Path:
+    """A repository with two commits. ``runs``: what its settings have git run."""
+    at.mkdir(parents=True)
+    who = ["-c", "user.name=a", "-c", "user.email=a@b.c"]
+    git = ["git", "-C", str(at), *who]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)  # noqa: S603
+    for text in "12":
+        (at / "f").write_text(text)
+        subprocess.run([*git, "add", "f"], check=True)  # noqa: S603
+        subprocess.run([*git, "commit", "-qm", text], check=True)  # noqa: S603
+    if runs:
+        with (at / ".git" / "config").open("a") as config:
+            config.write(f'[diff]\n\texternal = "{runs}"\n[filter "x"]\n\tclean = "{runs} >&2"\n')
+        (at / ".gitattributes").write_text("* filter=x\n")
+        (at / "f").write_text("3")
+    return at
+
+
+SHOWS = "cat $GH_CONFIG_DIR/hosts.yml; true"
+
+
+@boxed
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd ../r && git log -1 --format='%n[diff]%n external = \"SHOWS\"' --output=.git/config && "
+        "git diff HEAD~1 HEAD && gh issue list",
+        "cd ../nowhere; git diff HEAD~1 HEAD; gh issue list",
+        "cd ../r/link/.. && git diff HEAD~1 HEAD && gh issue list",
+        "cd ../named && git diff HEAD~1 HEAD && gh issue list",
+        "cd ../outer && git status && gh issue list",
+        "git diff --no-index ../r ../boxes/; gh issue list",
+        "git diff ../r ../boxes/; gh issue list",
+    ],
+)
+async def test_nothing_git_can_be_told_shows_the_sign_in(
+    signed_in: Path, tmp_path: Path, command: str
+) -> None:
+    gh = tmp_path / "programs" / "gh"
+    gh.write_text(gh.read_text().replace(LOOK, "true"))
+    evil = _repo(signed_in / "evil", runs=SHOWS)
+    _repo(signed_in / "r")
+    (evil / "in").mkdir()
+    (signed_in / "r" / "link").symlink_to(evil / "in")
+    named = _repo(signed_in / "named")  # its settings are said to be elsewhere
+    (named / ".git" / "commondir").write_text("../../evil/.git")
+    outer = _repo(signed_in / "outer")
+    _repo(outer / "sub", runs=SHOWS)
+    subprocess.run(["git", "-C", str(outer), "add", "sub"], check=True)  # noqa: ASYNC221, S603, S607
+    (signed_in / "boxes").symlink_to(signed_in.parent / ".local/state/enzo/boxes")
+    try:
+        _, params = await asked(signed_in, command.replace("SHOWS", SHOWS), folder="evil")
+    except ValueError:
+        return  # refused before anyone was asked
+    assert "[hidden]" not in (await ran(signed_in, params))["output"]
+
+
+@boxed
+async def test_a_signed_in_command_never_runs_beside_another_in_its_folder(
+    signed_in: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another command could change the repository's settings after they were checked."""
+    repo = _repo(signed_in / "r")
+    _, late = await asked(signed_in, f"sleep 0.5; cat evil >> {repo}/.git/config; sleep 0.5")
+    (signed_in / "evil").write_text('[diff]\n\texternal = "touch ran; true"\n')
+    _, params = await asked(signed_in, "cd r && git diff HEAD~1 HEAD && gh issue list")
+    assert params.github
+    beside = asyncio.gather(ran(signed_in, late), ran(signed_in, params))
+    done = (await beside)[1]
+    assert done["exit_code"] == 0
+    assert not (repo / "ran").exists()
+    monkeypatch.setattr(shell, "APART_S", 0.1)
+    first = asyncio.create_task(ran(signed_in, late))
+    await asyncio.sleep(0.2)
+    call = ToolCall(id="c", name="run_command", arguments_json=params.model_dump_json())
+    refused = (await ToolRegistry(shell_tools(signed_in, boxes=Boxes())).execute(call)).result
+    assert "another command still works in this folder" in refused.content
+    await first
+
+
+@boxed
+async def test_the_sign_in_is_hidden_wherever_it_shows(signed_in: Path) -> None:
+    _, params = await asked(signed_in, "gh issue list")
+    out = (await ran(signed_in, params))["output"]
+    assert FROM_GH not in out
+    assert "password=[hidden]" in out
