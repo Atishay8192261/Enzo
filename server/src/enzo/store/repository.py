@@ -35,7 +35,7 @@ from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.history import NEVER_ANSWERED, close_open_calls, open_calls
 from enzo.agent.unfinished import Card, Starting, Unfinished
 from enzo.brain.models import Message, TextPart
-from enzo.brain.router import CallRecord, companies_of, routes_as
+from enzo.brain.router import A_MODEL, CallRecord, companies_of, routes_as
 from enzo.compaction import Compaction, Summary
 from enzo.images.store import named_in
 from enzo.store.schema import (
@@ -1494,7 +1494,7 @@ async def _companies(session: AsyncSession, chat: uuid.UUID) -> list[str]:
     for company, instead_of, attempt in calls:
         (own if instead_of is None else others).append(company)
         if instead_of is not None and attempt == 1:
-            began.append(instead_of)
+            began.append(A_MODEL + instead_of)
     return list(dict.fromkeys([*own, *began, *others]))
 
 

@@ -165,8 +165,16 @@ def test_a_chat_stays_with_its_company_when_only_the_stronger_model_answered() -
     config = BrainsConfig.model_validate({"brains": {**firm, "gpt": one("gpt")}})
     router = Router(config, available=lambda _: True)
     for chat in map(str, range(20)):  # a new chat may start with either
-        plan = router.plan("streaming", affinity=routes_as(chat, "blind", "firm"))
+        plan = router.plan("streaming", affinity=routes_as(chat, "=blind", "firm"))
         assert plan.primary in firm
+
+
+def test_a_model_that_has_another_companys_name_does_not_get_its_chats() -> None:
+    both = {"gpt": one("gpt", provider="firm"), "firm": one("other"), "mac": one("mac", MAC)}
+    router = Router(BrainsConfig.model_validate({"brains": both}), available=lambda _: True)
+    for chat in map(str, range(20)):
+        for had in (["firm"], ["firm", "mac"]):  # and a local AI's chat that went there on a yes
+            assert router.plan("streaming", affinity=routes_as(chat, *had)).primary == "gpt"
 
 
 async def test_a_yes_taken_back_holds_for_a_job_that_waits(store: Store, tmp_path: Path) -> None:

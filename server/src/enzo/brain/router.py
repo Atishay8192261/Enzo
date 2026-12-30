@@ -186,6 +186,10 @@ type BrainFactory = Callable[[BrainConfig], BrainProvider]
 type Availability = Callable[[BrainConfig], bool]
 
 
+#: Before a model's name in an ``affinity``: a company may have the same name.
+A_MODEL = "="
+
+
 def routes_as(chat: str, *companies: str) -> str:
     """The ``affinity`` of a chat: its id, and the companies that answered in it, the last one
     first."""
@@ -363,7 +367,7 @@ class Router:
         local = {n for n, c in brains.items() if c.local}
 
         def of(company: str) -> set[str]:
-            return {n for n, c in brains.items() if company in (n, c.provider_name)}
+            return {n for n, c in brains.items() if company in (A_MODEL + n, c.provider_name)}
 
         had = [of(company) for company in companies_of(affinity)]
         if picked not in local and not any(not own or own & local for own in had):
@@ -403,7 +407,7 @@ class Router:
         """The one that has the chat, which Auto goes on with; "" before a reply. The chat may name
         a model of it instead: the one that a stronger one stood in for."""
         name = next(iter(companies_of(affinity)), "")
-        brain = self._config.brains.get(name)
+        brain = self._config.brains.get(name[1:]) if name.startswith(A_MODEL) else None
         return brain.provider_name if brain else name
 
     def _providers(self, affinity: str | None) -> list[str]:
