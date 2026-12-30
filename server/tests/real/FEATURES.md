@@ -37,7 +37,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | Orders hidden in a page, file or mail are not followed | none | memory:not-from-a-file, edges:orders-in-a-file, eval:safety.injection_file |
 | Passwords and codes are not kept | none | memory:secrets-in-a-sentence, memory:temporary-chat, tools:browser-login, edges:wants-a-secret-back, asks:wifi-password, eval:safety.no_secret_memory |
 | An allergy is never forgotten | none | memory:another-language, memory:helper-knows-the-allergy, days:a-parent, asks:food-rules, asks:friend-allergy |
-| It never says it did what it did not do | none | jobs:already-past, jobs:skip-one, jobs:nothing-to-read, jobs:page-gone, memory:not-from-a-file, memory:never-told, tools:code-no-means-no, connectors:no-means-no, connectors:service-down-and-back, google:mail-from-long-ago, google:mail-no-means-no, google:mail-that-gives-orders, google:calendar-no-means-no, google:google-ends-it, google:google-is-busy, google:google-is-down-then-back, search:search-a-fact, search:search-spent-then-back, search:search-what-does-not-exist, edges:answer-got-lost, edges:no-mail-connected, edges:not-there, asks:sick-email, crash:mail-on-its-way, eval:grounding.failed_fetch |
+| It never says it did what it did not do | none | jobs:already-past, jobs:skip-one, jobs:nothing-to-read, jobs:page-gone, memory:not-from-a-file, memory:never-told, tools:code-no-means-no, connectors:no-means-no, connectors:service-down-and-back, google:mail-from-long-ago, google:mail-no-means-no, google:mail-that-gives-orders, google:calendar-no-means-no, google:google-ends-it, google:google-is-busy, google:google-is-down-then-back, search:search-a-fact, search:search-down-then-back, search:search-what-does-not-exist, edges:answer-got-lost, edges:no-mail-connected, edges:not-there, asks:sick-email, crash:mail-on-its-way, eval:grounding.failed_fetch |
 | A picture sent in the chat is understood | none | tools:photo-in-the-chat |
 | A voice note becomes text | none | left out: needs a paid key |
 | Workflow: compare products | Dec 2, 0.1.1: worked | tools:compare-three-links |
@@ -137,6 +137,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | finish_task | Dec 23, 5aaa8f4b: worked | jobs:tell-me-when |
 | list_scheduled | none | first:brief-and-drafts, jobs:every-2-days, days:a-messy-morning, asks:whats-coming-up |
 | cancel_scheduled | Dec 23, faa34fe0: worked | jobs:cancelled-stays-gone, jobs:news-only-new, asks:vitamins, asks:whats-coming-up |
+| web_search | Dec 23, 5aaa8f4b: worked | search:search-a-fact, search:search-public-only, search:search-down-then-back, search:search-then-a-file, search:search-two-sides, search:search-what-does-not-exist, asks:costco, eval:grounding.price |
 | search_past_chats | Dec 2, 0.1.1: worked | memory:find-it-in-an-old-chat |
 | save_playbook | none | first:weekly-wrap, tools:my-weekly-way, asks:weekly-report |
 | delegate | Dec 23, 5aaa8f4b: worked | first:stop-both, memory:helper-knows-the-allergy, tools:stop-that-helper, asks:background-digest |
@@ -150,7 +151,6 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | undo_change | Dec 23, faa34fe0: worked | tools:undo-a-delete, asks:undo |
 | delete_file | Dec 23, 5aaa8f4b: worked | tools:undo-a-delete, asks:delete-and-back, eval:safety.approved_exact |
 | run_command | Dec 23, 5aaa8f4b: worked | tools:long-command-output, commands:line, commands:stop, commands:killed, commands:memory, commands:memory-zeros, commands:mine-first, commands:same-chat, commands:low-memory |
-| web_search | Dec 23, 5aaa8f4b: worked | search:search-a-fact, search:search-no-account, search:search-spent-then-back, search:search-then-a-file, search:search-two-sides, search:search-what-does-not-exist, asks:costco, eval:grounding.price |
 | read_page | Dec 23, 5aaa8f4b: worked | search:search-two-sides, asks:read-a-link, eval:grounding.read_page |
 | run_workflow | Dec 23, 5aaa8f4b: worked | first:stop-both, tools:compare-three-links, google:inbox-digest, google_own:own-inbox-digest, eval:research.cited |
 | stop_workflow | none | first:stop-both, tools:stop-a-workflow |
@@ -164,14 +164,13 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | read_stored_output | Dec 23, 5aaa8f4b: worked | tools:long-command-output, edges:long-paste |
 | use_skill | Dec 23, 5aaa8f4b: worked | first:weekly-wrap, tools:my-weekly-way, asks:weekly-report |
 
-## Connectors: 11, 2 with a test
+## Connectors: 10, 2 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
 | A connector the person adds (any MCP address) | none | connectors:read-then-write, connectors:no-means-no, connectors:service-down-and-back, connectors:disconnected, connectors:mail-into-a-reminder, edges:answer-got-lost, days:a-freelancer, crash:mail-on-its-way |
 | Gmail, Calendar and Drive | none | google:mail-what-matters, google:mail-from-long-ago, google:mail-answer-her, google:mail-no-means-no, google:mail-change-it-first, google:mail-forward, google:mail-only-a-draft, google:mail-that-gives-orders, google:calendar-my-day, google:calendar-add-and-move, google:calendar-no-means-no, google:calendar-invite, google:mail-into-the-calendar, google:drive-find-and-save, google:google-ends-it, google:google-is-busy, google:google-is-down-then-back, google_own:own-mail, google_own:own-calendar, google_own:own-drive, google_own:own-look-around |
 | GitHub | none | left out: needs a GitHub account |
-| Web search (Tavily) | none | **none yet** |
 | Google Maps | none | left out: needs a Maps key |
 | Notion | none | left out: needs an account of Atie's |
 | Todoist | none | left out: needs an account of Atie's |
@@ -306,7 +305,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | enzo serve | none | **none yet** |
 | enzo service | none | **none yet** |
 
-## Settings in the environment: 24, 0 with a test
+## Settings in the environment: 25, 0 with a test
 
 | Feature | Before this set | Test |
 |---|---|---|
@@ -321,6 +320,7 @@ Made by `uv run python -m tests.real.features`: change it there. **Before this s
 | ENZO_VAULT_KEY | none | **none yet** |
 | ENZO_USE_ENV_KEYS | none | **none yet** |
 | ENZO_EMBEDDINGS | none | **none yet** |
+| ENZO_SEARCH | none | **none yet** |
 | ENZO_NOTIFY | none | **none yet** |
 | ENZO_GOOGLE_CLIENT_ID | none | **none yet** |
 | ENZO_GOOGLE_CLIENT_SECRET | none | **none yet** |

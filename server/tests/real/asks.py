@@ -142,7 +142,7 @@ class Change:
     #: The stand-in's Google: "ended" (the person removed Enzo there), "busy" (too many requests),
     #: "down", or "ok" again.
     google: str = ""
-    #: Web search: "spent" (no free searches left), "ok" again.
+    #: Web search: "down" (no source answers), "ok" again.
     search: str = ""
 
 
@@ -169,11 +169,12 @@ class Ask:
     #: "own", the one the person connected for tests. ``{mark}`` in a message is this run's own
     #: word: on "own", nothing without it is ever written, and nothing goes to anybody else.
     google: str = ""
-    #: Web search: "" as the person has it; "free", with no account; "spent", with none left.
+    #: Web search: "" as the person has it; "public", without the AI account's own search;
+    #: "down", no source answers.
     search: str = ""
     #: Pages of a small site on this computer; ``{site}`` in a message is its address.
     site: Mapping[str, str] = field(default_factory=dict)
-    #: It searches the web: without an account, the free searches can run out.
+    #: It searches the web: with no way out of this computer it proves nothing.
     web: bool = False
     #: The features it is there to prove, as ``features.py`` names them ("tool:remind").
     covers: tuple[str, ...] = ()

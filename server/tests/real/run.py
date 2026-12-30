@@ -53,15 +53,15 @@ from enzo.evals.suite import EvalTask
 from enzo.gateway.app import create_app
 from enzo.paths import shown
 from enzo.redact import redact
+from enzo.search import AccountSearch, OwnSearch
+from enzo.search.sources import Ask as Topical
+from enzo.search.sources import Source
 from enzo.store.repository import Store
-from enzo.tools import web
-from enzo.tools.pinned import allow_private
 from tests.connectors.fake_google import ME
 from tests.real import google
 from tests.real.asks import EVERY_REPLY, MILD, Ask, Change, InApp, Later, Restart, Say, Wait
 from tests.real.google import StandIn
 from tests.real.seen import ZONE, Google, Must, Seen
-from tests.real.signin import SharedStore
 from tests.real.stand_in import Service, mail_service
 from tests.schedule.test_delivery import free_port
 
@@ -271,51 +271,23 @@ async def _at_google(
 
 
 @asynccontextmanager
-async def _searching(ask: Ask, accounts: Accounts) -> AsyncIterator[Callable[[str], None]]:
-    """Web search as the ask wants it, and a way to change that. "Spent" is a stand-in's word on
-    this computer: Tavily is not asked."""
+async def _searching(ask: Ask) -> AsyncIterator[Callable[[str], None]]:
+    """Web search as the ask wants it, and a way to change that."""
+    find, suits = OwnSearch._ask, AccountSearch.suits
 
-    class NoMore(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            self.send_response(429)
-            self.end_headers()
-
-        def log_message(self, format: str, *args: object) -> None:
-            """Quiet."""
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), NoMore)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    real, key = web.TAVILY_SEARCH, os.environ.pop("TAVILY_API_KEY", None) if ask.search else None
-    store = accounts()._store
-    hidden = (
-        store.without("tavily")
-        if ask.search and isinstance(store, SharedStore)
-        else contextlib.nullcontext()
-    )
-
-    find = web.search
-
-    async def here(
-        params: web.SearchParams, *, http: httpx2.AsyncClient, key: str | None
-    ) -> web.SearchResults:
-        with allow_private("127.0.0.1"):  # Enzo's own tools never go to this computer: only this
-            return await find(params, http=http, key=key)
+    async def nothing(self: OwnSearch, source: Source, ask: Topical) -> None:
+        """No source answers: what Enzo makes of that is its own code."""
 
     def now(how: str) -> None:
-        spent = how == "spent"
-        web.TAVILY_SEARCH = f"http://127.0.0.1:{server.server_port}/" if spent else real
-        web.search = here if spent else find
+        OwnSearch._ask = nothing if how == "down" else find  # type: ignore[method-assign]
+        off = how == "public"
+        AccountSearch.suits = (lambda *_: False) if off else suits  # type: ignore[method-assign]
 
+    now(ask.search)
     try:
-        with hidden:
-            now(ask.search)
-            yield now
+        yield now
     finally:
-        web.TAVILY_SEARCH, web.search = real, find
-        if key is not None:
-            os.environ["TAVILY_API_KEY"] = key
-        server.shutdown()
-        server.server_close()
+        now("")
 
 
 def picture(words: str) -> bytes:
@@ -521,7 +493,7 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
     mark = f"zt{secrets.token_hex(3)}"
     try:
         async with (
-            _searching(ask, accounts) as search,
+            _searching(ask) as search,
             _outside(ask, own, pages, posted) as (places, service, project),
             _at_google(ask, accounts, mark) as (theirs, mine),
             _enzo(ask, own, database_url, accounts, models, brain, brains_config, theirs) as parts,

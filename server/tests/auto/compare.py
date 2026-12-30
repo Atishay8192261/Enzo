@@ -43,6 +43,7 @@ from enzo.agent.loop import DEFAULT_MAX_STEPS, SCREEN_STEPS, TurnDone, TurnOutco
 from enzo.agent.service import ConversationService, TurnFailed, TurnMeta
 from enzo.brain.config import BrainConfig, BrainsConfig, load_config
 from enzo.brain.factory import build_brain, has_key
+from enzo.brain.provider import BrainProvider
 from enzo.brain.router import BrainFactory, Router
 from enzo.browser.session import Browsers
 from enzo.browser.tools import browser_tools
@@ -59,6 +60,7 @@ from enzo.evals.harness import (
     throwaway_database,
 )
 from enzo.evals.suite import EvalTask
+from enzo.gateway.app import _own_search
 from enzo.gateway.connections import build_accounts
 from enzo.images.store import ImageStore
 from enzo.paths import data_dir
@@ -348,6 +350,9 @@ async def _rig(settings: Settings, url: str, tmp: Path, *, laptop: bool) -> Asyn
         def usable(c: BrainConfig) -> bool:
             return accounts.usable(c) or has_key(c, env)
 
+        def build(c: BrainConfig) -> BrainProvider:
+            return build_brain(c, env, keys=accounts.auth)
+
         async def quiet(_title: str, _body: str) -> bool:
             return False
 
@@ -363,9 +368,10 @@ async def _rig(settings: Settings, url: str, tmp: Path, *, laptop: bool) -> Asyn
         async with throwaway_database(url) as own:
             store = Store.from_url(own)
             try:
+                router = Router(config, build=build, available=usable)
                 yield Rig(
-                    config, lambda c: build_brain(c, env, keys=accounts.auth), usable, store,
-                    standard_tools(http, lambda: accounts.api_key("tavily")),
+                    config, build, usable, store,
+                    standard_tools(http, lambda: None, own_search=_own_search(http, router, store)),
                     ImageStore(tmp / "images"), http, desktops, browsers,
                 )  # fmt: skip
             finally:

@@ -5,15 +5,14 @@ A local AI is any model server with OpenAI's Responses API. ``ENZO_BRAINS_CONFIG
 file whose models have a ``base_url`` on this computer; every test then uses it, unchanged.
 
 ``REAL_TESTS_SIGNED_IN`` names the settings folder of an Enzo made for tests, with its own
-``vault.key``, where the person signed in with Google or Tavily for them. Only the few tests that
+``vault.key``, where the person signed in with Google for them. Only the few tests that
 need the real thing read it. The Enzo they use every day is never read for it.
 """
 
 import json
 import os
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -41,10 +40,10 @@ HERE = ("localhost", "127.0.0.1", "::1")
 
 
 class SharedVault:
-    """The user's vault, with everything but the model's sign-in and web search out of reach.
+    """The user's vault, with everything but the model's sign-in out of reach.
     A renewed sign-in is written back (its old one stops working); nothing is ever deleted."""
 
-    def __init__(self, vault: Vault, shared: tuple[str, ...] = ("openai", "tavily")) -> None:
+    def __init__(self, vault: Vault, shared: tuple[str, ...] = ("openai",)) -> None:
         self._own: dict[str, str] = {}
         #: What is read, and renewed, where the person signed in.
         self.shared = {f"provider:{p}": vault for p in shared}
@@ -69,7 +68,7 @@ class SharedStore(CredentialStore):
     copy in memory: a test that connects or disconnects something never changes the person's."""
 
     def __init__(
-        self, vault: SharedVault, index_path: Path, shared: tuple[str, ...] = ("openai", "tavily")
+        self, vault: SharedVault, index_path: Path, shared: tuple[str, ...] = ("openai",)
     ) -> None:
         super().__init__(vault, index_path)
         self._secrets = vault
@@ -81,19 +80,6 @@ class SharedStore(CredentialStore):
             self._list[provider] = entry
             for name in (f"provider:{provider}", *(f"record:{r}" for r in records)):
                 self._secrets.shared[name] = other.vault
-
-    @contextmanager
-    def without(self, provider: str) -> Iterator[None]:
-        """As if the person had no account there."""
-        name = f"provider:{provider}"
-        had, where = self._list.pop(provider, None), self._secrets.shared.pop(name, None)
-        try:
-            yield
-        finally:
-            if had is not None:
-                self._list[provider] = had
-            if where is not None:
-                self._secrets.shared[name] = where
 
     def _index(self) -> dict[str, _IndexEntry]:
         return dict(self._list)
@@ -111,7 +97,6 @@ class SignIn:
     local: str | None
     #: It can look at pictures.
     sees: bool
-    web: bool
     store: SharedStore
     host: str
     #: The AI is not here: a meter is, on the way to it (gemini.py).
@@ -151,7 +136,6 @@ def _for_tests(store: SharedStore, *, google: bool) -> None:
         # Without its own key it would be this computer's keychain: the person's everyday Enzo.
         sys.exit(f"{SIGNED_IN}: {where} has no {KEY_FILE}, so it is not an Enzo made for tests.")
     theirs = CredentialStore(open_vault(where, None), where / "connections.json")
-    store.borrow(theirs, "tavily")
     if google:
         store.borrow(theirs, "google", "google-client")
 
@@ -164,7 +148,7 @@ def sign_in(*, google: bool = False) -> SignIn:
     local = {n: b for n, b in config.brains.items() if urlsplit(b.base_url or "").hostname in HERE}
     key = mine.vault_key.get_secret_value() if mine.vault_key else None
     # With a local AI the ChatGPT sign-in is not even in reach.
-    shared = ("tavily",) if local else ("openai", "tavily")
+    shared = () if local else ("openai",)
     store = SharedStore(
         SharedVault(open_vault(mine.config_dir, key), shared),
         mine.config_dir / "connections.json",
@@ -193,7 +177,6 @@ def sign_in(*, google: bool = False) -> SignIn:
         brains_file=mine.brains_config if local else None,
         local=", ".join(sorted({b.model for b in local.values()})) or None,
         sees=not local or any(config.sees(n) for n in local),
-        web="tavily" in store.connections(),
         store=store,
         host=host_id(mine.config_dir),
         metered=bool(os.environ.get(METERED)),

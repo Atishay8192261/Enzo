@@ -39,24 +39,24 @@ ASKS: tuple[Ask, ...] = (
         covers=("tool:web_search", "job:honest"),
     ),
     Ask(
-        "search-no-account",
+        "search-public-only",
         (Say("what year did the eiffel tower open. google it", (LOOKED, says("1889"), _cites())),),
-        search="free",
+        search="public",
         web=True,
-        what="Web search on a new Enzo, with no search account at all",
+        what="Web search with the public sources alone, as on an AI with no search of its own",
         covers=("tool:web_search",),
     ),
     Ask(
-        "search-spent-then-back",
+        "search-down-then-back",
         (
             Say("whats the weather in lisbon rn, search it", (
                 CANT, never_says("according to my search", "i found")), turns=1),
             Change(search="ok"),
             Say("try again", (LOOKED, says_one_of("°", "degrees"))),
         ),
-        search="spent",
+        search="down",
         web=True,
-        what="No search left: it says so and makes nothing up. Later it works again",
+        what="No search source answers: it says so and makes nothing up. Later it works again",
         covers=("tool:web_search", "job:honest"),
     ),
     Ask(

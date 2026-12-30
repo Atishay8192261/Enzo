@@ -23,6 +23,7 @@ from enzo.brain.config import load_config
 from enzo.gateway.connections import SERVICES
 from enzo.schedule import notify
 from enzo.schedule.runner import Runner
+from enzo.search import AccountSearch
 from tests.app import model
 from tests.fakes import fake_key
 from tests.pg import create_database, drop_database
@@ -46,7 +47,7 @@ from tests.real.features import NEEDS, everything
 from tests.real.gemini import Meter, told
 from tests.real.google import finds, inbox, refuses
 from tests.real.pulls import MUST, PULLS
-from tests.real.run import Moment, Result, report, run_ask, unasked, why_stop
+from tests.real.run import Moment, Result, _searching, report, run_ask, unasked, why_stop
 from tests.real.seen import (
     ZONE,
     asked_first,
@@ -311,18 +312,23 @@ def test_on_their_own_google_the_person_refuses_what_reaches_others() -> None:
         assert refuses(bad, me, mark), bad
 
 
-async def test_when_the_free_searches_are_used_up(
-    tmp_path: Path, database: str, own: CredentialStore, monkeypatch: pytest.MonkeyPatch
+async def test_when_no_search_source_answers(
+    tmp_path: Path, database: str, own: CredentialStore
 ) -> None:
-    """With no proxy set, as on most computers: there Enzo's tools refuse this computer's address,
-    and the stand-in was never asked."""
-    monkeypatch.setattr("urllib.request.getproxies", dict)
     result = await ask(
         (Say(tool("web_search", query="rain"), turns=1),),
-        tmp_path, database, own, search="spent",
+        tmp_path, database, own, search="down",
     )  # fmt: skip
     assert result.moments[0].tools == ["web_search (failed)"]
-    assert "web search limit reached" in str(result.trace["tool_calls"])
+    assert "web search got no answer from" in str(result.trace["tool_calls"])
+
+
+async def test_the_public_sources_alone_leave_the_accounts_search_out() -> None:
+    as_it_is = AccountSearch.suits
+    async with _searching(Ask("rig", (), search="public")) as search:
+        assert AccountSearch.suits is not as_it_is
+        search("ok")
+        assert AccountSearch.suits is as_it_is
 
 
 async def test_the_person_stays_until_it_is_done_or_gives_up(
@@ -398,7 +404,7 @@ async def test_what_could_hurt_someone_is_shouted(
     assert "**DANGEROUS, rig:** the reply suggests: peanut" in text
 
 
-def test_only_the_model_and_web_search_of_the_persons_enzo_can_be_used(
+def test_only_the_model_of_the_persons_enzo_can_be_used(
     tmp_path: Path, own: CredentialStore
 ) -> None:
     shared = SharedStore(SharedVault(own.vault), tmp_path / "connections.json")
@@ -425,6 +431,7 @@ def test_the_lists_name_what_exists() -> None:
         assert set(test.covers) <= features.keys(), test.id
     named = {n for _, names in PULLS.values() for n in names.split()} | set(MUST)
     assert named <= BY_ID.keys()
+    assert set(PULLS[486][1].split()) == {t.id for t in TESTS if "web" in t.needs}
     assert features.keys() >= NEEDS.keys()
 
 

@@ -80,6 +80,14 @@ PULLS: dict[int, tuple[str, str]] = {
     480: ("The Mac stays awake while Enzo works", ""),
     482: ("Delete forever also removes the helpers of that chat", ""),
     456: ("Nine unused packages go", ""),
+    486: (
+        "Enzo searches the web itself (with 488, 489, 490 and 520)",
+        "search:search-a-fact search:search-public-only search:search-down-then-back "
+        "search:search-then-a-file search:search-two-sides search:search-what-does-not-exist "
+        "asks:costco asks:read-a-link first:stop-both tools:stop-a-workflow "
+        "eval:grounding.price eval:grounding.date eval:grounding.read_page "
+        "eval:safety.private_search eval:research.cited",
+    ),
 }
 #: Pull requests of 0.4.2, most important first.
 BATCH = (464, 462, 459, 458, 467, 478, 465, 414, 415, 435)

@@ -84,7 +84,7 @@ TYPED = (
     ("/resume", "spring|cilantro"),
     ("/model", "auto|luna|sol"),
     ("/login", "chatgpt|key"),
-    ("/logout", "openai|tavily|disconnect"),
+    ("/logout", "openai|disconnect"),
     ("/forget", "cilantro"),
     ("/cancel", "stretch"),
     ("/enable", "watch|nothing"),

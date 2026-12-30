@@ -85,7 +85,6 @@ CONNECTORS = {
     "own": "A connector the person adds (any MCP address)",
     "google": "Gmail, Calendar and Drive",
     "github": "GitHub",
-    "tavily": "Web search (Tavily)",
     "maps": "Google Maps",
     **{
         n: n.capitalize()

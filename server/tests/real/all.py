@@ -40,12 +40,16 @@ from typing import Any
 import httpx2
 
 from enzo import bundled_db, logs
+from enzo.brain.config import BrainConfig
 from enzo.brain.factory import build_brain
+from enzo.brain.provider import BrainProvider
+from enzo.brain.router import Router
 from enzo.evals.checks import norm
 from enzo.evals.harness import run_suite, standard_tools
 from enzo.evals.suite import SUITE
 from enzo.paths import data_dir, shown
 from enzo.redact import redact
+from enzo.search import AccountSearch, OwnSearch, public_sources
 from tests.real import run
 from tests.real.areas import EVERY_ASK, MISSING
 from tests.real.asks import Later, Say, Wait
@@ -234,16 +238,13 @@ BY_ID = {t.id: t for t in TESTS}
 # ---------- one test, in its own process ----------
 
 
-def saved_from(test: Test, result: Result, *, no_search: bool = False) -> dict[str, Any]:
+def saved_from(test: Test, result: Result) -> dict[str, Any]:
     moments = result.moments
     calls = [
         {"tool": c["tool"], "status": c["status"], "arguments": c["arguments_json"],
          "result": str(c["result"])[:2000]}
         for c in result.trace.get("tool_calls", [])
     ]  # fmt: skip
-    if not no_search and any("search limit reached" in c["result"] for c in calls):
-        # The free searches of this computer ran out: that is not about this test.
-        result.broke = result.broke or "web search has reached its limit for now"
     return {
         "status": result.status,
         "first_try": result.first_try,
@@ -312,7 +313,7 @@ async def one(test: Test, into: Path, model: str, *, scripted: bool) -> None:
                 brain=None if model == AUTO else model,
                 brains_config=signed.brains_file,
             )
-            saved = saved_from(test, result, no_search=bool(ask.search == "spent"))
+            saved = saved_from(test, result)
             _write(into / "trace.json", result.trace)
             (into / "report.md").write_text(
                 report([result], scripted=scripted, started=started), encoding="utf-8"
@@ -328,12 +329,19 @@ async def _eval(
 ) -> dict[str, Any]:
     accounts = signed.accounts(http)
     model = _named_model(model)
+
+    def build(c: BrainConfig) -> BrainProvider:
+        return build_brain(c, None, keys=accounts.auth)
+
+    # As in a chat: the AI account's own search, then the public sources.
+    account = AccountSearch(Router(signed.config, build=build, available=accounts.usable))
+    own = OwnSearch(http, [account, *public_sources()])
     ran = await run_suite(
         [model],
         config=signed.config,
-        build=lambda c: build_brain(c, None, keys=accounts.auth),
+        build=build,
         database_url=url,
-        tools=standard_tools(http, lambda: accounts.api_key("tavily")),
+        tools=standard_tools(http, lambda: None, own_search=own),
         tasks=[t for t in SUITE if t.id == test.name],
         online=True,
     )
