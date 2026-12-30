@@ -63,7 +63,8 @@ sometimes never comes from Chrome; it is given up after 1 second.
 - Chrome's own screencast (`Page.startScreencast`): it is no smoother here (see the table), its frames are older than the
   moment they arrive, so the place of a secret field read then may not be its place in the frame, and it needs a stream
   to every window and a rule for frames nobody reads.
-- A field that comes and goes again within the one picture (about 50 ms) is not seen by the reads before and after it.
+- A field that comes and goes again within the one picture (about 50 ms) is not seen by the reads before and after it: on
+  a page made to do this every 20 to 150 ms, 2 of 170 pictures showed one.
 - A field whose name, label and hints say nothing, once the site's own "show" button turned it into plain text: Enzo
   cannot tell what it is (as in `browser_screenshot`).
 - A preview of desktop control (ADR 0035): screenshots of the user's whole screen carry more than a site the user
