@@ -404,9 +404,8 @@ async def test_the_card_lists_what_it_opens_and_a_changed_link_stops_it(home: Pa
     events = [e async for e in run_turn(_router(brain), registry, [Message.user("read it")])]
     (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
     assert asked.request.summary == (
-        "Run this in your Enzo folder, with internet access: cat ~/out/diary.txt\n"
-        "It can also open: ~/Documents/diary.txt\n"
-        "With the internet, it could send out files from your Enzo folder."
+        "Run this in your Enzo folder, with internet (it could send files out), "
+        "opening ~/Documents/diary.txt: cat ~/out/diary.txt"
     )
     link.unlink()
     link.symlink_to(home / ".config")
@@ -432,9 +431,8 @@ async def test_a_hidden_file_has_its_own_card_and_a_key_has_none(home: Path) -> 
     _, events = await _asks(home, **read, hidden=["~/.new-tool/settings.json"])
     (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
     assert asked.request.summary == (
-        "Run this in your Enzo folder: cat ~/.new-tool/settings.json\n"
-        "It can also read: ~/.new-tool/settings.json. That is hidden, because programs keep their "
-        "settings there, and sometimes passwords or keys."
+        "Run this in your Enzo folder, reading ~/.new-tool/settings.json (hidden files can hold "
+        "passwords or keys): cat ~/.new-tool/settings.json"
     )
     assert asked.request.session is None  # asked every time
 
@@ -465,8 +463,8 @@ async def test_running_outside_the_sandbox_is_the_last_way_out(run: Run, home: P
     _, events = await _asks(home, **outside, why_outside="It needs your SSH key")
     (asked,) = [e for e in events if isinstance(e, ApprovalNeeded)]
     assert asked.request.summary == (
-        "Run this in your Enzo folder, outside the sandbox, so it can reach everything on your "
-        "computer: cat $HOME/.s*/id_test\nWhy: It needs your SSH key"
+        "Run this in your Enzo folder, outside the sandbox (it can reach your whole computer): "
+        "cat $HOME/.s*/id_test\nWhy: It needs your SSH key"
     )
     assert asked.request.session is None  # asked every time
 
@@ -497,4 +495,4 @@ def test_doctor_says_how_commands_are_boxed(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(cli, "can_box", lambda: False)
     mark, line = cli._check_boxes()
     assert mark == cli.NOTE
-    assert "everything on it" in line
+    assert "can reach all of it" in line

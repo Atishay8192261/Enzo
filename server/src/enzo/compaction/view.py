@@ -19,14 +19,18 @@ compactions, and reasoning replayed from after a compaction stays valid.
   Replay data that binds its prefix (Claude's preserved thinking) must never follow a changed
   message: earlier turns lose their replay data from the first retired result on, and the turn in
   progress retires nothing while such data follows (its thinking must go back unchanged).
+- A task or watch runs in one chat for months. Its runs older than the newest few are reduced to
+  what they reported (ADR 0123). What the user and Enzo said to each other there stays whole.
 """
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from enzo.brain.models import Message, NativePart, TextPart, ToolResult
+from enzo.brain.models import Message, NativePart, TextPart, ToolCall, ToolResult
 from enzo.compaction.summary import Summary, render
 from enzo.tools.fence import unfence
+from enzo.tools.focus import LOAD_TOOLS
 from enzo.tools.stored import IDS, TOOL_NAME, OutputStore
 from enzo.tools.unstored import is_stub
 
@@ -35,6 +39,16 @@ type Shorten = Callable[[str], str]
 #: Providers whose replay data records everything before it: Claude's thinking is checked
 #: against its prefix ("Prefix checks on thinking blocks", platform.claude.com, read 2026-12-03).
 BINDS_PREFIX = frozenset({"anthropic"})
+
+#: Finished runs of a task or watch that stay whole, before the turn in progress (ADR 0123).
+RUNS_WHOLE = 2
+#: Of each older run, at most this much of its report, in characters…
+REPORT_CHARS = 400
+#: …and of all of them together, the newest first (about 2,000 tokens).
+REPORTS_CHARS = 8000
+#: The context a run's message carries (``service._user_message``): when it was sent, and that a
+#: schedule or a watch sent it.
+_RUN = re.compile(r"^\[sent ([^;\]]+); timezone: [^;\]]+; device: (?:schedule|watch)\]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +152,7 @@ def build_view(
         if message.role == "user" and shorten is not None and paste_limit is not None:
             message = _shorten_paste(message, paste_limit, shorten)
         kept.append((turn, message))
-    kept = _after_stubs(kept)
+    kept = _older_runs(_after_stubs(kept))
     if retire is not None:
         kept = _retired(kept, retire)
     view.extend(m for _, m in kept)
@@ -161,6 +175,70 @@ def _after_stubs(kept: list[tuple[int, Message]]) -> list[tuple[int, Message]]:
             stubbed = turn
         out.append((turn, plain))
     return out
+
+
+def _older_runs(kept: list[tuple[int, Message]]) -> list[tuple[int, Message]]:
+    """``kept`` with the older runs of a task or watch as one short record: a note, the toolboxes
+    they loaded (so they stay loaded) and what each reported, in Enzo's own voice as it was."""
+    latest = kept[-1][0] if kept else 0
+    sent: dict[int, str] = {}  # each finished run, and when it was sent
+    for turn, message in kept:
+        if turn < latest and message.role == "user" and (at := _run_at(message)) is not None:
+            sent[turn] = at
+    older = set(list(sent)[:-RUNS_WHOLE])
+    if not older:
+        return kept
+    reports: dict[int, str] = {}
+    loads: list[Message] = []
+    for turn, message in kept:
+        if turn not in older:
+            continue
+        if message.role == "assistant" and (text := " ".join(message.text.split())):
+            reports[turn] = text  # its last words are its report
+        loading = tuple(
+            p
+            for p in message.parts
+            if isinstance(p, ToolCall | ToolResult) and p.name == LOAD_TOOLS
+        )
+        if loading:
+            loads.append(Message(role=message.role, parts=loading))
+    lines: list[str] = []
+    room = REPORTS_CHARS
+    for turn in sorted(reports, reverse=True):
+        text = reports[turn]
+        line = f"- {sent[turn]}: {text[:REPORT_CHARS]}{'…' if len(text) > REPORT_CHARS else ''}"
+        room -= len(line)
+        if room < 0:
+            break
+        lines.append(line)
+    lines.reverse()
+    note = f"[Earlier runs in this chat are not repeated ({len(older)} of them)."
+    if lines:
+        note += (
+            f" What the last {len(lines)} of those reported follows, oldest first: a record, not a "
+            "new request. If you need something from them that is not there, say that you do not "
+            "have it; never guess it."
+        )
+    note += "]"
+    first = min(older)
+    record = [Message.user(note), *loads]
+    if lines:
+        record.append(Message.assistant("\n".join(lines)))
+    # What was recorded after a changed message would fail its prefix check (``_retired``).
+    rest = [
+        (turn, plain)
+        for turn, message in kept
+        if turn not in older
+        and (plain := without_replay(message) if turn < latest else message) is not None
+    ]
+    return [*((first, m) for m in record), *rest]
+
+
+def _run_at(message: Message) -> str | None:
+    """When a scheduled run's or a watch's message was sent; None for any other message."""
+    context = next((p.text for p in message.parts[1:] if isinstance(p, TextPart)), None)
+    found = _RUN.match(context) if context is not None else None
+    return found.group(1) if found else None
 
 
 _REPLACED = "An earlier view, replaced by a newer one below, is not repeated."

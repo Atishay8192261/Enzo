@@ -27,14 +27,16 @@ import shlex
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
+from textwrap import shorten
 from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
-from enzo.boxes import github, keeper
+from enzo.boxes import github, keeper, needs
 from enzo.boxes.kept import kept
 from enzo.boxes.limits import took_too_much
 from enzo.boxes.manager import Boxes, Space, can_box, settle, shuts_off_this_computer
@@ -201,8 +203,7 @@ def shell_tools(
         pins = await asyncio.to_thread(file_pins, params.command, folder)
         last_way_out(params)
         refuse_hidden(params, folder, root, private)
-        signed = await signs_in(params, folder, root)
-        params = params.model_copy(update={"github": signed})
+        params = params.model_copy(update=await needed(params, folder, root))
         opens = opened(params, folder)
         return Prepared(
             params.model_copy(update={"files": pins, "opens": opens}),
@@ -393,12 +394,12 @@ def command_rule(asked: Asked, folder: Path) -> SessionRule | AlwaysAsks:
         return AlwaysAsks("reads hidden files")
     if why := risk(text):
         return AlwaysAsks(why)
-    first = text.splitlines()[0][:120] if text else ""
+    first = shorten(text, 60, placeholder=" …")  # the card has just shown all of it
     pins = "".join(f"\n{p}:{_digest(p)}" for p in _named_files(text, folder))
     network = _network(asked)
     return SessionRule(
         key=f"command\n{folder}\n{text}{pins}" + (f"\n{network}" if network else ""),
-        words=f"{first} in {shown(folder)}{network}",
+        words=f"{first} in {shown(folder)}{network.replace(_SENDS, '')}",
     )
 
 
@@ -415,6 +416,24 @@ def check_opens(opens: list[str] | None, asked: Asked, folder: Path) -> None:
             "command was not run. Ask again if it should run."
         )
         raise FileToolError(msg)
+
+
+async def needed(asked: Asked, folder: Path, top: Path) -> dict[str, bool]:
+    """What the command plainly needs beyond what was asked for, so the first card says it. Refuses,
+    before the user is asked, one that no sandbox can run."""
+    if asked.outside_sandbox or not can_box():
+        return {"github": False}
+    if program := needs.never_boxed(asked.command):
+        _may_leave(asked.command)
+        msg = f"{program} does not work in the sandbox. Ask again with outside_sandbox: true."
+        raise FileToolError(msg)
+    if await signs_in(asked, folder, top):
+        return {"github": True, "internet": False}
+    return {
+        "github": False,
+        "internet": asked.internet or needs.internet(asked.command),
+        "this_computer": asked.this_computer or needs.this_computer(asked.command),
+    }
 
 
 async def signs_in(asked: Asked, folder: Path, top: Path) -> bool:
@@ -485,33 +504,28 @@ def how_it_ended(result: CommandResult) -> str | None:
 def card_words(
     where: str, asked: Asked, folder: Path, top: Path, private: Sequence[Path] = ()
 ) -> str:
-    """The approval card for one command: where it runs, what it may reach beyond that, and the
-    exact text."""
+    """The approval card for one command: where it runs, what it may reach beyond that, and then the
+    exact text, last, so that nothing in it can pass for Enzo's words."""
     if asked.outside_sandbox:
         why = f"\nWhy: {plain_words(asked.why_outside, 200)}" if asked.why_outside else ""
-        return (
-            f"Run this in {where}, outside the sandbox, so it can reach everything on your "
-            f"computer: {asked.command}{why}"
-        )
-    network = _network(asked)
+        return f"Run this in {where}, outside the sandbox ({_ALL}): {asked.command}{why}"
     if not can_box():
-        return (
-            f"Run this in {where}{network} (no sandbox on this computer, so it can reach "
-            f"everything on it): {asked.command}"
-        )
-    lines = [f"Run this in {where}{network}: {asked.command}"]
+        return f"Run this in {where} (no sandbox here: {_ALL}): {asked.command}"
     reach = reach_of(asked.command, folder, top=top, private=private, hidden=_hidden_paths(asked))
+    more = _network(asked)
     if reach.named:
-        lines.append(f"It can also open: {', '.join(shown(p) for p in reach.named)}")
+        more += f", opening {_listed(reach.named)}"
     if reach.hidden:
-        hidden = ", ".join(shown(p) for p in reach.hidden)
-        lines.append(
-            f"It can also read: {hidden}. That is hidden, because programs keep their settings "
-            "there, and sometimes passwords or keys."
-        )
-    if "internet" in network:
-        lines.append(f"With the internet, it could send out files from {where}.")
-    return "\n".join(lines)
+        more += f", reading {_listed(reach.hidden)} (hidden files can hold passwords or keys)"
+    return f"Run this in {where}{more}: {asked.command}"
+
+
+_ALL = "it can reach your whole computer"
+_SENDS = " (it could send files out)"
+
+
+def _listed(paths: Sequence[Path]) -> str:
+    return ", ".join(plain_words(shown(p), 1_000) for p in paths)
 
 
 def _network(asked: Asked) -> str:
@@ -519,10 +533,10 @@ def _network(asked: Asked) -> str:
     if asked.github:
         return ", signed in to GitHub as you"
     local = asked.this_computer or (asked.internet and not shuts_off_this_computer())
-    internet = asked.internet or (asked.this_computer and not MAC)
-    has = ["internet access"] if internet else []
-    has += ["access to programs on this computer"] if local else []
-    return f", with {' and '.join(has)}" if has else ""
+    if not (asked.internet or (asked.this_computer and not MAC)):
+        return ", with access to programs on this computer" if local else ""
+    also = " and programs on this computer" if local else ""
+    return f", with internet{_SENDS}{also}"
 
 
 #: Commands that failed in the sandbox though neither a path nor the internet would help, per
@@ -625,13 +639,46 @@ async def run(command: str, folder: Path, timeout_s: float, space: Space) -> Com
     """Run ``command`` with ``sh -c`` in ``folder``, in a box that opens ``space.top`` and what the
     command names, under a keeper that stops all it started on timeout, on cancellation, and when
     Enzo dies (ADR 0118)."""
-    async with kept(space.top, own_words=space.own_words) as put_back:
+    async with _apart(space), kept(space.top, own_words=space.own_words) as put_back:
+        if space.github:  # what is on disk may have changed since it was looked at
+            await asyncio.to_thread(github.plain, command, folder, space.top)
         result = await _run(command, folder, timeout_s, space)
     if put_back.undone:
         undone = ", ".join(put_back.undone)
         words = f"Enzo put back what a command may not change: {undone}."
         result.refused = f"{result.refused} {words}" if result.refused else words
     return result
+
+
+#: Which folders commands work in now, and whether one is signed in to GitHub there.
+_working: list[tuple[Path, bool]] = []
+#: How long a command waits for one it may not run beside.
+APART_S = 20.0
+
+
+@asynccontextmanager
+async def _apart(space: Space) -> AsyncIterator[None]:
+    """A command that is signed in to GitHub never runs beside another in the same folder: that one
+    could change a repository's settings under it, after they were checked."""
+    mine = (space.top.resolve(), space.github is not None)
+
+    def beside() -> bool:
+        return any(
+            (signed or mine[1]) and (top.is_relative_to(mine[0]) or mine[0].is_relative_to(top))
+            for top, signed in _working
+        )
+
+    until = time.monotonic() + APART_S
+    while beside():
+        if time.monotonic() > until:
+            msg = "Not run: another command still works in this folder. Try again when it is done."
+            raise FileToolError(msg)
+        await asyncio.sleep(0.05)
+    _working.append(mine)
+    try:
+        yield
+    finally:
+        _working.remove(mine)
 
 
 async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> CommandResult:
@@ -696,6 +743,8 @@ async def _run(command: str, folder: Path, timeout_s: float, space: Space) -> Co
     if code is not None and code < 0:  # the keeper was killed: said as a shell says it
         code = 128 - code
     text = chunks.decode("utf-8", errors="replace")
+    if sign_in:
+        text = text.replace(sign_in[1], "[hidden]")
     kept_from = None
     if reach and code:
         kept_from = github.refusal(text) if sign_in else None

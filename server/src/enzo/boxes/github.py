@@ -13,47 +13,18 @@ sign-in and never show it, so nothing in the box can take it.
 """
 
 import json
+import os
 import re
 import shlex
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from enzo.boxes.kept import remotes, runs_something
+from enzo.boxes import allowed
+from enzo.boxes.kept import nested, remotes, runs_something
 from enzo.boxes.reach import Refusal, is_hidden
 
-#: What gh is used for here. Left out: what shows or changes the sign-in (auth), sets what gh runs
-#: (alias, config, extension), or holds keys (secret, ssh-key).
-_GH = frozenset(
-    {"api", "issue", "label", "pr", "release", "repo", "run", "search", "status", "workflow"}
-)
-#: What git is used for here, and the flags of each that make git run or copy something else.
-_GIT: dict[str, tuple[str, ...]] = {
-    "add": (),
-    "branch": (),
-    "checkout": ("--recurse-submodules",),
-    "clone": (
-        "--config",
-        "--recurse-submodules",
-        "--recursive",
-        "--separate-git-dir",
-        "--template",
-        "--upload-pack",
-    ),
-    "commit": (),
-    "diff": (),
-    "fetch": ("--recurse-submodules", "--upload-pack"),
-    "log": (),
-    "ls-remote": ("--exec", "--upload-pack"),
-    "merge": (),
-    "pull": ("--recurse-submodules", "--upload-pack"),
-    "push": ("--exec", "--receive-pack", "--recurse-submodules"),
-    "remote": (),
-    "rev-parse": (),
-    "show": (),
-    "status": (),
-    "switch": ("--recurse-submodules",),
-}
+#: What git does with GitHub; the rest stays on this computer.
 _REACHES = frozenset({"clone", "fetch", "ls-remote", "pull", "push", "remote"})
 #: What means something to ``sh`` outside quotes, besides ``&&`` and ``;``.
 _SHELL = frozenset("$`|&<>(){}*?[]!\\")
@@ -109,52 +80,106 @@ def plain(command: str, folder: Path, top: Path) -> Plain | None:
     """None when ``command`` is only git and gh but reaches nobody. Raises ``NotPlainError`` for
     anything else."""
     here, top = folder.resolve(), top.resolve()
-    reaches = downloaded = False
-    for i, words in enumerate(_parts(command)):
-        if any(re.search(r"(^|/)\.git(/|$)", w, re.IGNORECASE) for w in words if " " not in w):
-            msg = "it names the inside of a repository (.git), not only its folder"
-            raise NotPlainError(msg)
+    reaches = downloaded = moved = False
+    repos: set[Path] = set()
+    for i, (words, goes_on) in enumerate(_parts(command)):
         if downloaded:  # what arrived could be a repository with settings of a stranger's
             msg = "it goes on after a download"
             raise NotPlainError(msg)
+        if moved and not goes_on:  # a cd that failed would leave the rest somewhere else
+            msg = "after a cd it goes on without &&"
+            raise NotPlainError(msg)
         program, *rest = words
         if program == "cd" and len(rest) == 1 and rest[0][:1] != "-":
-            here = (here / rest[0]).resolve()
+            here = _cd(here, rest[0])
             if i == 0 and not here.is_relative_to(top) and not is_hidden(here):
                 top = _repository(here) or top
             _inside(here, top)
+            moved = i > 0 or not os.access(here, os.X_OK)
             continue
-        at = here
-        if program == "git":
-            if len(rest) > 1 and rest[0] == "-C":
-                at = (here / rest[1]).resolve()
-                _inside(at, top)
-                rest = rest[2:]
-            _check_git(rest)
-            if rest[0] in _REACHES:
-                reaches = True
-                _check_where(rest, _repository(at))
-        elif program == "gh":
-            _check_gh(rest)
-            downloaded = "download" in rest[1:2]
-            reaches = True
-        else:
+        if program not in {"git", "gh"}:
             msg = f"it also runs {program}"
             raise NotPlainError(msg)
-        if (repo := _repository(at)) and (what := runs_something(repo)):
+        at = here
+        if program == "git" and len(rest) > 1 and rest[0] == "-C":
+            at = (here / rest[1]).resolve()
+            _inside(at, top)
+            rest = rest[2:]
+        repo = _repository(at)
+        asks = _asks(program, rest)
+        _check_files(program, asks, at, repo, top)
+        if program == "gh" or asks.name in _REACHES:
+            reaches = True
+            if program == "git":
+                _check_where(asks.words, repo)
+        downloaded = program == "gh" and asks.name.endswith(" download")
+        repos |= {repo} if repo else set()
+    for one in {n for repo in repos for n in (repo, *nested(repo))}:
+        if what := runs_something(one):
             msg = f"this repository has git run programs of its own ({what})"
             raise NotPlainError(msg, rewrite=False)
     return Plain(top) if reaches else None
+
+
+def _asks(program: str, rest: list[str]) -> allowed.Asks:
+    try:
+        return allowed.gh(rest) if program == "gh" else allowed.git(rest)
+    except allowed.NotAllowedError as why:
+        raise NotPlainError(str(why)) from why
 
 
 def inside(folder: Path, top: Path) -> bool:
     return folder.resolve().is_relative_to(top)
 
 
+def _cd(here: Path, to: str) -> Path:
+    """Where ``cd`` goes. The shell takes ``link/..`` for the folder that ``link`` is in, the
+    system for the one above what it leads to: only where both agree."""
+    there = (here / to).resolve()
+    if Path(os.path.normpath(here / to)).resolve() != there:
+        msg = f"cd {to} goes back over a link"
+        raise NotPlainError(msg)
+    if _git_in(to):
+        raise NotPlainError(_IN_GIT)
+    return there
+
+
 def _inside(folder: Path, top: Path) -> None:
     if not inside(folder, top):
         msg = f"it goes to {folder}, which is outside the folder it works in"
         raise NotPlainError(msg)
+
+
+_IN_GIT = "it names the inside of a repository (.git), not only its folder"
+
+
+def _git_in(path: str) -> bool:
+    """``.git`` in ``path``, also as a Mac's disk takes it: any case, unseen letters left out."""
+    parts = (p for p in path.split("/") if p.casefold() != "git")
+    return any(re.sub(r"\W", "", p).casefold() == "git" for p in parts)
+
+
+def _check_files(program: str, asks: allowed.Asks, at: Path, repo: Path | None, top: Path) -> None:
+    """What a command names stays in the folder it works in, and out of ``.git``: git shows any
+    file it is given two of, and gh sends one, the sign-in's own too."""
+    within, words = top, asks.words
+    if asks.name in {"clone", "repo clone"}:
+        words = words[1:]
+    elif asks.name in {"release create", "release upload"}:
+        words = tuple(word.partition("#")[0] for word in words)  # tents.zip#The tents
+    elif program == "gh" or asks.name in _REACHES:
+        words = ()
+    else:
+        within = repo or top
+        if asks.name == "diff" and repo is None and at.exists():
+            msg = "git diff is not in a repository there"
+            raise NotPlainError(msg)
+    for name in (*asks.reads, *asks.writes, *words):
+        if _git_in(name):
+            raise NotPlainError(_IN_GIT)
+        if not inside(at / name, within):
+            msg = f"it names {name}, which is outside the folder it works in"
+            raise NotPlainError(msg)
 
 
 def _repository(at: Path) -> Path | None:
@@ -168,41 +193,17 @@ def _repository(at: Path) -> Path | None:
     return None
 
 
-def _check_git(rest: list[str]) -> None:
-    if not rest or rest[0] not in _GIT:
-        msg = f"git {rest[0] if rest else ''} is not one of: {', '.join(sorted(_GIT))}"
-        raise NotPlainError(msg)
-    for word in rest[1:]:
-        flag = word.partition("=")[0]
-        # git takes the start of a long flag for all of it (--conf).
-        shut = flag[:2] == "--" and len(flag) > 2
-        if shut and any(long.startswith(flag) for long in _GIT[rest[0]]):
-            msg = f"{word} makes git run or copy something else"
-            raise NotPlainError(msg)
-        if rest[0] == "clone" and re.match(r"-[a-z]*[cu]", word):
-            msg = f"{word} makes git run or set something else"
-            raise NotPlainError(msg)
-
-
-def _check_where(rest: list[str], repo: Path | None) -> None:
-    named = [w for w in rest if _ADDRESS.match(w)] or (remotes(repo) if repo else [])
+def _check_where(words: tuple[str, ...], repo: Path | None) -> None:
+    named = [w for w in words if _ADDRESS.match(w)] or (remotes(repo) if repo else [])
     if any(not _GITHUB.match(where) for where in named):
         msg = "it goes somewhere else than GitHub"
         raise ElsewhereError(msg, rewrite=False)
 
 
-def _check_gh(rest: list[str]) -> None:
-    if not rest or rest[0] not in _GH:
-        msg = f"gh {rest[0] if rest else ''} is not one of: {', '.join(sorted(_GH))}"
-        raise NotPlainError(msg)
-    if "--" in rest or any("--recurse-submodules".startswith(w) for w in rest if w[:5] == "--rec"):
-        msg = "it hands flags on to git (after --)"
-        raise NotPlainError(msg)
-
-
-def _parts(command: str) -> Iterator[list[str]]:
-    """The programs in ``command`` with their words, as ``sh`` takes them."""
-    words: list[str] = []
+def _parts(command: str) -> Iterator[tuple[list[str], bool]]:
+    """The programs in ``command`` with their words, as ``sh`` takes them, and whether each runs
+    only when the one before it worked (``&&``)."""
+    goes_on, words = False, list[str]()
     word: str | None = None
     at = 0
     while at < len(command):
@@ -220,12 +221,12 @@ def _parts(command: str) -> Iterator[list[str]]:
             words.append(word)
             word = None
         if parted and words:
-            yield words
-            words = []
+            yield words, goes_on
+            goes_on, words = c == "&", []
     if word is not None:
         words.append(word)
     if words:
-        yield words
+        yield words, goes_on
 
 
 def _piece(command: str, at: int, *, first: bool) -> tuple[str, int]:
@@ -328,6 +329,7 @@ def settings(program: str, folder: Path, path: str, top: Path) -> dict[str, str]
         "GH_BROWSER": "false",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CEILING_DIRECTORIES": str(Path.home().resolve()),
         "GIT_CONFIG_COUNT": str(len(config)),
     }
     for i, (key, value) in enumerate(config):

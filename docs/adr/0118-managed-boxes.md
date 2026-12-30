@@ -50,7 +50,9 @@ kept in memory; active work is never reaped; every ending has a name; a command 
   entries and the home folder are skipped), and paths the approved command names.
 - **Changes:** the Enzo folder (or the project), a temporary folder of its own (caches too) deleted with it, and paths the
   command names.
-- **The card lists** each place opened beyond the folder ("It can also open: ~/Documents/a.pdf") and says "with internet access".
+- **The card says in one line** what is opened beyond the folder ("opening ~/Documents/a.pdf", "with internet (it could send files out)"),
+  before the command, so nothing in the command's text can pass for Enzo's words. What a command plainly needs (a download, a local server)
+  is on its first card (`enzo.boxes.needs`), so one job costs one yes.
   The yes covers where those paths lead now: a link changed before the run stops it.
 - **Hidden files are closed, also when named** (a name that starts with a dot, and `~/Library` on a Mac), at any depth of a folder that
   the command names: programs keep keys there, and what runs later by itself (shell start files, git hooks, LaunchAgents). No list of
@@ -73,10 +75,12 @@ kept in memory; active work is never reaped; every ending has a name; a command 
 - **GitHub, signed in (2026-12-30):** a command that is only `git` and `gh`, joined with `&&` or `;`, runs in its box with the
   sign-in of the user's own `gh` (ADR 0132), and its card says "signed in to GitHub as you" (`enzo.boxes.github`).
   - **How it gets in:** after the yes, Enzo asks `gh` for its sign-in and writes it to a file in the command's own folder, which is
-    closed to every other command and deleted with the box. It is never in the settings, where another program could read it.
-  - **Who can use it:** only those two programs. Enzo reads the text the way `sh` does and refuses anything the shell works out (`$( )`,
-    pipes, `*`), any other program, and what makes the two run something else (`-c`, `gh alias`, `gh extension`) or show the
-    sign-in (`gh auth`). A repository with hooks, filters, submodules or other settings that run something gets none.
+    closed to every other command and deleted with the box, also when Enzo is killed. It is never in the settings, where another program
+    could read it, and "[hidden]" stands for it in what a command prints. Killed together with its keeper, Enzo deletes it at its next start.
+  - **Who can use it:** only those two programs, with the commands and flags on a list (`enzo.boxes.allowed`); anything else is refused.
+    Enzo reads the text the way `sh` does and refuses anything the shell works out (`$( )`, pipes, `*`). What a command names stays in
+    its folder and out of `.git`. A repository with hooks, filters, submodules or other settings that run something gets none, nor does one
+    with such a repository inside it. Looked at again as it starts, and no other command runs in that folder meanwhile.
   - **Where it goes:** both are told a proxy that is not there for every address but GitHub's, and git takes https only. A
     repository somewhere else keeps the ordinary card.
   - **When it cannot be:** the answer says why and how to write it, and the same command may ask to run outside its box.
@@ -85,8 +89,8 @@ kept in memory; active work is never reaped; every ending has a name; a command 
   this user has something there; Python's `multiprocessing` needs it. Enzo's own database keeps its shared memory in its own folder.
 - **Something was refused:** the result says what ("The sandbox kept the command from ~/Music/a.mp3") and the way on. Wider
   access is a new card that names it. When neither a path nor the internet helps (Docker, Homebrew, opening an app, a key), the
-  command can ask to run **outside the sandbox**, on a card that says it can reach everything on the computer, and why. That is the last
-  way out, in code: it is refused until the same command failed inside for a reason a narrower ask cannot fix. It asks every time;
+  command can ask to run **outside the sandbox**, on a card that says it can reach the whole computer, and why. That is the last
+  way out, in code: it is refused until the same command failed inside for a reason a narrower ask cannot fix, or names a program no box can run. It asks every time;
   "for this session" is not offered. Enzo never does it by itself.
 - **No box, no command:** if the box cannot be made, or its folder cannot be written, nothing runs. Where a computer cannot
   box at all, the card says so before the yes.
