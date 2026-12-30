@@ -37,8 +37,7 @@ async def test_no_way_to_ask_claims_nothing_and_asks_once() -> None:
     assert tries == 1
 
 
-async def test_only_a_success_is_a_yes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
+async def test_only_a_success_is_a_yes() -> None:
     for status, expected in [
         (204, Revocation("confirmed")),
         (302, Revocation("not_confirmed", "refused")),  # a redirect is not a yes

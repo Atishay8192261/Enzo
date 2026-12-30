@@ -293,10 +293,7 @@ async def test_google_unreachable_erases_nothing(tmp_path: Path) -> None:
     assert "google" in store.connections()
 
 
-async def test_sign_out_revokes_at_google(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr("enzo.accounts.revoke.BACKOFF_S", (0.0, 0.0))
+async def test_sign_out_revokes_at_google(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger="enzo.accounts")
     fake = FakeGoogle()
     store = file_store(tmp_path)

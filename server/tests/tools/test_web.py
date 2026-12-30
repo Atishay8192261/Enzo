@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 import json
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx2
@@ -305,3 +305,38 @@ async def test_a_page_is_parsed_off_the_event_loop(monkeypatch: pytest.MonkeyPat
 
     assert await _loop_answers_while(reading) >= 10
     assert pages[0].title == "Rain in Paris"
+
+
+async def test_a_page_in_trouble_is_read_again_by_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def cut() -> AsyncIterator[bytes]:
+        yield b"<html>"
+        msg = "gone"
+        raise httpx2.ReadError(msg)
+
+    answers = [
+        httpx2.Response(503, text="Back soon"),
+        httpx2.Response(200, headers={"content-type": "text/html"}, content=cut()),
+        page(ARTICLE)(httpx2.Request("GET", "https://example.com/a")),
+    ]
+    async with client(lambda _: answers.pop(0)) as http:
+        registry = ToolRegistry(w.web_tools(tavily_key=lambda: None, http=http))
+        call = ToolCall(id="c1", name="read_page", arguments_json='{"url":"https://example.com/a"}')
+        outcome = await registry.execute(call)
+    assert outcome.status == "ok"
+    assert answers == []
+
+
+@pytest.mark.parametrize("status", [404, 403, 429])
+async def test_a_page_that_says_no_is_asked_once(status: int) -> None:
+    asked = []
+
+    def no(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request.url)
+        return httpx2.Response(status)
+
+    async with client(no) as http:
+        registry = ToolRegistry(w.web_tools(tavily_key=lambda: None, http=http))
+        call = ToolCall(id="c1", name="read_page", arguments_json='{"url":"https://example.com/a"}')
+        outcome = await registry.execute(call)
+    assert outcome.status == "failed"
+    assert len(asked) == 1

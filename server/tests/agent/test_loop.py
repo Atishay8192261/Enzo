@@ -3,7 +3,10 @@ import json
 import time
 from typing import Any
 
+import pytest
+
 from enzo.agent.approvals import approval_request
+from enzo.agent.history import open_calls
 from enzo.agent.loop import (
     AgentEvent,
     ApprovalNeeded,
@@ -27,7 +30,8 @@ from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
-from enzo.tools import ToolRegistry
+from enzo.tools import ToolRegistry, tool
+from enzo.tools.registry import Prepared
 from tests.agent import tools as t
 from tests.agent.tools import Args
 
@@ -311,3 +315,39 @@ async def test_an_interrupted_turn_resumes_without_asking_again() -> None:
     assert t.ran == [("step", "pending")]
     assert out.stop == "final_answer"
     assert len(brain.calls) == 1  # the earlier plan was not re-requested
+
+
+async def test_stop_ends_a_wait_between_two_tries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("enzo.tries.WAITS_S", (30.0, 30.0))
+    stop, tried = asyncio.Event(), []
+
+    @tool(name="look", description="Looks.", reads=True)
+    async def look(_: Args) -> t.Out:
+        tried.append(1)
+        asyncio.get_running_loop().call_soon(stop.set)
+        raise TimeoutError
+
+    brain = ScriptedBrain([calls(call("look", "x")), Message.assistant("never")])
+    async with asyncio.timeout(5):
+        _, out = await run(brain, ToolRegistry([look]), stop=stop)
+    assert out.stop == "cancelled"
+    assert tried == [1]
+
+
+async def test_stop_ends_the_look_up_before_a_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("enzo.tries.WAITS_S", (30.0, 30.0))
+    stop = asyncio.Event()
+
+    async def looks_up(_: Args) -> Prepared[Args]:
+        asyncio.get_running_loop().call_soon(stop.set)
+        raise TimeoutError
+
+    @tool(name="send", description="Sends.", requires_approval=True, prepare=looks_up)
+    async def send(_: Args) -> t.Out:
+        raise AssertionError
+
+    brain = ScriptedBrain([calls(call("send", "x")), Message.assistant("never")])
+    async with asyncio.timeout(5):
+        _, out = await run(brain, ToolRegistry([send]), stop=stop)
+    assert out.stop == "cancelled"
+    assert not open_calls(out.messages)

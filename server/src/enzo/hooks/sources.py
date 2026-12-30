@@ -28,7 +28,7 @@ from cssselect import GenericTranslator, SelectorError
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from enzo.browser.sites import SiteError, site_of, split_site
-from enzo.connectors.mcp import ConnectorError, McpResult, Stop, passes
+from enzo.connectors.mcp import ConnectorError, McpResult, Stop
 from enzo.hooks.rules import Reading, contains, normalize
 from enzo.schedule.recurrence import zone
 from enzo.tools.registry import JsonArgs, Tool, plain_words
@@ -228,8 +228,7 @@ class Sources:
             if exc.status == 429:
                 msg = f"{approved} answered “too many requests” (HTTP 429)"
                 raise PollError(msg, stop="rate_limited") from exc
-            down = exc.unreached or (exc.status is not None and passes(exc.status))
-            raise PollError(str(exc), temporary=down) from exc
+            raise PollError(str(exc), temporary=exc.temporary) from exc
         if target.selector:
             if got.kind == "text/plain":
                 msg = f"{page_name(got.url)} is plain text: give words on the line instead"
