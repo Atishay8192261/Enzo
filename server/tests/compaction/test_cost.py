@@ -176,19 +176,19 @@ SCENARIOS = {
 #: Tokens in, summed over every brain call: (before, after), first measured on 2026-12-03 (#92) and
 #: measured again on 2026-12-17: the tools added since (memory, people, vault, quiet, cards that ask
 #: after outside content) grew every prompt by about 4%, while the cut stayed the same.
-#: And on 2026-12-29, on a Mac: at most once, accounts not connected and the facts that always come
-#: added about 3%.
+#: And on 2026-12-30: at most once, accounts not connected and the facts that always come added
+#: about 3%. Until then the length of the test's own folder counted too: it failed only on a Mac.
 #: After must stay at or under these; before is checked to show the comparison still measures.
 #: Claude's desktop task saves least: its thinking binds every earlier view within a turn, so
 #: views go only once the turn ends. Server-side context editing was measured and is not used: with
 #: prompt caching it costs more than it saves (ADR 0024 #15).
 PINNED = {
-    ("compare 3 pages", "openai"): (132_197, 107_525),
-    ("desktop, 10 steps", "openai"): (479_682, 260_952),
-    ("10-message chat", "openai"): (282_242, 215_243),
-    ("compare 3 pages", "claude"): (137_261, 110_901),
-    ("desktop, 10 steps", "claude"): (516_818, 441_916),
-    ("10-message chat", "claude"): (301_648, 222_838),
+    ("compare 3 pages", "openai"): (131_087, 106_415),
+    ("desktop, 10 steps", "openai"): (477_092, 258_362),
+    ("10-message chat", "openai"): (279_467, 212_468),
+    ("compare 3 pages", "claude"): (136_151, 109_791),
+    ("desktop, 10 steps", "claude"): (514_228, 439_326),
+    ("10-message chat", "claude"): (298_873, 220_063),
 }
 
 
@@ -203,9 +203,15 @@ async def real_app(database_url: str, tmp_path: Path):  # type: ignore[no-untype
         yield app
 
 
-async def test_old_tool_results_are_not_paid_for_again(database_url: str, tmp_path: Path) -> None:
-    async with real_app(database_url, tmp_path) as app:
+async def measure(database_url: str, home: Path) -> dict[tuple[str, str], tuple[int, int]]:
+    """Tokens in, (before, after), for each chat and provider. ``home`` holds their folder."""
+    measured: dict[tuple[str, str], tuple[int, int]] = {}
+    async with real_app(database_url, home) as app:
         service = app.state.service
+        # The prompt names the folder several times: one path everywhere, or a Mac counts more.
+        system, developer = (
+            t.replace(str(home), "/Users/you") for t in (service._system, service._developer)
+        )
         registry: ToolRegistry = service.registry
 
         server, _ = fake_github()
@@ -213,12 +219,11 @@ async def test_old_tool_results_are_not_paid_for_again(database_url: str, tmp_pa
         for t in await hub.tools():
             registry.register(t)
         store = OutputStore(
-            tmp_path / "stored",
+            home / "stored",
             tool_inline_chars=20_000,
             paste_inline_chars=100_000,
             excerpt_chars=4_000,
         )
-        measured: dict[tuple[str, str], tuple[int, int]] = {}
         for name, play in SCENARIOS.items():
             for who in ("openai", "claude"):
                 totals = []
@@ -229,21 +234,26 @@ async def test_old_tool_results_are_not_paid_for_again(database_url: str, tmp_pa
                         store=None if old else store,
                         tools=registry.all(),
                     )
-                    chat = Chat(
-                        service._system,
-                        service._developer,
-                        registry,
-                        window,
-                        claude=who == "claude",
-                    )
+                    chat = Chat(system, developer, registry, window, claude=who == "claude")
                     play(chat, old)
                     totals.append(chat.total)
                 measured[name, who] = (totals[0], totals[1])
-        print("\nTokens in, every brain call summed (OpenAI count):")
-        for (name, who), (before, after) in measured.items():
-            cut = 100 * (before - after) // before
-            print(f"  {name:<20} {who:<7} before {before:>9,}  after {after:>9,}  -{cut}%")
-        for key, (before, after) in measured.items():
-            pinned_before, pinned_after = PINNED[key]
-            assert after <= pinned_after * 1.05, (key, measured[key])
-            assert before >= pinned_before * 0.95, (key, measured[key])
+    return measured
+
+
+async def test_old_tool_results_are_not_paid_for_again(database_url: str, tmp_path: Path) -> None:
+    measured = await measure(database_url, tmp_path)
+    print("\nTokens in, every brain call summed (OpenAI count):")
+    for (name, who), (before, after) in measured.items():
+        cut = 100 * (before - after) // before
+        print(f"  {name:<20} {who:<7} before {before:>9,}  after {after:>9,}  -{cut}%")
+    for key, (before, after) in measured.items():
+        pinned_before, pinned_after = PINNED[key]
+        assert after <= pinned_after * 1.05, (key, measured[key])
+        assert before >= pinned_before * 0.95, (key, measured[key])
+
+
+async def test_the_count_is_the_same_on_every_computer(database_url: str, tmp_path: Path) -> None:
+    """The prompt names the user's folder, and a Mac's temporary folders have far longer paths."""
+    short, long = tmp_path / "a", tmp_path / "a-mac-has-longer-paths" / ("x" * 60)
+    assert await measure(database_url, short) == await measure(database_url, long)
