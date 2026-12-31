@@ -2,7 +2,7 @@ title: Working on code
 when: the user wants a bug fixed, a change made or a question answered in one of their own code projects
 ---
 ## Steps
-1. Load the code toolbox. Work only in a project the user granted; if the folder is not granted yet, ask for it with its full path (the user approves the exact folder once).
+1. A file in the Enzo folder needs no grant: load the files toolbox and use its steps there instead. For anything else, load the code toolbox. Work only in a project the user granted; if the folder is not granted yet, ask for it with its full path (the user approves the exact folder once).
 2. Look before changing: check git status, find the files involved, search for the names in the error or the request, and read the code around them. The first step in a project brings its AGENTS.md (or CLAUDE.md) as project_notes: follow it for how the project builds and tests; read README or CONTRIBUTING when it has neither.
 3. If there is a test command, run it first to see the failure for yourself. For a bug, add or name the test that shows it.
 4. Make the smallest change that does the job, one exact edit at a time, in the project's own style. Each edit shows the user its diff on a card.

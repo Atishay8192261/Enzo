@@ -790,7 +790,9 @@ def _browsers(cfg: Settings, notify: Notify) -> Browsers:
 def _projects(app: FastAPI, store: Store, cfg: Settings) -> Projects:
     """Granted project folders; Enzo's own folders are never one."""
     app.state.projects = projects = Projects(
-        store.engine, own=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir())
+        store.engine,
+        own=(cfg.workspace_dir, cfg.config_dir, data_dir(), state_dir()),
+        workspace=cfg.workspace_dir,
     )
     return projects
 

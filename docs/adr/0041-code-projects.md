@@ -22,7 +22,8 @@ asks for `*.env` by default), and a folder boundary (OpenCode `external_director
    by the user's own `/projects add <folder>` (typing it is the yes) or by the brain's
    `grant_project`, whose card names the exact real folder (links resolved). Never granted: the home
    folder or anything holding it, `~/Library`, a hidden folder or one inside it, system folders, and
-   Enzo's own folders (workspace, config, data, state) in either direction. Names compare ignoring
+   Enzo's own folders (workspace, config, data, state) in either direction (for the workspace the
+   refusal says it needs no grant and names the files toolbox). Names compare ignoring
    case (macOS). Listed and revoked by `/projects` (`GET/POST/DELETE /projects`) and the brain.
 2. **The guard** (`inside`). Every path is resolved and must stay in the project: `..`, `~`,
    absolute paths elsewhere and links that lead out are refused; `.git` is refused in any case (its
