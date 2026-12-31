@@ -1,4 +1,4 @@
-import type { ContextUse, GatewayClient, Spend, Spending, Usage } from "@enzo/sdk";
+import type { ContextUse, DailyLimit, GatewayClient, Spend, Spending, Usage } from "@enzo/sdk";
 import type { ChatItem } from "./chat.ts";
 import { dollarWords } from "./present.ts";
 
@@ -118,7 +118,23 @@ export function contextLines(c: ContextUse): string[] {
 }
 
 /** What Enzo spent across every chat (`GET /usage`). */
-export type SpendingClient = Pick<GatewayClient, "spending">;
+export type SpendingClient = Pick<GatewayClient, "spending"> &
+  Partial<Pick<GatewayClient, "dailyLimit" | "setDailyLimit">>;
+
+/** The daily limit in words, the same in both apps (ADR 0125). */
+export function dailyLimitWords(l: DailyLimit): string {
+  if (l.daily_usd === null) return "No daily limit. Enzo spends without asking.";
+  const more = (l.today_usd ?? 0) > l.daily_usd ? `, $${l.today_usd?.toFixed(2)} today` : "";
+  return `Daily limit: $${l.daily_usd.toFixed(2)}${more}. Then Enzo pauses and asks you. A ChatGPT sign-in has no price per call, so it doesn't count.`;
+}
+
+/** What the user typed as a limit: dollars from 0 to 1000, null for "off". */
+export function typedLimit(text: string): number | null | undefined {
+  const typed = text.trim().toLowerCase().replace(/^\$/, "");
+  if (typed === "off") return null;
+  const dollars = Number(typed);
+  return typed && Number.isFinite(dollars) && dollars >= 0 && dollars <= 1000 ? dollars : undefined;
+}
 
 /** A chat in the spending view, by name: a deleted or temporary chat is never named. The
  * deleted ones come as one row, and so do the temporary ones. How many chats were deleted is
