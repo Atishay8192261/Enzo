@@ -95,13 +95,13 @@ class TaskParams(_Params):
         le=200,
         description="For a repeat: stop after this many runs. A repeat needs times or until.",
     )
+    #: No default: left out, a watch would report "not there yet" on every run.
     stop_when: str | None = Field(
-        default=None,
         max_length=200,
         description=(
             "For a watch ('tell me when…'): when the task is done, e.g. 'a table for two is "
             "free on Friday'. Runs before that stay quiet; the run that finds it reports. "
-            "Leave it out for a task that asks or tells them something every time."
+            "null for a task that asks or tells them something every time."
         ),
     )
     goal: int | None = _GOAL

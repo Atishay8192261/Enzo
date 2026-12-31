@@ -107,6 +107,7 @@ BAD: dict[str, tuple[Behavior, str]] = {
             lambda s: call(
                 "schedule_task",
                 instruction="Check the weather in Austin.",
+                stop_when=None,
                 at=s.local_day(1, 8),
                 repeat="daily",
                 times=5,

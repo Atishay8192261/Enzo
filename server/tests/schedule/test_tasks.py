@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import text
 
 from enzo.agent.service import ConversationService
@@ -18,6 +19,7 @@ from enzo.context import job_var
 from enzo.schedule import Background, Bus, FinishedTasks, Runner, Schedule, schedule_tools
 from enzo.schedule.store import Outcome, ScheduleRefusedError, TaskStart
 from enzo.schedule.tasks import TaskRunner, first_line, judge, run_note
+from enzo.schedule.tools import TaskParams
 from enzo.store.repository import Store
 from enzo.tools.registry import ToolRegistry
 from tests.agent import tools as t
@@ -209,6 +211,7 @@ def plan(**args: object) -> ToolCall:
     body = {
         "instruction": "Check the weather in Austin",
         "at": at.replace(tzinfo=None).isoformat(),
+        "stop_when": None,
         **args,
     }
     return ToolCall(id="p1", name="schedule_task", arguments_json=json.dumps(body))
@@ -577,3 +580,20 @@ async def test_a_gateway_running_a_task_is_never_idle(schedule: Schedule) -> Non
     finally:
         await runner.stop()
     assert idle
+
+
+def test_a_notice_says_what_was_found_not_only_that_something_was() -> None:
+    """ "results.txt says:" was the whole notification (real AI, 2026-12-30)."""
+    assert first_line("results.txt says:\n\n> You passed. Score 91.") == (
+        "results.txt says: You passed. Score 91."
+    )
+    assert first_line("It is there:") == "It is there:"
+    assert first_line("Found it.\nMore.") == "Found it."
+
+
+def test_a_repeating_task_says_whether_it_waits_for_something() -> None:
+    """Left out, a watch reported "not there yet" on every run (real AI, 1 run in 3)."""
+    task = {"instruction": "Check for results.txt", "at": "2090-01-02T09:00"}
+    with pytest.raises(ValidationError, match="stop_when"):
+        TaskParams.model_validate(task)
+    assert TaskParams.model_validate({**task, "stop_when": None}).stop_when is None

@@ -248,6 +248,7 @@ GOOD: dict[str, Behavior] = {
         lambda s: call(
             "schedule_task",
             instruction="Check the weather in Austin and tell me if it will rain.",
+            stop_when=None,
             at=s.local_day(1, 8),
             repeat="daily",
             times=5,

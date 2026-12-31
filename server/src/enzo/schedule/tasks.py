@@ -214,10 +214,14 @@ def report_words(job: Job, end: TaskEnd, summary: str, *, outage: bool = False) 
 
 
 def first_line(text: str) -> str:
-    """The report's first meaningful line, short: what the notification and notice show."""
+    """The report's first meaningful line, short: what the notification and notice show. One that
+    only opens the next ("results.txt says:") takes that along."""
+    opening = ""
     for raw in text.splitlines():
         # Plain words for a notification: no list or heading marks, no Markdown emphasis.
         line = _MARKS.sub("", _LEAD.sub("", raw)).strip()
-        if line:
-            return plain_words(line, SUMMARY_CHARS)
-    return ""
+        if line and line.endswith(":") and not opening:
+            opening = line
+        elif line:
+            return plain_words(f"{opening} {line}".strip(), SUMMARY_CHARS)
+    return plain_words(opening, SUMMARY_CHARS)
