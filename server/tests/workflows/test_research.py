@@ -10,7 +10,9 @@ import httpx2
 import pytest
 from markdown_it import MarkdownIt
 
+from enzo.agent.prompt import OPENED
 from enzo.brain import Message
+from enzo.brain.models import TextPart
 from enzo.library import Library
 from enzo.store.repository import Store
 from enzo.tools import web as w
@@ -553,6 +555,11 @@ async def test_a_stop_before_the_report_gives_the_finished_notes_marked_partial(
     assert notice.result == result
     note = await f.flows.note(chat) or ""
     assert "(partial)" in note
+    # Its sources can be opened from the chat: the run read them, so that needs no card (ADR 0104).
+    assert note.endswith(f"\n{OPENED}{MAKER}")
+    asked = Message(role="user", parts=(TextPart(text="Open it."), TextPart(text=note)))
+    assert not f.rig.service.registry.new_address(MAKER, [asked])
+    assert f.rig.service.registry.new_address(f"{MAKER}?d=1", [asked])
 
 
 async def test_a_run_whose_questions_all_failed_has_no_report(store: Store, tmp_path: Path) -> None:

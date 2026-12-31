@@ -125,6 +125,11 @@ DRIVE_NEEDS: Mapping[str, Needs] = {
     "create_file": (_any(DRIVE_FILE),),
 }
 
+#: What changes something always asks, whatever Google marks it as.
+GMAIL_WRITES = frozenset({"send_message", "reply", "forward", "create_draft"})
+CALENDAR_WRITES = frozenset({"create_event", "update_event", "delete_event", "respond_to_event"})
+DRIVE_WRITES = frozenset({"create_file"})
+
 #: Not offered: what the approval card cannot show as it will go out.
 GMAIL_DROP: Mapping[str, frozenset[str]] = {
     "send_message": frozenset({"attachments", "htmlBody", "draftId", "replyToMessageId"}),
@@ -315,6 +320,7 @@ def gmail_server(me: str | None, granted: frozenset[str]) -> McpServer:
         name="gmail",
         label="Gmail",
         allow=allowed(GMAIL_NEEDS, granted),
+        writes=GMAIL_WRITES,
         prepare={
             "send_message": _send,
             "create_draft": _draft,
@@ -494,6 +500,7 @@ def calendar_server(granted: frozenset[str]) -> McpServer:
         name="calendar",
         label="Google Calendar",
         allow=allowed(CALENDAR_NEEDS, granted),
+        writes=CALENDAR_WRITES,
         prepare={
             "create_event": _create_card,
             "update_event": _update_card,
@@ -570,6 +577,7 @@ def drive_server(granted: frozenset[str]) -> McpServer:
         name="drive",
         label="Google Drive",
         allow=allowed(DRIVE_NEEDS, granted),
+        writes=DRIVE_WRITES,
         prepare={"create_file": _new_file},
         summaries={"create_file": _new_file_summary},
         activities={

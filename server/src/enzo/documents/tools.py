@@ -55,6 +55,8 @@ class ReadDocumentParams(_Params):
 
 class DocumentOut(BaseModel):
     location: str
+    #: Enzo made or changed it: its words may be Enzo's own (ADR 0104).
+    made_by_enzo: bool = False
     title: str | None
     pages: int | None
     text: str
@@ -170,6 +172,7 @@ def document_tools(
         )
         return DocumentOut(
             location=shown(real),
+            made_by_enzo=files.enzo_wrote(real),
             title=doc.title,
             pages=doc.pages,
             text=doc.text[: p.max_chars],

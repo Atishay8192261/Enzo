@@ -14,7 +14,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from enzo.workflows.research import address, page_of, read_as
+from enzo.tools.web import page_in
+from enzo.workflows.research import address, read_as
 
 # ---------- what a task left behind ----------
 
@@ -400,7 +401,7 @@ class CitesPagesRead:
             for c in seen.calls
             if c.tool == "read_page" and c.status == "ok" and c.arguments
             # As the report's own check counts them: the address asked for, and where it landed.
-            for url in (c.arguments.get("url"), page_of(c.result).get("url"))
+            for url in (c.arguments.get("url"), page_in(c.result).get("url"))
             if isinstance(url, str) and url
             for form in read_as(url)
         }
