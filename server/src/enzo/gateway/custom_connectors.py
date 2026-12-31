@@ -143,6 +143,7 @@ class UserConnectors:
             server_of(spec, reads, pin=pin),
             client_factory(spec, key, cwd=self._cwd, auth=auth),
             secrets=auth.secrets if auth else [key] if key else [],
+            changed=lambda: self._again.now(spec.name),
         )
 
     def _sign_in_of(self, spec: ServerSpec) -> Provider:
