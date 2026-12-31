@@ -41,7 +41,35 @@ Three ways text Enzo reads could act for its writer without a card:
    for doubled ones. Models tidy a search result's `http://peps.python.org//pep-0602` that way, and in both live
    research runs a step then stopped on a card nobody had reason to expect (`research.cited` timed out). Only that
    one fully tidied form passes; a mix still asks, so an address carries at most one bit.
-5. **A helper inherits the mark.** A helper started from a chat marked remote gets a fenced line in its brief saying
+   An address is known only when someone else wrote it (2026-12-29). A result that repeats what Enzo wrote in a call, or
+   that shows what Enzo made or said itself (a document, an earlier chat, a helper's report), does not count. Exactly the
+   address a step opened does: it was known then, or the user said yes. What follows a `#` counts, because a page's
+   scripts can read it. A helper's brief and a workflow's inputs name their addresses too, so one Enzo made up asks before the work
+   is handed on; what a helper types counts as asked for only from the user's own request.
+   Known too, so a card adds nothing (2026-12-29): the address of a search's hit, even when Enzo searched for the site
+   by name; a link on a page whose own address did not carry it, for a page knows only what was sent to it; an address
+   the user wrote without `https://`; and a page a helper or a workflow run really read, listed by Enzo's code after the
+   report ("Pages this work opened"), because the site already got that address. Not known: what an earlier workflow step
+   gave back, and the rest of a report or a run's result.
+   Every check compares whole addresses in one exact form (2026-12-30, `enzo.tools.addresses`): the one the computer
+   sends. Only what never reaches a site is evened out (the site name's case, a default port, a name in its own script);
+   everything else must match to the letter, never a part of an address. The same form is used on what Enzo wrote, so
+   its own words are recognised however a tool repeats them. In a browser the site's name counts too, because a task's
+   site covers its subdomains; the sites a task's card named are known. Costs: an address Enzo shortens, or a `#` part it
+   adds, now asks.
+   Text is known only when Enzo's own AI could not have written it (2026-12-30). Known: the user's own message (or the
+   instruction of a task or watch they approved); the mail or the readings that started the turn; memories and people,
+   which are saved with a yes after outside content; what the web, mail, an app or a file of the user's shows. Not
+   known: every other note Enzo's code adds to a message (earlier chats, reports, and any added later); the results of
+   Enzo's own tools; an earlier chat, a brief or a panel read back; a file Enzo made or changed, in any chat
+   (`made_by_enzo`); and, once outside content was read, what a command printed. A hit's address
+   without its advert marks (`utm_…`), and the front page of a known address, count as known.
+   Words that come back in a later chat keep that rule (2026-12-30). Whatever Enzo keeps for later chats (a tracked item, a
+   goal's steps, an idea, a rule, a memory, a person, a reminder) asks first when it names an address Enzo made up, so the
+   addresses in those records are known. Of an earlier chat's words, Enzo's code lists the addresses that needed no yes in
+   that chat ("Addresses above that Enzo did not write"); only those are known. A chat that read nothing opens what Enzo
+   knows by itself without a card, but an address that stands in unlisted words from another chat asks there too.
+5. **A helper inherits the mark.** A helper started from a chat marked remote (since 2026-12-30 local too) gets a fenced line in its brief saying
    so, which marks its own chat from its first message.
 6. **Files other programs run always ask (security review, Dec 2026, M7).** Decision 2 covered a planted
    `conftest.py` only after remote content, so local content (a cloned README) or a plain request could still have
@@ -67,7 +95,7 @@ Three ways text Enzo reads could act for its writer without a card:
    outside content (which every browser task has once a page is read):
    - `browser_open` names its address's own part (path, query, fragment, `address=`), so decision 4 applies: an
      address whose part is not in the chat already (the user's words, a result, a page's links as the page shows
-     them) asks first. A site's front page carries nothing and needs no card.
+     them) asks first. A site's front page needs no card once its site is known (decision 4).
    - `browser_type` names its text (`typed=`): text that is not in the chat already (ignoring case and spacing)
      asks first, "Enzo wrote this text itself after reading outside content", with no session approval. What the
      user asked to search for or fill in is in their words, so it types without a card.
@@ -87,6 +115,15 @@ Three ways text Enzo reads could act for its writer without a card:
       session approval; a yes covers the next 20. Steps a user said no to, or that never ran, do not count, and
       the calls of one reply are counted in order, so a reply cannot step over the count. Most tasks take fewer
       than 20 steps and see no new card.
+
+11. **Ordinary research asks for nothing (2026-12-29).** On real pages the AI was not shown a page's links, so it wrote
+    addresses itself and each asked. Now:
+    - `read_page` gives a page's links (at most 40, those in its text first). One opens without a card as shown, or cut
+      short at its end: without its query, or a whole folder at a time. With anything added, or cut elsewhere, it asks.
+    - A turn that opened 20 pages only because another page linked them asks once, as in decision 10. Pages the user
+      named or a search found do not count.
+    - In a helper or a workflow step nobody answers a card, so `read_page` of a guessed address is not run and not asked:
+      the AI is told to search, or to use a link it has. The same after 20 followed links. Other cards still wait there.
 
 ## Left out
 

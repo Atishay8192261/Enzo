@@ -13,7 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.context import current_conversation, job_var, outside_var
 from enzo.schedule.store import Schedule
-from enzo.tools.registry import Prepared, Tool, tool
+from enzo.tools.addresses import named_in
+from enzo.tools.registry import Prepared, Tool, plain_words, tool
 from enzo.workflows.definition import Workflow, WorkflowInputError
 from enzo.workflows.runner import WorkflowRefusedError, Workflows
 
@@ -86,6 +87,17 @@ def plan_words(flow: Workflow, inputs: dict[str, str | list[str]]) -> str:
     )
 
 
+def _inputs_name(p: RunParams) -> list[str]:
+    values = (v if isinstance(v, list) else [v] for v in p.inputs.values())
+    return named_in(*(text for value in values for text in value))
+
+
+def _start_summary(p: RunParams) -> str:
+    named = _inputs_name(p)
+    where = f", which may open {', '.join(named)}" if named else ""
+    return plain_words(f"Start the workflow “{p.workflow}”{where}", 400)
+
+
 def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> list[Tool[Any, Any]]:
     def starting(p: RunParams) -> str:
         found = workflows.get(p.workflow)
@@ -115,6 +127,9 @@ def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> li
             "Workflows:\n" + catalog_words(list(workflows.catalog.values()))
         ),
         activity=starting,
+        # Its steps open what the inputs name, so an address Enzo made up asks here (ADR 0104).
+        address=_inputs_name,
+        summary=_start_summary,
         prepare=plan,
         always_asks="it runs on its own for a few minutes",
     )
@@ -130,7 +145,7 @@ def workflow_tools(workflows: Workflows, schedule: Schedule | None = None) -> li
                 p.inputs,
                 chat=chat,
                 started_by="schedule" if job is not None else "enzo",
-                outside=outside_var.get(),
+                outside=outside_var.get() is not None,
             )
         except WorkflowRefusedError as exc:
             raise ValueError(str(exc)) from None
