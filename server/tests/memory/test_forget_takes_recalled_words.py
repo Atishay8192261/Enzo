@@ -27,6 +27,7 @@ from enzo.store.recalled import NO_WORDS
 from enzo.store.repository import Store
 from enzo.store.schema import MessageRow
 from enzo.tools.registry import ToolRegistry
+from tests.agent.test_loop import reply
 from tests.gateway.test_api import client, config, events, new_conversation
 
 #: Words only the memory holds: none of the user's messages below say them (but one, on purpose).
@@ -126,6 +127,24 @@ async def test_what_is_forgotten_while_no_ai_answers_is_not_sent_when_one_does(
     assert "walnuts-91K" not in sent
     assert "floor 4-kept" in sent  # what is still known stays
     assert sum(len(m.tool_calls) for m in brain.calls[-1].messages) == 1  # and so does the step
+
+
+async def test_a_step_that_was_cut_off_does_not_keep_what_is_forgotten_in_the_wait(
+    store: Store, memory: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("enzo.tries.OUTAGE_S", 60.0)
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.3,))
+    gone = await memory.remember(f"The gym locker has a {SECRET} sticker.", kind="fact")
+    look = ToolCall(id="c1", name="search_memory", arguments_json='{"query":"gym')
+    cut = reply(Message.assistant(tool_calls=(look,)), "max_tokens")
+    down = ProviderConnectionError("gone", provider="fake", model="m")
+    brain = ScriptedBrain([cut, down, Message.assistant("I don't know.")])
+    svc = _service(store, memory, brain)
+    async for event in await svc.send(await store.create_conversation(), "Which locker is mine?"):
+        if isinstance(event, AiAway):
+            assert _prompt_says(brain, SECRET)
+            await memory.forget(gone.id)
+    assert not _prompt_says(brain, SECRET)
 
 
 async def test_an_older_version_goes_too(store: Store, memory: Memory) -> None:

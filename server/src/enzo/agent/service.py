@@ -1404,6 +1404,8 @@ class ConversationService:
         async def reread(progress: Progress) -> Sequence[Message]:
             """The turn as a restart would read it: without what the user made Enzo forget while
             no AI answered. Only when the chat holds all of it, so no step is done again."""
+            if len(progress.messages) > saved.messages:  # e.g. a step that was cut off
+                await checkpoint(progress)
             if len(progress.messages) > saved.messages:
                 return progress.messages
             return await self._going_on(info, job, saved)
