@@ -37,8 +37,9 @@ from mcp.shared.auth import (
 from pydantic import AnyUrl, BaseModel, ValidationError
 
 from enzo.connectors.custom import CustomError, ServerSpec, _safe_url, list_tools
-from enzo.connectors.mcp import McpConnector, passes
+from enzo.connectors.mcp import McpConnector
 from enzo.tools.registry import Tool
+from enzo.tries import passes
 
 log = logging.getLogger("enzo.connectors.sign_in")
 

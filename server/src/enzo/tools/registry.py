@@ -25,6 +25,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Literal, Protocol, cast, get_type_hints
 from urllib.parse import unquote
 
@@ -44,6 +45,7 @@ from enzo.tools.addresses import (
     written_in,
 )
 from enzo.tools.fence import fence, holds_fenced, unfence
+from enzo.tries import Tries
 
 log = logging.getLogger(__name__)
 
@@ -414,6 +416,33 @@ def tool[P: BaseModel, R: BaseModel](  # noqa: PLR0913 - keyword-only tool optio
         )
 
     return wrap
+
+
+def _may_run_again(exc: Exception, *, reads: bool) -> bool:
+    """The one place that says which failed call Enzo runs again by itself (ADR 0139): one that
+    never left this computer (``unsent``), and a read that got no answer. Never a change that may
+    have gone out (ADR 0116), nor where Enzo was told to slow down or to sign in (``stop``)."""
+    if getattr(exc, "stop", None) is not None:
+        return False
+    if getattr(exc, "unsent", False) is True:
+        return True
+    return reads and (isinstance(exc, TimeoutError) or getattr(exc, "temporary", False) is True)
+
+
+async def tried[T](
+    work: Callable[[], Awaitable[T]], *, name: str, timeout_s: float, reads: bool, tries: Tries
+) -> T:
+    """``work``, run again after a failure that may pass; the last failure is raised."""
+    while True:
+        try:
+            async with asyncio.timeout(timeout_s):
+                return await work()
+        except Exception as exc:
+            wait = tries.again() if _may_run_again(exc, reads=reads) else None
+            if wait is None:
+                raise
+            log.info("tool.again", extra={"tool": name, "why": type(exc).__name__, "wait": wait})
+        await asyncio.sleep(wait)
 
 
 def _is_model(value: object) -> bool:
@@ -919,11 +948,17 @@ class ToolRegistry:
             kind: FailureKind = "invalid_arguments" if self.get(call.name) else "unknown_tool"
             return self._failed(call, kind, checked.reason, started, began)
         t = self._tools[call.name]
+        tries = Tries()
         try:
-            async with asyncio.timeout(t.timeout_s):
-                value = await t.handler(checked.args)
+            value = await tried(
+                partial(t.handler, checked.args),
+                name=call.name,
+                timeout_s=t.timeout_s,
+                reads=t.reads,
+                tries=tries,
+            )
         except TimeoutError:
-            why = f"{call.name} timed out after {t.timeout_s}s"
+            why = f"{call.name} timed out after {t.timeout_s}s{_often(tries)}"
             if not t.reads:  # sent, saved, deleted: the answer is late, not a no
                 why += f". {MAY_HAVE_HAPPENED}"
             return self._failed(call, "timeout", why, started, began)
@@ -934,7 +969,7 @@ class ToolRegistry:
             # An error that quotes the outside (a server's own error text) is fenced like a
             # result, and marks the chat as having read outside content (ADR 0104).
             outside = getattr(exc, "outside_words", False) is True
-            message = f"{type(exc).__name__}: {exc}"
+            message = f"{type(exc).__name__}: {exc}{_often(tries)}"
             return self._failed(call, "failed", message, started, began, outside=outside)
         if not isinstance(value, t.returns):
             got = type(value).__name__
@@ -1276,6 +1311,13 @@ def plain_words(text: str, limit: int = MAX_ACTIVITY) -> str:
     """One printable line, cut at ``limit`` characters with an ellipsis."""
     line = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     return line if len(line) <= limit else f"{line[: limit - 1].rstrip()}…"
+
+
+def _often(tries: Tries) -> str:
+    """For the brain: more of the same will not help now."""
+    if tries.made == 1:
+        return ""
+    return f" (Enzo tried {tries.made} times. Use another way if there is one)"
 
 
 def _since(started: float) -> float:

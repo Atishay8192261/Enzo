@@ -37,6 +37,7 @@ from enzo.tools.addresses import exact, without_hash
 from enzo.tools.boundaries import FACE_REFUSAL, is_face_search_site
 from enzo.tools.pinned import REFUSED, allow_private
 from enzo.tools.registry import Outgoing, Tool, plain_words, tool
+from enzo.tries import passes
 
 with warnings.catch_warnings():
     # trafilatura probes urllib3's optional SOCKS support on import, and urllib3 warns when
@@ -77,6 +78,16 @@ class WebToolError(Exception):
         self.unreached = unreached
         #: The site's HTTP status when it answered with an error (a watch stops on 429, §8.3).
         self.status = status
+
+    @property
+    def temporary(self) -> bool:
+        """It may well work later as it is: nobody answered, or the site is in trouble."""
+        return self.unreached or (self.status is not None and passes(self.status))
+
+    @property
+    def stop(self) -> str | None:
+        """Told to slow down: not asked again now."""
+        return "rate_limited" if self.status == httpx2.codes.TOO_MANY_REQUESTS else None
 
 
 class _Params(BaseModel):
@@ -248,7 +259,7 @@ async def search(
         response = await http.post(TAVILY_SEARCH, json=body, headers=headers)
     except httpx2.HTTPError as exc:
         msg = f"could not reach the search service ({type(exc).__name__})"
-        raise WebToolError(msg) from exc
+        raise WebToolError(msg, unreached=True) from exc
     if response.status_code == 401:
         msg = "the search service rejected the Tavily key: run /login tavily key with a new one"
         raise WebToolError(msg)
@@ -259,7 +270,7 @@ async def search(
         raise WebToolError(msg)
     if response.status_code != 200:
         msg = f"the search service failed (HTTP {response.status_code})"
-        raise WebToolError(msg)
+        raise WebToolError(msg, status=response.status_code)
     data = response.json()
     hits = [
         SearchHit(
@@ -329,6 +340,9 @@ async def fetch_body(
                 )
                 raise WebToolError(msg)
             body = await _read_capped(response)
+        except httpx2.HTTPError as exc:
+            msg = f"{url} stopped answering halfway ({type(exc).__name__}); this fetch failed"
+            raise WebToolError(msg, unreached=True) from exc
         finally:
             await response.aclose()
         return Fetched(url, kind, body)
