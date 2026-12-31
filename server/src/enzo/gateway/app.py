@@ -32,6 +32,7 @@ from enzo.agent.prompt import install_note
 from enzo.agent.service import ConversationService, typed_zone
 from enzo.agent.temporary import TemporaryChats
 from enzo.agent.toolset import core_tools
+from enzo.boxes.manager import Boxes
 from enzo.brain.config import BrainsConfig, Tier, load_config
 from enzo.brain.factory import build_brain, has_key
 from enzo.brain.router import Router
@@ -45,6 +46,7 @@ from enzo.coding import ProjectChanges, Projects, code_tools
 from enzo.config import Settings
 from enzo.connectors.again import KEEPS_TRYING, TryAgain, busy, why_not
 from enzo.connectors.custom import RESERVED, CustomServers
+from enzo.connectors.gh import gh_tools
 from enzo.connectors.github import github_tools
 from enzo.connectors.google import GoogleConnectors
 from enzo.connectors.maps import maps_tools
@@ -507,7 +509,11 @@ async def _running(  # noqa: PLR0915 - the gateway's parts, started in order and
     service.add_finished(ConnectNotes(cfg.config_dir))  # a tool needed a sign-in: a Home card
     resume = SignInResume(service, runner.bus)  # a sign-in picks up the request that waited
     runner.add(mailbox := _mailbox(store, watcher, service, acct, reports))  # label "Enzo"
+    await app.state.projects.all()  # no program of Enzo's own comes from one (enzo.programs)
     connectors = await _connectors(app, cfg, tools, acct, http, google, resume.signed_in)
+    gone = await Boxes(private=(cfg.config_dir,)).recover()  # commands an Enzo that died left
+    if not gone.sure:
+        log.warning("boxes.unsure", extra={"left": list(gone.unsure)})
     # Turns that were going when Enzo closed are settled before anything runs (ADR 0116).
     unsure = await service.recover(await helpers.chats())
     runner.unsure = unsure
@@ -987,8 +993,12 @@ class Connectors:
         else:
             return
         if self._latest[name] == run:  # else a later change (a disconnect) decides
-            self._registry.replace_group(name, loaded)
             problem = None if loaded or name == "google" else self._accounts.problem(name)
+            own_gh = name == "github" and not loaded and failed is None and problem is None
+            if own_gh:
+                # No account connected: the user's own gh, never both (ADR 0132).
+                loaded = gh_tools()
+            self._registry.replace_group(name, loaded, always=own_gh)
             if failed is not None:
                 why, passes = why_not(_LABELS[name], failed)
                 if passes:

@@ -2,11 +2,14 @@
 
 import asyncio
 import os
+import tempfile
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import pytest
 from alembic import command
 
+from enzo import programs
 from enzo.accounts import vault
 from enzo.store.repository import Store
 from tests.pg import TABLES, alembic_config, create_database, drop_database
@@ -53,3 +56,24 @@ def _vault_secrets_forgotten() -> Iterator[None]:
     """A value one test stored in a vault is not redacted from a later test's log."""
     yield
     vault.forget_known()
+
+
+#: This computer's own programs, wherever they are (a test has another home folder), and the
+#: stand-ins tests write.
+HERE = (
+    *(Path(p).resolve() for p in os.environ.get("PATH", "").split(os.pathsep) if p),
+    Path(tempfile.gettempdir()).resolve(),
+)
+
+
+@pytest.fixture(autouse=True)
+def _programs_of_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enzo may start this computer's programs, and forgets where another test's commands ran."""
+    monkeypatch.setattr(programs, "ALSO", HERE)
+    monkeypatch.setattr(programs, "_work", set())
+
+
+@pytest.fixture(autouse=True)
+def _no_gh_of_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gateway in a test never finds the developer's own ``gh`` and GitHub sign-in (ADR 0132)."""
+    monkeypatch.setattr("enzo.gateway.app.gh_tools", list)

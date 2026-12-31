@@ -30,6 +30,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
+from enzo import programs
 from enzo.context import current_conversation
 from enzo.goals.goals_md import GOALS_FILE
 from enzo.memory.store import MEMORY_FILE
@@ -387,6 +388,7 @@ def _delete_summary(params: DeleteParams) -> str:
 class Workspace:
     def __init__(self, root: Path) -> None:
         self.root = root
+        programs.works_in(root)
 
     def resolve(self, relative: str, *, folder_ok: bool = False) -> Path:
         """The real path of ``relative``, refused unless it stays inside the workspace."""

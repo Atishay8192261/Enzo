@@ -98,7 +98,7 @@ def test_connect_with_nothing_deployed_says_so_before_fetching_the_terminal_app(
 def uv_tool(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, bool]]:
     """Enzo installed as a uv tool, PyPI's newest 9.9.9, the install itself faked."""
     runs: list[tuple[str, bool]] = []
-    monkeypatch.setattr("enzo.updates.shutil.which", lambda _name: "/home/u/.local/bin/uv")
+    monkeypatch.setattr("enzo.updates.programs.find", lambda _name: "/home/u/.local/bin/uv")
     monkeypatch.setattr("enzo.updates.sys.prefix", "/home/u/.local/share/uv/tools/enzo-agent")
     monkeypatch.setattr("enzo.rosetta.under_rosetta", lambda: False)
     monkeypatch.setattr("enzo.updates.newest_release", lambda _http: "9.9.9")

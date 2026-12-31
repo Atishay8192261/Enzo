@@ -26,6 +26,7 @@ from Xlib.error import XError
 from Xlib.ext import record, xtest
 from Xlib.protocol import rq
 
+from enzo import programs
 from enzo.desktop.atspi import AppRef, Atspi, AtspiError
 from enzo.desktop.base import (
     App,
@@ -300,7 +301,7 @@ class X11Backend:
         if entry is None:
             return False
         argv = [a for a in shlex.split(entry[1]) if not (len(a) == 2 and a.startswith("%"))]
-        subprocess.Popen(  # noqa: S603 - the app's own desktop entry
+        programs.popen(
             argv,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

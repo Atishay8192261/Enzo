@@ -9,6 +9,8 @@ import platform
 import subprocess
 import sys
 
+from enzo import programs
+
 #: What install.sh and `enzo update` ask uv for on Apple Silicon (uv downloads it if needed).
 ARM64_PYTHON = "cpython-3.13-macos-aarch64"
 
@@ -23,7 +25,7 @@ def under_rosetta() -> bool:
 def _sysctl(name: str) -> str | None:
     """A sysctl value, or None when this Mac has no such key (an Intel Mac lacks this one)."""
     try:
-        found = subprocess.run(  # noqa: S603 - Apple's own tool, fixed arguments
+        found = programs.run(
             ["/usr/sbin/sysctl", "-n", name],
             capture_output=True,
             text=True,

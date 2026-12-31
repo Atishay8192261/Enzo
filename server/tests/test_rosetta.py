@@ -87,7 +87,7 @@ def updating(monkeypatch: pytest.MonkeyPatch, *, translated: bool) -> list[tuple
         ran.append((version, move_to_arm64))
         return updates.Upgraded(ok=True, version=version, output="")
 
-    monkeypatch.setattr(shutil, "which", lambda _name: "/fake/uv")
+    monkeypatch.setattr("enzo.programs.find", lambda _name: "/fake/uv")
     monkeypatch.setattr(sys, "prefix", "/home/me/.local/share/uv/tools/enzo-agent")
     monkeypatch.setattr(
         updates, "newest_release", lambda _http: __version__ if translated else "9.9.9"

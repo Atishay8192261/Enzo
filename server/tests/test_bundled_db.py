@@ -286,3 +286,23 @@ def test_a_normal_user_keeps_its_database_in_the_data_folder(tmp_path: Path) -> 
     if os.geteuid() == 0:
         pytest.skip("runs as root")
     assert bundled_db.pgdata(tmp_path) == tmp_path / "postgres"
+
+
+def test_its_shared_memory_is_in_its_own_folder_from_the_first_start(tmp_path: Path) -> None:
+    """Every program of this user can open ``/dev/shm``, a command in its sandbox too."""
+    ask = (
+        "import asyncio, asyncpg, sys; from pathlib import Path; from enzo import bundled_db\n"
+        "async def main(url):\n"
+        "    db = await asyncpg.connect(url)\n"
+        "    print(await db.fetchval('SHOW dynamic_shared_memory_type'))\n"
+        "url = bundled_db.start(Path(sys.argv[1]))\n"
+        "asyncio.run(main(url.replace('+asyncpg', '')))"
+    )
+    done = subprocess.run(  # noqa: S603 - this test's own script
+        [sys.executable, "-c", ask, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.stdout.split()[-1:] == ["mmap"], done.stderr
