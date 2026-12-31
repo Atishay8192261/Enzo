@@ -108,8 +108,10 @@ needs new machinery.
      xAI. A copy of the catalog made before this change (`ENZO_BRAINS_CONFIG`, a test setting used
      by `scripts/compaction-check.py`) lacks the flag too, so it keeps the cache on until
      copied again. Guessing the switch from model names was weighed and rejected: a wrong guess
-     makes every Maps reply fail (HTTP 400). The ChatGPT plan route does not list the field as unsupported (its preview limitations
-     list only `prompt_cache_retention`); a live plan-route check is pending the laptop.
+     makes every Maps reply fail (HTTP 400). The ChatGPT plan route
+     refuses the option for all three (live, 2026-12-30: HTTP 400 "prompt_cache_options is not
+     supported on this model"), which failed every Maps reply there. So the plan gets requests
+     without it, and OpenAI's own cache can hold Maps content for a turn, as with xAI and Kimi.
    - xAI (Grok) caches automatically and documents no way to turn it off (docs.grok.com, read
      2026-12-16). Moonshot (Kimi) prices cache hits and documents no switch in pages a script can
      read. Both requests go unchanged: Maps content can sit in those providers' caches for a

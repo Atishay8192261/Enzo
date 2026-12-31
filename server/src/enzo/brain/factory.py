@@ -50,8 +50,7 @@ def build_brain(
             reasoning_effort=cfg.effort,
             forced_tool_choice=cfg.forced_tool_choice is not False,
             provider=cfg.provider_name,
-            plan=True,
-            cache_off=cfg.cache_off,
+            plan=True,  # no cache_off: the plan route refuses the switch (ADR 0080 #9)
         )
     if cfg.api == "anthropic":
         return AnthropicBrain(
