@@ -623,7 +623,7 @@ async def test_the_run_workflow_tool_passes_whether_the_chat_read_outside_conten
     assert tool is not None
     ids = []
     for marked in (True, False):
-        token = outside_var.set(marked)
+        token = outside_var.set("remote" if marked else None)
         conv = conversation_var.set(str(chat))
         try:
             out = await tool.handler(tool.params(workflow="page-sweep", inputs={"pages": [A]}))

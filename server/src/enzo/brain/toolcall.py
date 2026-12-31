@@ -1,5 +1,6 @@
 """Validate tool calls against their schema before anything executes (spec §4.2, §7.2.1)."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -36,7 +37,7 @@ def validate_call(
         available = ", ".join(sorted(params)) or "none"
         return ToolCallRejection(call, f"Unknown tool '{call.name}'. Available tools: {available}.")
     try:
-        args = model.model_validate_json(call.arguments_json, strict=True)
+        args = _parse(model, call.arguments_json)
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(str(p) for p in err['loc']) or '(root)'}: {err['msg']}"
@@ -44,3 +45,18 @@ def validate_call(
         )
         return ToolCallRejection(call, f"Invalid arguments for {call.name}: {problems}.")
     return ValidatedCall(call, args)
+
+
+def _parse(model: type[BaseModel], arguments: str) -> BaseModel:
+    """Some models name every setting and send null for the ones they do not use: a refused null
+    counts as left out where there is a default."""
+    try:
+        return model.model_validate_json(arguments, strict=True)
+    except ValidationError as exc:
+        refused = {err["loc"][0] for err in exc.errors() if err["loc"]}
+        optional = {name for name, field in model.model_fields.items() if not field.is_required()}
+        if not refused & optional:
+            raise
+        given = json.loads(arguments)
+        kept = {k: v for k, v in given.items() if v is not None or k not in refused & optional}
+        return model.model_validate_json(json.dumps(kept), strict=True)

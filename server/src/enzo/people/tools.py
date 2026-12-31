@@ -27,6 +27,7 @@ from enzo.people.tracked import KEEP, Tracked, TrackedItem, TrackedKind, Tracked
 from enzo.schedule.tools import user_zone
 from enzo.store.recalled import FORGOTTEN
 from enzo.today import not_yet, user_today
+from enzo.tools.addresses import named_in_all
 from enzo.tools.registry import Prepared, Tool, plain_words, tool
 
 ACTIVITY_CHARS = 60
@@ -511,6 +512,10 @@ def people_tools(
             "an open one's details. Closing needs evidence: use close_tracked_item."
         ),
         activity=tracking,
+        summary=_kept_words,
+        # A record comes with every later message, so an address Enzo made up asks before it is
+        # kept (ADR 0104).
+        address=lambda p: named_in_all(p.model_dump(mode="json")),
     )
     async def track_item(p: TrackParams) -> TrackedOut:
         try:
@@ -595,6 +600,11 @@ def people_tools(
         close_tracked_item,
         list_tracked_items,
     ]
+
+
+def _kept_words(p: TrackParams) -> str:
+    what = "; ".join(w for w in (p.title, p.remains, p.folder) if w)
+    return f"Keep track of “{what}”"
 
 
 async def _closing_card(tracked: Tracked, p: CloseParams) -> Prepared[CloseParams]:

@@ -31,6 +31,7 @@ SUMMARY_CHARS = 200
 
 _LEAD = re.compile(r"^\s*(?:[-*•>]+|#+|\d+[.)])\s+")
 _MARKS = re.compile(r"\*\*|__|`")
+_HEADING = re.compile(r"#+ .*|\*\*[^*]+\*\*:?")
 
 #: Stops that mean the run did not do its work.
 FAILED_STOPS = {"brain_failure", "refusal", "over_budget", "truncated", "max_steps", "cancelled"}
@@ -214,14 +215,14 @@ def report_words(job: Job, end: TaskEnd, summary: str, *, outage: bool = False) 
 
 
 def first_line(text: str) -> str:
-    """The report's first meaningful line, short: what the notification and notice show. One that
-    only opens the next ("results.txt says:") takes that along."""
-    opening = ""
+    """The report's first meaningful line, short: what the notification and notice show. After a
+    heading or "results.txt says:" comes the line under it: alone it would not say the news."""
+    heading = ""
     for raw in text.splitlines():
         # Plain words for a notification: no list or heading marks, no Markdown emphasis.
         line = _MARKS.sub("", _LEAD.sub("", raw)).strip()
-        if line and line.endswith(":") and not opening:
-            opening = line
+        if line and not heading and (line.endswith(":") or _HEADING.fullmatch(raw.strip())):
+            heading = line.rstrip(":")
         elif line:
-            return plain_words(f"{opening} {line}".strip(), SUMMARY_CHARS)
-    return plain_words(opening, SUMMARY_CHARS)
+            return plain_words(f"{heading}: {line}" if heading else line, SUMMARY_CHARS)
+    return plain_words(heading, SUMMARY_CHARS)

@@ -100,6 +100,7 @@ from enzo.store.turns import (
     Turns,
 )
 from enzo.today import user_today
+from enzo.tools.addresses import exact, named_in
 from enzo.tools.focus import focused, loaded_toolboxes
 from enzo.tools.registry import SessionRule, ToolOutcome, ToolRegistry, plain_words
 from enzo.tools.stored import OutputStore
@@ -930,7 +931,20 @@ class ConversationService:
             other_chats_only=True,
             by_meaning_only=True,
         )
-        return [PastExcerpt(h.text, where(h), h.conversation_id) for h in hits]
+        found = []
+        for h in hits:
+            known = await self._others_wrote(h.text, h.conversation_id)
+            found.append(PastExcerpt(h.text, where(h), h.conversation_id, known))
+        return found
+
+    async def _others_wrote(self, text: str, chat: uuid.UUID | None) -> tuple[str, ...]:
+        """The addresses in an excerpt that needed no yes in the chat it is from (ADR 0104)."""
+        named = [exact(a if "://" in a else f"https://{a}") for a in named_in(text)]
+        if not named or chat is None:
+            return ()
+        history = await self.store.history(chat)
+        outside = self.registry.read_outside_content(history)
+        return tuple(a for a in named if not self.registry.made_up(a, history, outside))
 
     async def _documents(self, text: str) -> list[DocumentHint]:
         """Library documents this message is about, by meaning only, named but never quoted:

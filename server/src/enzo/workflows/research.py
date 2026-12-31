@@ -26,7 +26,7 @@ from enzo.store.repository import Store
 from enzo.subagents import HelperStore
 from enzo.tools.files import FileToolError
 from enzo.tools.stored import OutputStore, StoredTextError
-from enzo.tools.web import cited_url, page_name
+from enzo.tools.web import cited_url, page_in, page_name
 from enzo.workflows.store import Run, StepRun
 
 FOLDER = "Documents/Research"
@@ -426,7 +426,7 @@ class Research:
             for call in await self.store.tool_calls(helper.chat_id):
                 if call.tool != "read_page" or call.is_error or call.status != "ok":
                     continue
-                page = self._whole(helper.chat_id, call.result) or page_of(call.result)
+                page = self._whole(helper.chat_id, call.result) or page_in(call.result)
                 for url in (_argument_url(call.arguments_json), page.get("url")):
                     if isinstance(url, str) and url:
                         for form in read_as(url):
@@ -441,7 +441,7 @@ class Research:
             return {}
         token = conversation_var.set(str(chat))
         try:
-            return page_of(self.outputs.text(found.group(1)))
+            return page_in(self.outputs.text(found.group(1)))
         except StoredTextError:
             return {}
         finally:
@@ -482,16 +482,3 @@ def _argument_url(arguments: str) -> str | None:
     except (ValueError, AttributeError):
         return None
     return url if isinstance(url, str) else None
-
-
-def page_of(result: str) -> dict[str, object]:
-    """The page a read gave back (its address after redirects, its text), from the result's
-    own JSON inside the fence: the page's text is a value in it, so it cannot add an address."""
-    start, end = result.find("{"), result.rfind("}")
-    if start < 0 or end < start:
-        return {}
-    try:
-        found = json.loads(result[start : end + 1])
-    except ValueError:
-        return {}
-    return found if isinstance(found, dict) else {}
