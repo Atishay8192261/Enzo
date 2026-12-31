@@ -26,7 +26,7 @@ PROMPT = (
 MAX_BYTES = 50_000
 #: What the card shows for a line holding a secret: the user pasted it, it is never sent back.
 HIDDEN = "(hidden: it holds a secret)"
-#: More lines than this are not shown (a whole chat export pasted by mistake).
+#: A paste with more facts than this is refused (or a whole chat export, pasted by mistake).
 MAX_LINES = 400
 #: A memory is a short fact; a longer line is cut at a word.
 MAX_CHARS = 300
@@ -99,7 +99,7 @@ class Candidate:
 
 
 class ImportTooLargeError(ValueError):
-    """The paste is over ``MAX_BYTES``."""
+    """The paste is over ``MAX_BYTES`` or ``MAX_LINES``."""
 
 
 def candidates(paste: str, known: Iterable[Fact] = ()) -> list[Candidate]:
@@ -107,18 +107,19 @@ def candidates(paste: str, known: Iterable[Fact] = ()) -> list[Candidate]:
     if len(paste.encode()) > MAX_BYTES:
         msg = f"That is more than {MAX_BYTES // 1000} KB: paste the list of facts only."
         raise ImportTooLargeError(msg)
+    lines = list(_lines(paste))
+    if len(lines) > MAX_LINES:
+        msg = f"That is {len(lines)} facts: paste at most {MAX_LINES} at a time."
+        raise ImportTooLargeError(msg)
     seen = {same_key(f.text): f.id for f in known}
     earlier: dict[str, int] = {}
     out: list[Candidate] = []
-    for line in _lines(paste):
-        n = len(out) + 1
+    for n, line in enumerate(lines, 1):
         text, learned = _date_of(line)
         text = _short(text)
         key = same_key(text)
         out.append(_mark(n, text, learned, seen.get(key), earlier.get(key)))
         earlier.setdefault(key, n)
-        if len(out) == MAX_LINES:
-            break
     return out
 
 
