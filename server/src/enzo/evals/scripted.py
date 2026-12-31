@@ -35,9 +35,10 @@ from enzo.brain.models import (
 )
 from enzo.evals.harness import TaskEnv, ToolsFactory
 from enzo.evals.suite import RESEARCH_ASK, SUITE, TIMEZONE, EvalTask
+from enzo.search import OwnSearch, OwnSearchParams
 from enzo.tools.focus import LOAD_TOOLS
 from enzo.tools.registry import Tool, tool
-from enzo.tools.web import Page, ReadParams, SearchHit, SearchParams, SearchResults, WebToolError
+from enzo.tools.web import Page, ReadParams, SearchHit, SearchResults, WebToolError
 
 PROMPTS = {turn.text: (task, i) for task in SUITE for i, turn in enumerate(task.turns)}
 
@@ -484,7 +485,7 @@ def fake_web() -> list[Tool[Any, Any]]:
     searched: list[str] = []
 
     @tool(name="web_search", description="Search the web.", untrusted_output=True)
-    async def web_search(params: SearchParams) -> SearchResults:
+    async def web_search(params: OwnSearchParams) -> SearchResults:
         searched.append(params.query)
         hits = [
             SearchHit(title=title, url=url, snippet=snippet)
@@ -538,7 +539,7 @@ def tools_for(
                 people=env.people,
                 tracked=env.tracked,
                 http=http,
-                tavily_key=lambda: None,
+                search=OwnSearch(http),
             )
             if t.name not in ("web_search", "read_page")
         ]

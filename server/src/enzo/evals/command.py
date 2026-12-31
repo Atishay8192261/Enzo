@@ -91,7 +91,7 @@ async def _run(
         except LookupError as exc:
             print(f"{BAD} {exc.args[0]}")
             return 1
-        providers = {c.provider_name for c in config.brains.values()} | {"tavily", "github"}
+        providers = {c.provider_name for c in config.brains.values()} | {"github"}
         secrets = [key for p in sorted(providers) if (key := accounts.api_key(p))]
         online = False if offline else await reachable(http)
         which = ", ".join(
@@ -105,11 +105,7 @@ async def _run(
             config=config,
             build=lambda c: build_brain(c, env, keys=accounts.auth),
             database_url=url,
-            tools=standard_tools(
-                http,
-                lambda: accounts.api_key("tavily"),
-                OwnSearch(http) if settings.search == "own" else None,
-            ),
+            tools=standard_tools(http, OwnSearch(http)),
             tasks=tasks,
             online=online,
             secrets=secrets,

@@ -135,22 +135,22 @@ async def test_services_are_accounts_too(tmp_path: Path) -> None:
     async def check(key: str) -> None:
         checked.append(key)
 
-    search = Service("tavily", "raises search limits", ("web_search",), "TAVILY_API_KEY", check)
+    maps_service = Service("maps", "places and routes", ("maps",), "GOOGLE_MAPS_API_KEY", check)
     service = AccountsService(
-        load_config(), file_store(tmp_path), Checker(), services={"tavily": search}
+        load_config(), file_store(tmp_path), Checker(), services={"maps": maps_service}
     )
-    tavily = next(s for s in service.status() if s.provider == "tavily")
-    assert (tavily.connected, tavily.models, tavily.tools, tavily.purpose) == (
+    maps = next(s for s in service.status() if s.provider == "maps")
+    assert (maps.connected, maps.models, maps.tools, maps.purpose) == (
         False,
         (),
-        ("web_search",),
-        "raises search limits",
+        ("maps",),
+        "places and routes",
     )
-    await service.connect_api_key("tavily", fake_key("tavily"))  # the service's own check
-    assert checked == [fake_key("tavily")]
-    assert service.api_key("tavily") == fake_key("tavily")
+    await service.connect_api_key("maps", fake_key("maps"))  # the service's own check
+    assert checked == [fake_key("maps")]
+    assert service.api_key("maps") == fake_key("maps")
     providers = [s.provider for s in service.status()]
-    assert providers[-1] == "tavily"  # after the model providers, which keep catalog order
+    assert providers[-1] == "maps"  # after the model providers, which keep catalog order
     assert providers[:2] == ["anthropic", "openai"]
 
 

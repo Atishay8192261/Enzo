@@ -5,15 +5,15 @@ import logging
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import replace
-from typing import Any, get_args
+from typing import Any, Literal, get_args
 
 import httpx2
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from enzo.search.rank import Ranked, clean, coverage, keywords, language_of, rank
 from enzo.search.sources import WHOLE_WEB, Ask, Found, Source, SourceError, Topic, public_sources
 from enzo.tools.registry import NeedsAnotherAIError, Outgoing, Tool, plain_words, tool
-from enzo.tools.web import SearchHit, SearchParams, SearchResults, WebToolError, citation
+from enzo.tools.web import SearchHit, SearchResults, WebToolError, citation
 
 log = logging.getLogger("enzo.search")
 
@@ -29,7 +29,9 @@ _NO_SUBJECT = frozenset(
 FITS = 0.5
 
 
-class OwnSearchParams(SearchParams):
+class OwnSearchParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     query: str = Field(
         min_length=1,
         max_length=400,
@@ -40,21 +42,24 @@ class OwnSearchParams(SearchParams):
             "restaurants Austin', not 'restaurant for my pregnant wife'."
         ),
     )
+    max_results: int = Field(default=5, ge=1, le=10, description="How many results to return.")
+    topic: Topic = Field(
+        default="general",
+        description=(
+            "news: current events. finance: markets. code: programming and open source. "
+            "science: research papers. shopping: products, prices, reviews. places: "
+            "restaurants, shops, sights."
+        ),
+    )
+    time_range: Literal["day", "week", "month", "year"] | None = Field(
+        default=None, description="Only results published within this period."
+    )
     also: list[str] = Field(
         default_factory=list,
         max_length=2,
         description=(
             "Up to 2 other wordings of the same search, searched at once: other names or words "
             "a page might use. The same rule on private details holds."
-        ),
-    )
-    # Two more topics than the parent's, each with its own sources.
-    topic: Topic = Field(  # type: ignore[assignment]
-        default="general",
-        description=(
-            "news: current events. finance: markets. code: programming and open source. "
-            "science: research papers. shopping: products, prices, reviews. places: "
-            "restaurants, shops, sights."
         ),
     )
     language: str | None = Field(

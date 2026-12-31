@@ -1,7 +1,8 @@
-"""Helpers for privacy tests: a check that knows fixed facts, and a fake search service."""
+"""Helpers for privacy tests: a check that knows fixed facts, and a fake place to search."""
 
 import json
 from collections.abc import Sequence
+from typing import Any
 
 import httpx2
 from pydantic import BaseModel, ConfigDict
@@ -9,9 +10,11 @@ from pydantic import BaseModel, ConfigDict
 from enzo.brain import Message, ToolCall
 from enzo.privacy.check import Discretion, Verdict
 from enzo.privacy.detect import Known, Person
+from enzo.search import OwnSearch, own_search_tool
+from enzo.search.sources import Ask, Found, PublicSource
 from enzo.tools import ToolRegistry, tool
-from enzo.tools.registry import Outgoing
-from enzo.tools.web import TAVILY_SEARCH, web_tools
+from enzo.tools.registry import Outgoing, Tool
+from enzo.tools.web import web_tools
 
 SARA = Person("Sara", "wife", memory=4)
 
@@ -37,21 +40,24 @@ class Knows(Discretion):
         return await super().check(outgoing, history)
 
 
-class Tavily:
-    """A fake search service: records every query that reached it."""
+class Searched(PublicSource):
+    """A fake source: records every query that reached it."""
+
+    name = "a fake source"
 
     def __init__(self) -> None:
         self.queries: list[str] = []
 
-    def client(self) -> httpx2.AsyncClient:
-        def handle(request: httpx2.Request) -> httpx2.Response:
-            assert str(request.url) == TAVILY_SEARCH
-            query = json.loads(request.content)["query"]
-            self.queries.append(query)
-            hit = {"title": "A result", "url": "https://example.com/a", "content": "Some text."}
-            return httpx2.Response(200, json={"query": query, "results": [hit]})
+    def suits(self, _ask: Ask) -> bool:
+        return True
 
-        return httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
+    async def find(self, ask: Ask, _http: httpx2.AsyncClient) -> list[Found]:
+        self.queries.append(ask.query)
+        return [Found("A result", "https://example.com/a", "Some text.")]
+
+    def tools(self) -> list[Tool[Any, Any]]:
+        http = httpx2.AsyncClient()
+        return web_tools(search=own_search_tool(OwnSearch(http, [self])), http=http)
 
 
 class Email(BaseModel):
@@ -87,9 +93,9 @@ async def send_email(args: Email) -> Sent:
     return Sent(sent=True)
 
 
-def registry(tavily: Tavily) -> ToolRegistry:
+def registry(searched: Searched) -> ToolRegistry:
     outbox.clear()
-    return ToolRegistry([*web_tools(tavily_key=lambda: None, http=tavily.client()), send_email])
+    return ToolRegistry([*searched.tools(), send_email])
 
 
 def search(query: str, cid: str = "s1") -> ToolCall:

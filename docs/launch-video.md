@@ -47,7 +47,7 @@ About 2 minutes 30 seconds. If it runs long, cut shot 9 first, then shot 7.
 | 1 | Home, still, 8 s | Google connected with sample events and mail; record in the morning or set the clock | Widgets show sample data only |
 | 2 | Terminal install + first `enzo` | Enzo removed; empty folder; big font | No username, hostname or path you don't want shown in the prompt |
 | 3 | Web first run, 4 steps | Fresh install, `enzo web` | Model step shows **Continue with ChatGPT**; sign-in tab finished off camera |
-| 4 | News ask, full answer | Web search works (a Tavily key avoids running out mid-take) | At least two links in the answer |
+| 4 | News ask, full answer | Web search works | At least two links in the answer |
 | 5 | Calendar ask, approval card, approve | Google connected; a free hour tomorrow in the sample calendar | Card shows the event title and time; the event then appears |
 | 6 | Memory, two chats | No memories yet (fresh install) | "Used 1 memory" shows under the second reply |
 | 7 | Reminder arriving | Do Not Disturb off; notifications allowed for the browser or terminal | The notification is on screen |

@@ -2,7 +2,6 @@
 
 import asyncio
 import ipaddress
-import json
 import time
 from collections.abc import Callable
 from typing import Any
@@ -12,10 +11,10 @@ import pytest
 import trafilatura
 
 from enzo.brain import ToolCall
+from enzo.search import OwnSearch, own_search_tool
 from enzo.tools import ToolRegistry
 from enzo.tools import web as w
-from enzo.tools.web import ReadParams, SearchParams, WebToolError, check_public, fetch_page, search
-from tests.fakes import fake_key
+from enzo.tools.web import ReadParams, WebToolError, check_public, fetch_page
 
 type Handler = Callable[[httpx2.Request], httpx2.Response]
 
@@ -56,73 +55,6 @@ class Recorder:
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         return httpx2.Response(self.status, json=self.body)
-
-
-async def test_search_is_keyless_by_default_and_sends_only_the_query() -> None:
-    rec = Recorder(
-        body={
-            "query": "rain paris",
-            "results": [
-                {"title": "Rain", "url": "https://news.example/rain", "content": "Heavy rain"},
-                {"url": "https://no-title.example", "content": None},
-                {"title": "broken"},  # no url: dropped
-            ],
-        }
-    )
-    async with client(rec) as http:
-        out = await search(SearchParams(query="rain paris"), http=http, key=None)
-    (req,) = rec.requests
-    assert (req.method, str(req.url)) == ("POST", w.TAVILY_SEARCH)
-    assert req.headers["x-tavily-access-mode"] == "keyless"
-    assert "authorization" not in req.headers
-    assert json.loads(req.content) == {
-        "query": "rain paris",
-        "max_results": 5,
-        "topic": "general",
-        "search_depth": "basic",
-    }
-    assert [(h.title, h.url, h.snippet) for h in out.results] == [
-        ("Rain", "https://news.example/rain", "Heavy rain"),
-        ("https://no-title.example", "https://no-title.example", ""),
-    ]
-
-
-async def test_search_uses_a_connected_key_and_passes_filters() -> None:
-    rec = Recorder()
-    params = SearchParams(query="markets", max_results=3, topic="finance", time_range="week")
-    async with client(rec) as http:
-        await search(params, http=http, key=fake_key("tavily"))
-    (req,) = rec.requests
-    assert req.headers["authorization"] == f"Bearer {fake_key('tavily')}"
-    assert "x-tavily-access-mode" not in req.headers
-    body = json.loads(req.content)
-    assert (body["max_results"], body["topic"], body["time_range"]) == (3, "finance", "week")
-
-
-@pytest.mark.parametrize(
-    ("status", "key", "message"),
-    [
-        (401, fake_key("tavily"), "rejected the Tavily key: run /login tavily"),
-        (429, None, "limit reached: sign in to a free Tavily account with /login tavily"),
-        (432, fake_key("tavily"), "web search limit reached"),
-        (500, None, r"the search service failed \(HTTP 500\)"),
-    ],
-)
-async def test_search_failures_say_what_to_do(status: int, key: str | None, message: str) -> None:
-    async with client(Recorder(status, {"detail": {"error": "x"}})) as http:
-        with pytest.raises(WebToolError, match=message) as exc:
-            await search(SearchParams(query="q"), http=http, key=key)
-    if key:
-        assert "connect a free" not in str(exc.value)  # already has a key
-
-
-async def test_search_unreachable() -> None:
-    def down(request: httpx2.Request) -> httpx2.Response:
-        raise httpx2.ConnectError("refused", request=request)
-
-    async with client(down) as http:
-        with pytest.raises(WebToolError, match="could not reach the search service"):
-            await search(SearchParams(query="q"), http=http, key=None)
 
 
 # ---------- check_public (SSRF guard) ----------
@@ -260,7 +192,7 @@ async def test_unreachable_page_says_only_the_fetch_failed() -> None:
 
 async def test_web_tools_through_the_registry_are_fenced() -> None:
     async with client(page(ARTICLE)) as http:
-        registry = ToolRegistry(w.web_tools(tavily_key=lambda: None, http=http))
+        registry = ToolRegistry(w.web_tools(search=own_search_tool(OwnSearch(http)), http=http))
         call = ToolCall(id="c1", name="read_page", arguments_json='{"url": "https://example.com"}')
         outcome = await registry.execute(call)
     assert outcome.status == "ok"

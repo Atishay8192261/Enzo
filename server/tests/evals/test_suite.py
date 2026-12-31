@@ -21,6 +21,7 @@ from enzo.goals import Goals
 from enzo.memory import Memory
 from enzo.people import People, Tracked
 from enzo.schedule import FinishedTasks, Schedule
+from enzo.search import OwnSearch
 from enzo.tools import ToolRegistry
 from enzo.tools.focus import LOAD_TOOLS
 
@@ -72,7 +73,7 @@ async def test_the_tool_names_list_is_complete(tmp_path: Path) -> None:
             people=People(engine),
             tracked=Tracked(engine),
             http=http,
-            tavily_key=lambda: None,
+            search=OwnSearch(http),
         )
     await engine.dispose()
     assert {t.name for t in tools} | {LOAD_TOOLS} == set(TOOL_NAMES)

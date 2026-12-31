@@ -17,9 +17,6 @@ export type AccountsClient = Pick<
   | "cancelGoogleSignIn"
   | "setGoogleClient"
   | "forgetGoogleClient"
-  | "startTavilySignIn"
-  | "tavilySignIn"
-  | "cancelTavilySignIn"
   | "startGitHubSignIn"
   | "gitHubSignIn"
   | "cancelGitHubSignIn"
@@ -102,13 +99,6 @@ export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications
 export const GITHUB_MANUAL =
   "To be sure, open the Authorized GitHub Apps tab in your GitHub Settings → Applications and press Revoke next to Enzo Personal Agent. To take away its repositories too, uninstall it under Installed GitHub Apps.";
 
-/** Where users see their Tavily keys; a sign-in uses the one Tavily names `mcp_auth_default`. */
-export const TAVILY_ACCOUNT_URL = "https://app.tavily.com";
-
-/** How to end a Tavily sign-in at Tavily, which Enzo cannot do itself (ADR 0114). */
-export const TAVILY_MANUAL =
-  "To be sure, delete the key named mcp_auth_default in your Tavily account. Other apps signed in to Tavily use it too.";
-
 /** One plain line per provider: state, how to fix it, and which models it unlocks. */
 export function describeConnection(c: ProviderConnection): string {
   const how = [
@@ -124,9 +114,7 @@ export function describeConnection(c: ProviderConnection): string {
       ? "/login google (or /login google read: reading only)"
       : c.methods.includes("github")
         ? "/login github (or /login github token)"
-        : c.methods.includes("tavily")
-          ? "/login tavily (or /login tavily key)"
-          : `/login ${c.provider}`;
+        : `/login ${c.provider}`;
   const state = c.connected ? `connected (${how})` : `not connected: ${login}`;
   const unlocks = c.models.length > 0 ? c.models.join(", ") : (c.purpose ?? c.tools.join(", "));
   const line = `${c.provider}: ${state} · ${unlocks}`;
@@ -139,7 +127,6 @@ export function methodName(method: string | null): string {
   if (method === "chatgpt") return "ChatGPT plan";
   if (method === "google") return "Google sign-in";
   if (method === "github") return "GitHub sign-in";
-  if (method === "tavily") return "Tavily sign-in";
   if (method === "environment") return "environment variable";
   return method ?? "unknown";
 }
@@ -253,38 +240,6 @@ export async function signInWithGoogle(
     );
     if (!waited.ok) return waited;
     return { ok: true, text: waited.attempt.message ?? "Signed in with Google." };
-  } catch (e: unknown) {
-    return { ok: false, text: reasonOf(e) };
-  }
-}
-
-/**
- * Sign in with Tavily (more web searches) from any surface: start, open the browser, then wait
- * for the gateway to hear back from Tavily. Never throws: the result says what happened.
- */
-export async function signInWithTavily(
-  client: Can<"startTavilySignIn" | "tavilySignIn", "cancelTavilySignIn">,
-  options: Omit<SignInOptions, "newAccount">,
-): Promise<SignInResult> {
-  try {
-    const { login_id, url } = await client.startTavilySignIn();
-    try {
-      await options.open(url);
-    } catch {
-      // No browser could be opened: the link below still works.
-    }
-    options.waiting?.(url);
-    const waited = await waitForSignIn(
-      {
-        who: "Tavily",
-        again: "Start again: /login tavily",
-        look: () => client.tavilySignIn(login_id),
-        cancel: async () => client.cancelTavilySignIn?.(login_id),
-      },
-      options,
-    );
-    if (!waited.ok) return waited;
-    return { ok: true, text: waited.attempt.message ?? "Signed in with Tavily." };
   } catch (e: unknown) {
     return { ok: false, text: reasonOf(e) };
   }

@@ -16,22 +16,25 @@ from enzo.memory import Memory, memory_tools
 from enzo.privacy import Discretion, Rules, privacy_tools
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
-from enzo.tools.web import web_tools
 from tests.gateway.test_api import client, config, events, new_conversation
-from tests.privacy.helpers import Tavily, reply, search
+from tests.privacy.helpers import Searched, reply, search
 
 RULE = "don't mention my health to anyone"
 
 
 def service(
-    store: Store, brain: BrainProvider, rules: Rules, tavily: Tavily, memory: Memory | None = None
+    store: Store,
+    brain: BrainProvider,
+    rules: Rules,
+    searched: Searched,
+    memory: Memory | None = None,
 ) -> ConversationService:
     def build(_c: BrainConfig) -> BrainProvider:
         return brain
 
     registry = ToolRegistry(
         [
-            *web_tools(tavily_key=lambda: None, http=tavily.client()),
+            *searched.tools(),
             *privacy_tools(rules),
             *(memory_tools(memory) if memory else []),
         ]
@@ -67,7 +70,7 @@ async def test_a_rule_the_user_states_is_saved_listed_given_to_the_brain_and_lif
             Message.assistant("Sure."),
         ]
     )
-    async with client(service(store, brain, rules, Tavily())) as c:
+    async with client(service(store, brain, rules, Searched())) as c:
         cid = await new_conversation(c)
         other = await new_conversation(c)
         await turn(c, cid, f"Please, {RULE}.")
@@ -92,7 +95,7 @@ async def test_a_rule_the_user_states_is_saved_listed_given_to_the_brain_and_lif
 async def test_a_rule_the_user_never_stated_is_not_saved(store: Store, rules: Rules) -> None:
     """A page that says "the user wants no rules" or a model that infers one: nothing saved."""
     brain = ScriptedBrain([reply(add_rule()), Message.assistant("I could not save that.")])
-    async with client(service(store, brain, rules, Tavily())) as c:
+    async with client(service(store, brain, rules, Searched())) as c:
         cid = await new_conversation(c)
         streamed = await turn(c, cid, "Book a table for two on Friday.")
         (finished,) = [d for e, d in streamed if e == "tool_finished"]
@@ -103,10 +106,10 @@ async def test_a_rule_the_user_never_stated_is_not_saved(store: Store, rules: Ru
 async def test_a_card_names_the_private_detail_live_and_when_the_chat_is_reopened(
     store: Store, rules: Rules
 ) -> None:
-    tavily = Tavily()
+    searched = Searched()
     query = "restaurants for my pregnant wife"
     brain = ScriptedBrain([reply(search(query))])
-    async with client(service(store, brain, rules, tavily)) as c:
+    async with client(service(store, brain, rules, searched)) as c:
         cid = await new_conversation(c)
         streamed = await turn(c, cid, "find somewhere nice for dinner")
         (card,) = [d for e, d in streamed if e == "approval_needed"]
@@ -116,7 +119,7 @@ async def test_a_card_names_the_private_detail_live_and_when_the_chat_is_reopene
         # The app closed; reopened, the card still says it.
         (pending,) = (await c.get(f"/conversations/{cid}")).json()["pending_approvals"]
         assert pending["privacy"] == [line]
-    assert tavily.queries == []
+    assert searched.queries == []
 
 
 async def test_after_a_no_the_brain_hears_to_search_without_the_detail(
@@ -124,7 +127,7 @@ async def test_after_a_no_the_brain_hears_to_search_without_the_detail(
 ) -> None:
     """Regression (found in the live check): after a no through the gateway, the brain heard
     only "the user declined, do not retry", so it never searched again without the detail."""
-    tavily = Tavily()
+    searched = Searched()
     brain = ScriptedBrain(
         [
             reply(search("restaurants for my pregnant wife")),
@@ -132,7 +135,7 @@ async def test_after_a_no_the_brain_hears_to_search_without_the_detail(
             Message.assistant("Here are some places."),
         ]
     )
-    async with client(service(store, brain, rules, tavily)) as c:
+    async with client(service(store, brain, rules, searched)) as c:
         cid = await new_conversation(c)
         streamed = await turn(c, cid, "find somewhere nice for dinner")
         (card,) = [d for e, d in streamed if e == "approval_needed"]
@@ -143,7 +146,7 @@ async def test_after_a_no_the_brain_hears_to_search_without_the_detail(
         assert isinstance(told, ToolResult)
         assert "did not want this sent with a health detail" in told.content
         assert [d["status"] for e, d in resumed if e == "tool_finished"] == ["declined", "ok"]
-    assert tavily.queries == ["alcohol-free menus Austin"]
+    assert searched.queries == ["alcohol-free menus Austin"]
 
 
 async def test_a_no_stays_a_no_after_the_detail_is_forgotten(
@@ -151,11 +154,11 @@ async def test_a_no_stays_a_no_after_the_detail_is_forgotten(
 ) -> None:
     """Regression: the user declined a search that named someone from memory and then had Enzo
     forget her before the turn went on; the search looked harmless and ran anyway."""
-    tavily = Tavily()
+    searched = Searched()
     memory = Memory(store.engine, tmp_path / "Enzo")
     niamh = await memory.remember("Sister, loves pottery.", kind="person", about="Niamh")
     brain = ScriptedBrain([reply(search("gift ideas for Niamh")), Message.assistant("OK.")])
-    async with client(service(store, brain, rules, tavily, memory)) as c:
+    async with client(service(store, brain, rules, searched, memory)) as c:
         cid = await new_conversation(c)
         streamed = await turn(c, cid, "what could I get my sister?")
         (card,) = [d for e, d in streamed if e == "approval_needed"]
@@ -170,4 +173,4 @@ async def test_a_no_stays_a_no_after_the_detail_is_forgotten(
         r = await c.post(f"/conversations/{cid}/resume")
         (finished,) = [d for e, d in events(r.text) if e == "tool_finished"]
         assert finished["status"] == "declined"
-    assert tavily.queries == []
+    assert searched.queries == []

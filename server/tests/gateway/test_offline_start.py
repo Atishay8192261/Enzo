@@ -28,7 +28,7 @@ async def me(_params: Nothing) -> Nothing:
 class Accounts:
     """Connected, with nothing wrong on Enzo's side."""
 
-    github = tavily = None
+    github = None
 
     def github_app(self) -> None:
         return None

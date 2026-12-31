@@ -6,7 +6,7 @@ import json
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import httpx2
 import pytest
@@ -34,7 +34,7 @@ from enzo.search.sources import (
     public_sources,
 )
 from enzo.tools import ToolRegistry
-from enzo.tools.web import SearchParams, WebToolError, web_tools
+from enzo.tools.web import WebToolError
 from tests.search.answers import WIKIPEDIA, Web
 
 
@@ -133,14 +133,11 @@ def test_a_language_cannot_change_the_address_asked(language: str) -> None:
         OwnSearchParams(query="x", language=language)
 
 
-async def test_it_counts_as_looking_something_up_like_the_search_it_replaces() -> None:
+async def test_it_counts_as_looking_something_up() -> None:
     """Cut off, it may simply be done again (ADR 0116); its results are other people's words."""
-    async with Web().client() as http:
-        own = own_search_tool(OwnSearch(http))
-        rented = web_tools(tavily_key=lambda: None, http=http)[0]
-    assert own.name == rented.name == "web_search"
-    for t in (own, rented):
-        assert (t.reads, t.untrusted_output, t.outbound is not None) == (True, True, True)
+    t = own_search_tool(OwnSearch(httpx2.AsyncClient()))
+    assert t.name == "web_search"
+    assert (t.reads, t.untrusted_output, t.outbound is not None) == (True, True, True)
 
 
 # ---------- reading the answers ----------
@@ -553,19 +550,14 @@ def test_every_paced_source_keeps_a_pace() -> None:
             assert site.every_s >= 1
 
 
-@pytest.mark.parametrize(("chosen", "params"), [("tavily", SearchParams), ("own", OwnSearchParams)])
-def test_the_setting_decides_who_searches(
-    chosen: Literal["tavily", "own"], params: type, tmp_path: Path, database_url: str
-) -> None:
+def test_the_gateway_searches_by_itself(tmp_path: Path, database_url: str) -> None:
     settings = Settings(
         env="test",
         database_url=database_url,
         config_dir=tmp_path / "config",
         workspace_dir=tmp_path / "Enzo",
-        search=chosen,
     )
     app = create_app(settings)
     with TestClient(app):
         searcher = app.state.service.registry.get("web_search")
-    assert searcher.params is params
-    assert Settings().search == "own"
+    assert searcher.params is OwnSearchParams

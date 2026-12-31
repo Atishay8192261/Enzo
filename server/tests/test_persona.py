@@ -32,7 +32,7 @@ from tests.fakes import fake_key
 from tests.gateway.test_api import client, config, events, new_conversation, service
 from tests.gateway.test_wiring import accept
 from tests.privacy import helpers as h
-from tests.privacy.helpers import Tavily
+from tests.privacy.helpers import Searched
 from tests.skills.test_learn_e2e import said
 
 PIRATE = "Talk like a cheerful ship's cook: short sentences, the odd nautical word."
@@ -298,13 +298,13 @@ async def test_a_paused_turn_still_guards_names_in_the_users_own_words(
     store: Store, tmp_path: Path
 ) -> None:
     # Names the user wrote into Enzo's character are theirs, like About you (ADR 0061 #10).
-    tavily = Tavily()
+    searched = Searched()
     started = h.email("Running late.", cid="e-persona-1")
     search = h.search("best fishing spots for Ivor", cid="s-persona-1")
     brain = ScriptedBrain([h.reply(started), h.reply(search), Message.assistant("x")])
     router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
     svc = ConversationService(
-        store, router, h.registry(tavily), discretion=Discretion(Rules(store.engine))
+        store, router, h.registry(searched), discretion=Discretion(Rules(store.engine))
     )
     svc.persona = Persona(tmp_path)
     first = svc.persona.words.save("Talk like my grandfather Ivor, a retired fisherman.", seen=None)
@@ -319,7 +319,7 @@ async def test_a_paused_turn_still_guards_names_in_the_users_own_words(
     (asked,) = [d for k, d in resumed if k == "approval_needed"]
     assert asked["tool"] == "web_search"
     assert any("Ivor" in line for line in asked["privacy"])
-    assert tavily.queries == []
+    assert searched.queries == []
 
 
 def test_backup_keeps_the_persona() -> None:

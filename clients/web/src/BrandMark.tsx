@@ -2,7 +2,7 @@
  * Small one-color marks for the services Enzo connects to, so a row is found by its logo, not
  * only its name. Paths come from Simple Icons 16.41 (https://simpleicons.org, CC0-1.0), copied
  * here so the page loads no icon package. A service with no mark there (OpenAI, xAI, Moonshot,
- * Tavily, Microsoft) gets its first letter on the same tile. The marks only name the service a
+ * Microsoft) gets its first letter on the same tile. The marks only name the service a
  * row is about.
  */
 const MARKS: Record<string, string> = {

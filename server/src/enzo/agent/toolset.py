@@ -18,7 +18,7 @@ from enzo.tools.files import file_tools
 from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import Tool
 from enzo.tools.shell import shell_tools
-from enzo.tools.web import AccountSearch, web_tools
+from enzo.tools.web import web_tools
 
 
 def core_tools(  # noqa: PLR0913 - keyword-only, one per store
@@ -31,12 +31,10 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
     people: People,
     tracked: Tracked,
     http: httpx2.AsyncClient,
-    tavily_key: Callable[[], str | None],
-    tavily_account: Callable[[], AccountSearch | None] = lambda: None,
+    search: OwnSearch,
     on_set: Callable[[], None] = lambda: None,
     index: SemanticIndex | None = None,
     private: Sequence[Path] = (),
-    own_search: OwnSearch | None = None,
 ) -> list[Tool[Any, Any]]:
     """Web, files, commands, playbooks, memory, past chats, scheduling, goals, and people and
     what is tracked with them. Connectors (GitHub, Google) come and go with their accounts.
@@ -46,10 +44,8 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
     needs them (spec §3 step 2, ADR 0040)."""
     return [
         *web_tools(
-            tavily_key=tavily_key,
-            tavily_account=tavily_account,
             http=http,
-            search_tool=own_search_tool(own_search) if own_search is not None else None,
+            search=own_search_tool(search),
         ),
         *in_toolbox("files", file_tools(workspace)),
         *memory_tools(memory),

@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from enzo.brain import ToolCall
+from enzo.search import OwnSearch, own_search_tool
 from enzo.tools import ToolRegistry, tool
 from enzo.tools.files import file_tools
 from enzo.tools.registry import GENERIC_ACTIVITY, MAX_ACTIVITY, plain_words
@@ -23,7 +24,9 @@ def call(name: str, **args: object) -> ToolCall:
 @pytest.fixture
 async def core(tmp_path: Path) -> AsyncIterator[ToolRegistry]:
     async with httpx2.AsyncClient() as http:
-        yield ToolRegistry([*file_tools(tmp_path), *web_tools(tavily_key=lambda: None, http=http)])
+        yield ToolRegistry(
+            [*file_tools(tmp_path), *web_tools(search=own_search_tool(OwnSearch(http)), http=http)]
+        )
 
 
 @pytest.mark.parametrize(

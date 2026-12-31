@@ -66,7 +66,7 @@ Read this first in every session. It carries the context from earlier sessions.
 ## Decisions from Atishay (2026-12-03)
 
 - **First run is a guided setup, then the chat** (`enzo setup` re-runs it): a model account first (Sign in with ChatGPT or
-  a key), then optional steps, each with "skip" and "why": Tavily, Google (users bring their own OAuth client: step-by-step
+  a key), then optional steps, each with "skip" and "why": Google (users bring their own OAuth client: step-by-step
   help with links and what to click), GitHub, Mac permissions. Each step checks it worked (✓) before moving on;
   a 30-second tour of what to try at the end.
 - **Phone access:** Tailscale (free personal plan), later, once the gateway has a token.
@@ -210,7 +210,6 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
 - `done` events carry `failure` (e.g. `not_connected`) so each client words failures for its surface (#25).
 - Tools that return outside content set `untrusted_output=True` (fenced by the registry); gated tools give a
   plain `summary` for the approval card. Never show tool names to users (§10.3).
-- Tavily keyless search runs out fast under testing: tests mock it; connect a free key for real use.
 - trafilatura warns about urllib3 SOCKS on import: `enzo.tools.web` silences exactly that warning.
 - MCP tools: `enzo.connectors.mcp`. Approval unless the server marks `readOnlyHint`; outputs fenced; rate limit
   stops the connector 15 min, a rejected token until reconnect. Test servers: in-process `MCPServer`, and
@@ -672,7 +671,7 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   5. [x] Router, single fallback, budget check, cost accounting (`enzo.brain.router`, `brains.toml`, ADR 0003)
   6. Live conformance (§1.4) on every configured brain: needs API keys
 - [ ] Spec §7 tools: [x] typed registry (`enzo.tools`, `@tool`), validation before execution, errors as data,
-  timeouts, parallel batches; [x] batch 1 core tools (ADR 0011): `web_search` (Tavily, keyless or key),
+  timeouts, parallel batches; [x] batch 1 core tools (ADR 0011): `web_search` (since ADR 0128 its own),
   `read_page` (own fetch + SSRF guard), workspace files (list/read/create/edit/delete with approval),
   untrusted-output fence, plain-language approval summaries; [x] batch 2 MCP connectors + GitHub (ADR 0012,
   `docs/connectors/github.md`): schema tools, prepare-before-approval (merge pinned to head + diff), §8.3 stops;

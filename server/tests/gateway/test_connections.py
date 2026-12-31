@@ -241,7 +241,7 @@ def test_a_broken_account_index_does_not_stop_enzo_starting(
 
     assert index.read_text() == "{not json"
     # Seen once through the handler and once more if propagation is on: a set either way.
-    assert {r.message for r in caplog.records} == {"accounts.telegram_cleanup_failed"}
+    assert {r.message for r in caplog.records} == {"accounts.cleanup_failed"}
 
 
 def test_a_machine_with_no_keychain_can_still_connect_a_key(

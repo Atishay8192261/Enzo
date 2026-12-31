@@ -116,17 +116,13 @@ async def _main(
             except LookupError as exc:
                 print(f"{BAD} {exc.args[0]}")
                 return 1
-            providers = {c.provider_name for c in config.brains.values()} | {"tavily", "github"}
+            providers = {c.provider_name for c in config.brains.values()} | {"github"}
             secrets = [key for p in sorted(providers) if (key := accounts.api_key(p))]
 
             def build(c: BrainConfig) -> BrainProvider:
                 return build_brain(c, env, keys=accounts.auth)
 
-            eval_tools = standard_tools(
-                http,
-                lambda: accounts.api_key("tavily"),
-                OwnSearch(http) if settings.search == "own" else None,
-            )
+            eval_tools = standard_tools(http, OwnSearch(http))
             online = await reachable(http)
         which = ", ".join(
             f"{n} ({config.brains[n].provider_name}/{config.brains[n].model})" for n in names

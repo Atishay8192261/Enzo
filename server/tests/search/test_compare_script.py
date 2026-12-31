@@ -26,7 +26,6 @@ SITE = "https://www.postgresql.org"
 PAGE = b"""<html><head><title>P</title></head><body><article><p>It opened in 1937, and the bridge
 has been open to everyone who wants to cross it since then, on foot too.</p></article></body>
 </html>"""
-TAVILY = {"results": [{"title": "PostgreSQL", "url": SITE, "content": "A free database."}]}
 
 type Answer = Callable[[str], str | BrainError]
 
@@ -59,7 +58,7 @@ class Reader(ScriptedBrain):
 def played() -> Web:
     page = httpx2.Response(200, headers={"content-type": "text/html"}, content=PAGE)
     answers = Web()
-    answers.answers = ANSWERS | {"www.postgresql.org": page, "api.tavily.com": TAVILY}
+    answers.answers = ANSWERS | {"www.postgresql.org": page}
     return answers
 
 
@@ -91,10 +90,10 @@ def use(module: ModuleType, monkeypatch: pytest.MonkeyPatch, answer: Answer) -> 
 
 
 def records(folder: Path) -> dict[str, dict[str, Any]]:
-    return {p.stem[-6:]: json.loads(p.read_text()) for p in (folder / "out").glob("*.json")}
+    return {p.stem[-2:]: json.loads(p.read_text()) for p in (folder / "out").glob("*.json")}
 
 
-async def test_every_question_then_both_searches_side_by_side(
+async def test_every_question_then_the_report(
     script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     def answer(question: str) -> str:
@@ -105,32 +104,29 @@ async def test_every_question_then_both_searches_side_by_side(
         return f"1937 [postgresql.org]({SITE}) [made up](https://made.example/up)"
 
     use(script, monkeypatch, answer)
-    await script.ask_all("gpt-sol", ["own"], set())
-    await script.ask_all("gpt-sol", ["tavily", "own"], {1, 4})
+    await script.ask_all("gpt-sol", set())
     script.report()
 
     seen = records(tmp_path)
-    assert len(seen) == len(script.QUESTIONS) + 2
-    right = seen["own-01"]
+    assert len(seen) == len(script.QUESTIONS)
+    right = seen["01"]
     assert (right["verdict"], right["cause"]) == ("right", "")
     assert (right["searches"], right["pages_read"], right["cards"]) == (1, 1, [])
     assert right["cited_unseen"] == ["https://made.example/up"]
-    assert seen["own-02"]["cause"] == "the model: it never searched or read a page"
-    assert seen["own-04"]["cause"] == "Enzo: the right answer was in nothing it showed"
-    assert seen["ily-04"]["cause"] == "Tavily: the right answer was in nothing it showed"
-    assert seen["own-06"]["verdict"] == "for a person to judge"
+    assert seen["02"]["cause"] == "the model: it never searched or read a page"
+    assert seen["04"]["cause"] == "Enzo: the right answer was in nothing it showed"
+    assert seen["06"]["verdict"] == "for a person to judge"
     text = (tmp_path / "out" / "report.md").read_text()
-    assert "| own | 26 | 1 | " in text
-    assert "| tavily | 2 | 1 | " in text
-    assert "- 4. own, WRONG: Enzo: the right answer was in nothing it showed" in text
+    assert "| 26 | 1 | " in text
+    assert "- 4. WRONG: Enzo: the right answer was in nothing it showed" in text
 
 
 async def test_an_answer_it_was_shown_and_got_wrong_is_the_models(
     script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     use(script, monkeypatch, lambda _q: "It opened in 1936.")
-    await script.ask_all("gpt-sol", ["own"], {1})
-    assert records(tmp_path)["own-01"]["cause"] == (
+    await script.ask_all("gpt-sol", {1})
+    assert records(tmp_path)["01"]["cause"] == (
         "the model: the right answer was in what it was shown"
     )
 
@@ -145,7 +141,7 @@ async def test_the_accounts_search_runs_on_the_fast_model_as_in_the_app(
         return Reader(lambda _q: "1937")
 
     monkeypatch.setattr(script, "build_brain", build)
-    await script.ask_all("gpt-sol", ["own"], {1})
+    await script.ask_all("gpt-sol", {1})
     models = load_config(None).brains
     assert set(built) == {models["gpt-sol"].model, models["gpt-luna"].model}
 
@@ -160,8 +156,8 @@ async def test_a_miss_with_no_internet_shows_what_failed(
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(down))
     monkeypatch.setattr(script, "public_client", lambda _s: client)
     use(script, monkeypatch, lambda _q: "I could not look.")
-    await script.ask_all("gpt-sol", ["own"], {1})
-    cause = records(tmp_path)["own-01"]["cause"]
+    await script.ask_all("gpt-sol", {1})
+    cause = records(tmp_path)["01"]["cause"]
     assert cause.startswith("Enzo, or the internet: every search and page failed (")
     assert "web search got no answer from" in cause
 
@@ -174,13 +170,13 @@ async def test_at_the_ais_limit_the_run_ends_and_later_goes_on_there(
 ) -> None:
     limit = RateLimitError("limit", provider="fake", model="scripted-1")
     use(script, monkeypatch, lambda q: limit if "Burj Khalifa" in q else "1937")
-    await script.ask_all("gpt-sol", ["own"], {1, 2, 4})
-    assert set(records(tmp_path)) == {"own-01"}
+    await script.ask_all("gpt-sol", {1, 2, 4})
+    assert set(records(tmp_path)) == {"01"}
     assert "STOPPED at 02 own: the AI did not answer (rate_limit)" in capsys.readouterr().out
 
     use(script, monkeypatch, lambda _q: "828 metres")
-    await script.ask_all("gpt-sol", ["own"], {1, 2, 4})
-    assert set(records(tmp_path)) == {"own-01", "own-02", "own-04"}
+    await script.ask_all("gpt-sol", {1, 2, 4})
+    assert set(records(tmp_path)) == {"01", "02", "04"}
 
 
 async def test_every_source_is_asked_once_and_its_raw_answer_kept(

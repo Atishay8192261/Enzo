@@ -22,7 +22,7 @@ from tests.agent.test_loop import run
 from tests.fakes import fake_key
 from tests.gateway.test_api import client, config, events, new_conversation, service
 from tests.privacy import helpers as h
-from tests.privacy.helpers import Tavily
+from tests.privacy.helpers import Searched
 from tests.skills.test_learn_e2e import said
 from tests.skills.test_playbooks import command
 
@@ -200,13 +200,13 @@ async def test_a_paused_turn_still_guards_the_names_its_instructions_hold(
 ) -> None:
     # The resumed turn keeps the instructions it started with, names included: the check must
     # know those names even after the user took them out of the file.
-    tavily = Tavily()
+    searched = Searched()
     started = h.email("Running late.", cid="e-about-1")
     search = h.search("asthma inhalers for Ffion", cid="s-about-1")
     brain = ScriptedBrain([h.reply(started), h.reply(search), Message.assistant("x")])
     router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
     svc = ConversationService(
-        store, router, h.registry(tavily), discretion=Discretion(Rules(store.engine))
+        store, router, h.registry(searched), discretion=Discretion(Rules(store.engine))
     )
     svc.about = About(tmp_path / "about.md")
     first = svc.about.save("My daughter Ffion has asthma.", seen=None)
@@ -220,7 +220,7 @@ async def test_a_paused_turn_still_guards_the_names_its_instructions_hold(
     (asked,) = [d for k, d in resumed if k == "approval_needed"]
     assert asked["tool"] == "web_search"
     assert any("Ffion" in line for line in asked["privacy"])
-    assert tavily.queries == []  # nothing left before the yes
+    assert searched.queries == []  # nothing left before the yes
 
 
 def test_the_check_reads_the_whole_note_even_with_a_marker_inside(tmp_path: Path) -> None:

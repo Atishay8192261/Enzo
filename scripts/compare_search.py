@@ -1,20 +1,19 @@
-"""Tavily against Enzo's own search (ADR 0128), on a computer that can reach the web.
+"""Enzo's own search (ADR 0128) with a real AI, on a computer that can reach the web.
 
 From the server folder:
 
     uv run python ../scripts/compare_search.py sources
-    uv run python ../scripts/compare_search.py ask --brain NAME [--engine own] [--only 1,2,3]
+    uv run python ../scripts/compare_search.py ask --brain NAME [--only 1,2,3]
     uv run python ../scripts/compare_search.py report
     uv run python ../scripts/compare_search.py research --brain NAME
 
-``sources`` uses no AI: it asks every public source once and says what came back. ``ask`` puts the same questions to a real AI, one at a time,
-with each search: Enzo's own tools in a throwaway workspace and database, so chats and files are
+``sources`` uses no AI: it asks every public source once and says what came back. ``ask`` puts the questions to a real AI, one at a time: Enzo's own tools in a throwaway workspace and database, so chats and files are
 safe. A question already answered is skipped, so a stopped run goes on where it was. ``report``
-writes both side by side. ``research`` runs one deep research of two questions with Enzo's own search,
+writes them out. ``research`` runs one deep research of two questions with Enzo's own search,
 and says whether every link in its report is a page Enzo read.
 
 A "fact" question has one right answer, checked by its words. The others have no fixed answer:
-the report shows both replies for a person to judge, and never calls them right by itself.
+the report shows the reply for a person to judge, and never calls them right by itself.
 A miss names who caused it, from the record alone (see ``cause``). When the AI is at its limit or
 does not answer, nothing is written for that question and the run ends: the same command goes on.
 """
@@ -65,7 +64,6 @@ TIMEOUT_S = 600.0
 TOO_SLOW = f"no answer within {TIMEOUT_S:.0f} s"
 #: A local AI writes slowly, and a research is four helpers' work.
 RESEARCH_S = 2700.0
-ENGINES = ("tavily", "own")
 #: How a call to the AI ends when it is at its limit or cannot be reached: it says nothing of Enzo.
 NO_AI = frozenset({"rate_limit", "auth", "connection", "server_error", "timeout"})
 
@@ -192,7 +190,6 @@ async def rig(brain: str) -> AsyncIterator[tuple[str, Router, Store, dict[str, T
         accounts = build_accounts(settings, config)
         if accounts.chatgpt is None:
             accounts.enable_chatgpt(host_id(settings.config_dir), http)
-        accounts.enable_tavily(f"http://127.0.0.1:{settings.port}")
         chosen = config.brains[brain]
         if not (accounts.usable(chosen) or has_key(chosen, env)):
             raise SystemExit(f"{brain} is not connected")
@@ -205,15 +202,7 @@ async def rig(brain: str) -> AsyncIterator[tuple[str, Router, Store, dict[str, T
         )
         # One for the whole run: each site's pace holds between questions.
         own = OwnSearch(web, [AccountSearch(account), *public_sources()])
-        tools = {
-            engine: standard_tools(
-                web,
-                lambda: accounts.api_key("tavily"),
-                own if engine == "own" else None,
-                accounts.tavily_search,
-            )
-            for engine in ENGINES
-        }
+        tools = standard_tools(web, own)
         async with throwaway_database(url) as scratch:
             store = Store.from_url(scratch)
             try:
@@ -222,14 +211,13 @@ async def rig(brain: str) -> AsyncIterator[tuple[str, Router, Store, dict[str, T
                 await store.close()
 
 
-async def ask_all(brain: str, engines: list[str], only: set[int]) -> None:
+async def ask_all(brain: str, only: set[int]) -> None:
     async with rig(brain) as (model, router, store, tools):
         for question in QUESTIONS:
             if only and question.id not in only:
                 continue
-            for engine in engines:
-                if not await ask_one(question, engine, brain, model, router, store, tools[engine]):
-                    return
+            if not await ask_one(question, brain, model, router, store, tools):
+                return
 
 
 async def research(brain: str) -> None:
@@ -237,7 +225,7 @@ async def research(brain: str) -> None:
     whole = select(("research.cited",))[0]
     task = replace(whole, turns=whole.turns[:1])
     async with rig(brain) as (_model, router, store, tools):
-        async with task_service(task, router, store, tools["own"]) as (e, service):
+        async with task_service(task, router, store, tools) as (e, service):
             run = Run()
             try:
                 async with asyncio.timeout(RESEARCH_S):
@@ -262,7 +250,6 @@ async def research(brain: str) -> None:
 
 async def ask_one(
     question: Question,
-    engine: str,
     brain: str,
     model: str,
     router: Router,
@@ -270,9 +257,9 @@ async def ask_one(
     tools: ToolsFactory,
 ) -> bool:
     """False: the AI does not answer, so asking on is no use."""
-    out = folder() / f"{brain}-{engine}-{question.id:02}.json"
+    out = folder() / f"{brain}-{question.id:02}.json"
     if out.exists():
-        print(f"{question.id:02} {engine}: already done")
+        print(f"{question.id:02}: already done")
         return True
     task = EvalTask(
         id=f"q{question.id}",
@@ -302,17 +289,17 @@ async def ask_one(
     last = run.calls[-1].outcome if run.calls else "ok"
     if last in NO_AI:
         print(
-            f"STOPPED at {question.id:02} {engine}: the AI did not answer ({last}). "
+            f"STOPPED at {question.id:02}: the AI did not answer ({last}). "
             "Nothing was written for it: the same command goes on from here",
             flush=True,
         )
         return False
     if last != "ok" and run.failure is None:
         run.failure = f"the AI refused what Enzo sent ({last})"
-    record = grade(question, engine, model, run, seen)
+    record = grade(question, model, run, seen)
     out.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
     print(
-        f"{question.id:02} {engine}: {record['verdict']} in {record['seconds']} s, "
+        f"{question.id:02}: {record['verdict']} in {record['seconds']} s, "
         f"{record['searches']} searches, {record['pages_read']} pages, "
         f"{len(record['cited'])} links ({len(record['cited_unseen'])} never seen), "
         f"{len(record['cards'])} cards"
@@ -322,9 +309,8 @@ async def ask_one(
     return True
 
 
-def cause(question: Question, engine: str, run: Run, seen: Any) -> str:  # noqa: ANN401
+def cause(question: Question, run: Run, seen: Any) -> str:  # noqa: ANN401
     """Who caused a miss, from the record: what the AI was shown, and what it did with it."""
-    search = "Tavily" if engine == "tavily" else "Enzo"
     looked = [c for c in seen.calls if c.tool in ("web_search", "read_page")]
     if run.failure == TOO_SLOW:
         thinking = sum(c.latency_ms for c in run.calls) / 1000
@@ -338,12 +324,12 @@ def cause(question: Question, engine: str, run: Run, seen: Any) -> str:  # noqa:
     if not looked:
         return "the model: it never searched or read a page"
     if not any(c.status == "ok" for c in looked):
-        return f"{search}, or the internet: every search and page failed ({looked[0].result[:160]})"
+        return f"Enzo, or the internet: every search and page failed ({looked[0].result[:160]})"
     if not seen.reply.strip():
         return "the model: it was shown something and wrote no answer"
     if question.right and re.search(question.right, " ".join(c.result for c in looked)):
         return "the model: the right answer was in what it was shown"
-    return f"{search}: the right answer was in nothing it showed"
+    return "Enzo: the right answer was in nothing it showed"
 
 
 def shown_in(result: str) -> set[str]:
@@ -358,7 +344,7 @@ def silent(result: str) -> list[str]:
     return [n.strip(' "') for n in names.split(",") if n.strip()]
 
 
-def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> dict[str, Any]:  # noqa: ANN401
+def grade(question: Question, model: str, run: Run, seen: Any) -> dict[str, Any]:  # noqa: ANN401
     """What happened, from the record the run left: nothing here comes from the AI's own word."""
     addresses: set[str] = set()
     for call in seen.calls:
@@ -381,11 +367,10 @@ def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> d
         "result_from": "real AI",
         "model": model,
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "engine": engine,
         **asdict(question),
         "verdict": verdict,
         "failure": run.failure,
-        "cause": cause(question, engine, run, seen) if missed else "",
+        "cause": cause(question, run, seen) if missed else "",
         #: What Enzo stopped to ask. Nobody says yes here, so each one also cost the AI that step.
         "cards": [a.summary for a in seen.approvals],
         "seconds": round(run.latency_ms / 1000, 1),
@@ -415,31 +400,26 @@ def grade(question: Question, engine: str, model: str, run: Run, seen: Any) -> d
 def report() -> None:
     records = [
         json.loads(p.read_text(encoding="utf-8"))
-        for p in sorted(folder().glob("*-*-[0-9][0-9].json"))
+        for p in sorted(folder().glob("*-[0-9][0-9].json"))
     ]
     if not records:
         raise SystemExit("nothing to report yet: run ask first")
-    lines = ["# Tavily against Enzo's own search", ""]
+    lines = ["# Enzo's own search", ""]
     for model in sorted({r["model"] for r in records}):
         ours = [r for r in records if r["model"] == model]
         lines += [
             f"## {model} (real AI)",
             "",
-            "| Search | Asked | Right | Wrong | Failed | To judge | Typical seconds | Failed searches | Links never seen | Cards |",
-            "|---|---|---|---|---|---|---|---|---|---|",
+            "| Asked | Right | Wrong | Failed | To judge | Typical seconds | Failed searches | Links never seen | Cards |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
-        for engine in ENGINES:
-            of = [r for r in ours if r["engine"] == engine]
-            if not of:
-                continue
-            count = {v: sum(r["verdict"] == v for r in of) for v in ("right", "WRONG", "FAILED")}
-            middle = sorted(r["seconds"] for r in of)[len(of) // 2]
-            lines.append(
-                f"| {engine} | {len(of)} | {count['right']} | {count['WRONG']} | {count['FAILED']} | "
-                f"{len(of) - sum(count.values())} | {middle} | {sum(r['searches_failed'] for r in of)} | "
-                f"{sum(len(r['cited_unseen']) for r in of)} | {sum(len(r['cards']) for r in of)} |"
-            )
+        count = {v: sum(r["verdict"] == v for r in ours) for v in ("right", "WRONG", "FAILED")}
+        middle = sorted(r["seconds"] for r in ours)[len(ours) // 2]
         lines += [
+            f"| {len(ours)} | {count['right']} | {count['WRONG']} | {count['FAILED']} | "
+            f"{len(ours) - sum(count.values())} | {middle} | "
+            f"{sum(r['searches_failed'] for r in ours)} | "
+            f"{sum(len(r['cited_unseen']) for r in ours)} | {sum(len(r['cards']) for r in ours)} |",
             "",
             "Sources that did not answer, by search: "
             + (
@@ -454,18 +434,17 @@ def report() -> None:
             "Every miss, and who caused it (when its reply is right after all: the test):",
         ]
         misses = [r for r in ours if r["cause"]]
-        lines += [f"- {r['id']}. {r['engine']}, {r['verdict']}: {r['cause']}" for r in misses]
-        for number in sorted({r["id"] for r in ours}):
-            pair = [r for r in ours if r["id"] == number]
-            lines += ["", f"### {number}. {pair[0]['text']} ({pair[0]['kind']})"]
-            for r in sorted(pair, key=lambda r: ENGINES.index(r["engine"])):
-                lines += [
-                    "",
-                    f"**{r['engine']}**: {r['verdict']}, {r['seconds']} s, {r['searches']} searches, "
-                    f"{r['pages_read']} pages read, {r['pages_failed']} failed",
-                    "",
-                    *(f"> {line}" for line in (r["reply"] or r["failure"] or "").splitlines()),
-                ]
+        lines += [f"- {r['id']}. {r['verdict']}: {r['cause']}" for r in misses]
+        for r in sorted(ours, key=lambda r: r["id"]):
+            lines += [
+                "",
+                f"### {r['id']}. {r['text']} ({r['kind']})",
+                "",
+                f"{r['verdict']}, {r['seconds']} s, {r['searches']} searches, "
+                f"{r['pages_read']} pages read, {r['pages_failed']} failed",
+                "",
+                *(f"> {line}" for line in (r["reply"] or r["failure"] or "").splitlines()),
+            ]
     out = folder() / "report.md"
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines[: next(i for i, line in enumerate(lines) if line.startswith("### "))]))
@@ -480,7 +459,6 @@ def main() -> None:
     sub.add_parser("sources")
     ask = sub.add_parser("ask")
     ask.add_argument("--brain", required=True, help="a brain's name in brains.toml")
-    ask.add_argument("--engine", choices=ENGINES, action="append")
     ask.add_argument("--only", default="", help="question numbers, e.g. 1,14,24")
     sub.add_parser("report")
     deep = sub.add_parser("research")
@@ -490,7 +468,7 @@ def main() -> None:
         asyncio.run(sources())
     elif args.do == "ask":
         only = {int(n) for n in args.only.split(",") if n}
-        asyncio.run(ask_all(args.brain, args.engine or list(ENGINES), only))
+        asyncio.run(ask_all(args.brain, only))
     elif args.do == "research":
         asyncio.run(research(args.brain))
     else:

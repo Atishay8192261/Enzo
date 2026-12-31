@@ -12,6 +12,8 @@ from markdown_it import MarkdownIt
 
 from enzo.brain import Message
 from enzo.library import Library
+from enzo.search import OwnSearch, own_search_tool
+from enzo.search.sources import Ask, Found, PublicSource
 from enzo.store.repository import Store
 from enzo.tools import web as w
 from enzo.tools.stored import OutputStore
@@ -296,21 +298,24 @@ def public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(w, "_proxied", lambda _host: False)
 
 
-class Web:
-    """Tavily and two pages, recording each request (nothing leaves the test)."""
+class Web(PublicSource):
+    """One place to search and two pages, recording each request (nothing leaves the test)."""
+
+    name = "a fake source"
 
     def __init__(self) -> None:
         self.asked: list[str] = []
 
+    def suits(self, _ask: Ask) -> bool:
+        return True
+
+    async def find(self, _ask: Ask, _http: httpx2.AsyncClient) -> list[Found]:
+        self.asked.append(self.name)
+        return [Found("X", MAKER, "750 W"), Found("Shop", SHOP, "$1,799 today")]
+
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         url = str(request.url)
         self.asked.append(url)
-        if url == w.TAVILY_SEARCH:
-            hits = [
-                {"title": "X", "url": MAKER, "content": "750 W"},
-                {"title": "Shop", "url": SHOP, "content": "$1,799 today"},
-            ]
-            return httpx2.Response(200, json={"query": "q", "results": hits})
         if url == MOVED:
             return httpx2.Response(301, headers={"location": REVIEW})
         page = PAGES.get(url)
@@ -361,7 +366,8 @@ async def rig(
     f.rig.service.registry.retain = outputs
     web = Web()
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(web), follow_redirects=False)
-    for t in w.web_tools(tavily_key=lambda: None, http=http):
+    search = own_search_tool(OwnSearch(http, [web]))
+    for t in w.web_tools(search=search, http=http):
         f.rig.service.registry.register(t)
     library = Library(store.engine, tmp_path)
     f.flows.finishers[DEEP_RESEARCH.name] = Research(store, f.rig.helpers.store, library, outputs)
@@ -409,7 +415,7 @@ async def test_every_citation_in_the_report_is_a_page_the_run_read(
     library = Library(store.engine, tmp_path)
     assert saved.casefold() in await library.paths()
     # Only the search and the pages the steps read went out.
-    assert sorted(web.asked) == sorted([w.TAVILY_SEARCH, MAKER, MOVED, REVIEW, GONE])
+    assert sorted(web.asked) == sorted([Web.name, MAKER, MOVED, REVIEW, GONE])
 
 
 async def test_a_page_too_long_for_the_context_still_counts_whole(

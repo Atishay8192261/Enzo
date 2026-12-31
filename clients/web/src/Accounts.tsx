@@ -11,9 +11,6 @@ import {
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
-  signInWithTavily,
-  TAVILY_ACCOUNT_URL,
-  TAVILY_MANUAL,
 } from "@enzo/chat";
 import type { Disconnected, ProviderConnection } from "@enzo/sdk";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
@@ -40,7 +37,6 @@ const NAMES: Record<string, string> = {
   anthropic: "Anthropic",
   xai: "xAI",
   moonshot: "Moonshot",
-  tavily: "Tavily",
   github: "GitHub",
   google: "Google",
   maps: "Google Maps",
@@ -170,31 +166,6 @@ export function Accounts({
             text: `${result.text} To retry in Accounts, choose Continue with Google.`,
             error: true,
           };
-    });
-  };
-
-  /** Tavily's own sign-in page in a new tab. */
-  const continueWithTavily = () => {
-    const tab = blankTab();
-    const stop = new AbortController();
-    let sent = false;
-    setNotice(null);
-    void run("tavily", async () => {
-      const result = await signInWithTavily(client, {
-        signal: stop.signal,
-        open: (url) => {
-          sendTo(tab, url);
-          sent = true;
-        },
-        waiting: (url) =>
-          setNotice({
-            text: "Finish signing in with Tavily in the new tab.",
-            link: { href: url, label: "Open the sign-in page" },
-            cancel: () => stop.abort(),
-          }),
-      });
-      if (!sent || result.cancelled) tab?.close(); // it never got a page to show, or no longer
-      return { text: result.text, error: !result.ok && !result.cancelled };
     });
   };
 
@@ -377,16 +348,6 @@ export function Accounts({
                       Continue with ChatGPT
                     </button>
                   )}
-                  {c.methods.includes("tavily") && (
-                    <button
-                      type="button"
-                      className="tavily"
-                      disabled={busy !== null}
-                      onClick={() => continueWithTavily()}
-                    >
-                      Continue with Tavily
-                    </button>
-                  )}
                   <KeyForm
                     provider={c.provider}
                     {...(c.provider === "github"
@@ -457,7 +418,6 @@ function leaveQuestion(c: ProviderConnection): string {
   if (c.method === "chatgpt") return "Sign out of ChatGPT?";
   if (c.method === "google") return "Sign out of Google?";
   if (c.method === "github") return "Sign out of GitHub?";
-  if (c.method === "tavily") return "Sign out of Tavily?";
   return `Disconnect ${named(c.provider)}?`;
 }
 
@@ -486,13 +446,6 @@ const SIGN_INS: Record<
     ended: "GitHub removed Enzo's access.",
     manual: GITHUB_MANUAL,
     link: { href: GITHUB_APPLICATIONS_URL, label: "GitHub Settings → Applications" },
-  },
-  tavily: {
-    name: "Tavily",
-    by: "Tavily",
-    ended: "Tavily ended Enzo's access.",
-    manual: TAVILY_MANUAL,
-    link: { href: TAVILY_ACCOUNT_URL, label: "Your Tavily account" },
   },
 };
 

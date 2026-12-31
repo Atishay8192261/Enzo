@@ -75,7 +75,6 @@ from enzo.subagents import HelperStore, Subagents
 from enzo.tools.files import HIDDEN
 from enzo.tools.focus import in_toolbox
 from enzo.tools.registry import Tool, ToolRegistry, plain_words
-from enzo.tools.web import AccountSearch
 from enzo.tracing import brain_step, tool_step
 from enzo.workflows import Workflows, WorkflowStore, workflow_tools
 from enzo.workflows.builtin import DEEP_RESEARCH
@@ -110,9 +109,7 @@ type ToolsFactory = Callable[[TaskEnv], Sequence[Tool[Any, Any]]]
 
 def standard_tools(
     http: httpx2.AsyncClient,
-    tavily_key: Callable[[], str | None],
-    own_search: OwnSearch | None = None,
-    tavily_account: Callable[[], AccountSearch | None] = lambda: None,
+    search: OwnSearch,
 ) -> ToolsFactory:
     """The tools the gateway gives the user (minus connectors), bound to the task's workspace."""
 
@@ -126,9 +123,7 @@ def standard_tools(
             people=env.people,
             tracked=env.tracked,
             http=http,
-            tavily_key=tavily_key,
-            own_search=own_search,
-            tavily_account=tavily_account,
+            search=search,
         )
 
     return make

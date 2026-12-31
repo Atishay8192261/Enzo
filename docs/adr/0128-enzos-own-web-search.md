@@ -1,13 +1,12 @@
 # ADR 0128 — Enzo searches, reads and researches the web itself
 
-- **Status:** Accepted as a direction (2026-12-24, Atishay: drop Tavily, build it in the project). The default once
-  decision 6 is met.
+- **Status:** Accepted (2026-12-24, Atishay: drop Tavily, build it in the project; 2026-12-30: take it off completely).
 - **Spec:** §7.2.2 and §7.2.4 (browser, text-fetch), §12.4 (untrusted content), §12.5 (what leaves the computer)
-- **Replaces, when done:** decision 1 of ADR 0011 and ADR 0114 (Tavily). **Builds on:** ADR 0027 (browser), 0066 (research).
+- **Replaces:** decision 1 of ADR 0011 and ADR 0114 (Tavily). **Builds on:** ADR 0027 (browser), 0066 (research).
 
 ## Context
 
-All of Enzo's web search is one rented service, Tavily. Atishay wants the search, research and browser agent to be
+All of Enzo's web search was one rented service, Tavily. Atishay wants the search, research and browser agent to be
 Enzo's own. No program can hold an index of the whole web, so something outside must still say which pages exist. What
 Enzo can own is the rest: wording the searches, asking several places at once, ranking, reading, checking, citing.
 
@@ -38,10 +37,8 @@ Enzo can own is the rest: wording the searches, asking several places at once, r
    alone is 44.9 MB of download on a Mac) and those guards written, tested and reviewed a second time. The time goes to
    waiting for websites, which neither language makes faster. No package is added: `httpx2`, `lxml`, `trafilatura`,
    `pypdf` and `playwright` are already installed.
-6. **Tavily goes last, alone.** Enzo's own search is the default only once both have answered the same questions with
-   a real AI and Enzo's own did at least as well. From then on Tavily gets no query and its saved key is only kept to be
-   signed out of; `ENZO_SEARCH=tavily` is the way back. Its code, sign-in and docs leave after that, in a change of their
-   own.
+6. **Tavily is gone:** its code, sign-in, key and docs, in a change of their own that merges right after the search.
+   A key that Enzo 0.4.1 saved for it is deleted when Enzo next starts, since no screen could remove it any more.
 
 ## Consequences
 

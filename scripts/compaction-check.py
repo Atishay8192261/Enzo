@@ -80,7 +80,9 @@ with httpx2.Client(base_url=BASE, headers=HEADERS, timeout=300) as c:
     results["the reopened chat marks the summary"] = any("summarized" in m for m in shown)
 
     paste_chat = c.post("/conversations", json={"kind": "main"}).json()["id"]
-    doc = "".join(f"Clause {i}: the tenant pays {i * 3} euros on day {i % 28 + 1}.\n" for i in range(9_000))
+    doc = "".join(
+        f"Clause {i}: the tenant pays {i * 3} euros on day {i % 28 + 1}.\n" for i in range(9_000)
+    )
     p = turn(c, paste_chat, doc + "\nWhat does Clause 7777 say exactly?")
     print("paste:", p.get("text"))
     results["a ~500K-character paste is answered from the stored file"] = "23331" in (

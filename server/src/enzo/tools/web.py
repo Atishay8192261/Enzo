@@ -1,8 +1,6 @@
 """Web tools: search and read pages as text (spec §7.2.2 Browser, §7.2.4 text-fetch mode).
 
-- ``web_search`` uses Tavily. Without an account it uses Tavily's keyless mode (free,
-  rate-limited); signing in with ``/login tavily`` (ADR 0114) or a key raises the limits. Only
-  the query leaves the machine.
+- ``web_search`` is Enzo's own (ADR 0128, ``enzo.search``).
 - ``read_page`` fetches the page itself (the URL is not sent to a third party) and keeps only the
   main text. It refuses private and internal addresses, so content met along the way cannot point
   Enzo at the user's router or a cloud metadata service (SSRF). A failed fetch says only that the
@@ -19,10 +17,10 @@ import re
 import socket
 import urllib.request
 import warnings
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import unquote_plus, urljoin, urlsplit
 
 import httpx2
@@ -52,15 +50,10 @@ async def parsed[**P, T](work: Callable[P, T], *args: P.args, **kwargs: P.kwargs
     )
 
 
-TAVILY_SEARCH = "https://api.tavily.com/search"
 USER_AGENT = "Enzo/0.1 (personal AI agent; reads pages on its user's request)"
 MAX_PAGE_BYTES = 3_000_000
 MAX_REDIRECTS = 5
 TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
-
-type KeyLookup = Callable[[], str | None]
-#: Searches as the signed-in Tavily account (ADR 0114); None: its answer could not be read.
-type AccountSearch = Callable[["SearchParams"], Awaitable["SearchResults | None"]]
 
 
 class WebToolError(Exception):
@@ -76,26 +69,6 @@ class WebToolError(Exception):
 
 class _Params(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class SearchParams(_Params):
-    query: str = Field(
-        min_length=1,
-        max_length=400,
-        description=(
-            "What to search the web for: the topic only. It goes to a search company, so never "
-            "put the user's or their family's names, address, contact details, ID numbers or a "
-            "private detail about them in it unless they asked: 'alcohol-free restaurants "
-            "Austin', not 'restaurant for my pregnant wife'."
-        ),
-    )
-    max_results: int = Field(default=5, ge=1, le=10, description="How many results to return.")
-    topic: Literal["general", "news", "finance"] = Field(
-        default="general", description="Use news for current events, finance for markets."
-    )
-    time_range: Literal["day", "week", "month", "year"] | None = Field(
-        default=None, description="Only results published within this period."
-    )
 
 
 class SearchHit(BaseModel):
@@ -133,36 +106,8 @@ class Page(BaseModel):
     cite: str = ""
 
 
-def web_tools(
-    *,
-    tavily_key: KeyLookup,
-    http: httpx2.AsyncClient,
-    tavily_account: Callable[[], AccountSearch | None] = lambda: None,
-    search_tool: Tool[Any, Any] | None = None,
-) -> list[Tool[Any, Any]]:
-    """The web tools, bound to the user's Tavily sign-in or key (if any) and a shared HTTP
-    client. ``search_tool``: Enzo's own search (ADR 0128), in Tavily's place."""
-
-    @tool(
-        name="web_search",
-        description=(
-            "Search the web for current information: news, prices, facts, documentation. "
-            "Returns titles, addresses and short snippets; cite the address of what you use. "
-            "Read a result in full with read_page."
-        ),
-        timeout_s=30,
-        untrusted_output=True,
-        activity=_search_activity,
-        # The query leaves the computer: private details in it ask first (§12.5, ADR 0029).
-        summary=lambda p: f"Search the web for “{plain_words(p.query, 160)}”",
-        outbound=lambda p: [Outgoing(p.query, "search")],
-        reads=True,
-    )
-    async def web_search(params: SearchParams) -> SearchResults:
-        account = tavily_account()
-        if account is not None and (found := await account(params)) is not None:
-            return found
-        return await search(params, http=http, key=tavily_key())
+def web_tools(*, search: Tool[Any, Any], http: httpx2.AsyncClient) -> list[Tool[Any, Any]]:
+    """The web tools: the ``search`` tool and a page reader on a shared HTTP client."""
 
     @tool(
         name="read_page",
@@ -182,11 +127,7 @@ def web_tools(
     async def read_page(params: ReadParams) -> Page:
         return await fetch_page(params, http=http)
 
-    return [search_tool or web_search, read_page]
-
-
-def _search_activity(params: SearchParams) -> str:
-    return f"Searching the web for “{plain_words(params.query, 60)}”"
+    return [search, read_page]
 
 
 def address_words(url: str) -> str:
@@ -219,49 +160,6 @@ def page_name(url: str) -> str:
     rest = url.split("://", 1)[-1].split("#", 1)[0].split("?", 1)[0]
     rest = rest.removeprefix("www.").rstrip("/")
     return plain_words(rest, 60) or url
-
-
-async def search(
-    params: SearchParams, *, http: httpx2.AsyncClient, key: str | None
-) -> SearchResults:
-    body: dict[str, object] = {
-        "query": params.query,
-        "max_results": params.max_results,
-        "topic": params.topic,
-        "search_depth": "basic",  # 1 credit; "advanced" costs 2 (docs.tavily.com, read 2026-11-18)
-    }
-    if params.time_range:
-        body["time_range"] = params.time_range
-    # A connected key takes precedence; keyless mode is free but rate-limited.
-    headers = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
-    try:
-        response = await http.post(TAVILY_SEARCH, json=body, headers=headers)
-    except httpx2.HTTPError as exc:
-        msg = f"could not reach the search service ({type(exc).__name__})"
-        raise WebToolError(msg) from exc
-    if response.status_code == 401:
-        msg = "the search service rejected the Tavily key: run /login tavily key with a new one"
-        raise WebToolError(msg)
-    if response.status_code in (429, 432, 433, 434):
-        msg = "web search limit reached" + (
-            "" if key else ": sign in to a free Tavily account with /login tavily for more searches"
-        )
-        raise WebToolError(msg)
-    if response.status_code != 200:
-        msg = f"the search service failed (HTTP {response.status_code})"
-        raise WebToolError(msg)
-    data = response.json()
-    hits = [
-        SearchHit(
-            title=r.get("title") or r["url"],
-            url=r["url"],
-            snippet=r.get("content") or "",
-            cite=citation(r["url"]),
-        )
-        for r in data.get("results", [])
-        if isinstance(r, dict) and isinstance(r.get("url"), str)
-    ]
-    return SearchResults(query=params.query, results=hits)
 
 
 async def fetch_page(params: ReadParams, *, http: httpx2.AsyncClient) -> Page:

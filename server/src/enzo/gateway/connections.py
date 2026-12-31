@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, params
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from enzo.accounts import shipped
-from enzo.accounts.check import check_api_key, check_tavily_key
+from enzo.accounts.check import check_api_key
 from enzo.accounts.service import (
     AccountsService,
     CheckFailedError,
@@ -75,8 +75,8 @@ class ConnectionOut(BaseModel):
 class DisconnectOut(BaseModel):
     """What disconnecting did, as facts: each app words it for its own screen (#47)."""
 
-    #: How the account was connected: "api_key", "chatgpt", "google", "github",
-    #: "tavily"; None: not connected.
+    #: How the account was connected: "api_key", "chatgpt", "google", "github";
+    #: None: not connected.
     method: str | None
     #: The signed-in account, e.g. its email.
     label: str | None
@@ -108,15 +108,8 @@ class CheckOut(BaseModel):
     detail: str | None = None
 
 
-#: Accounts that tools use, besides model providers. Web search works without one (keyless).
+#: Accounts that tools use, besides model providers.
 SERVICES = {
-    "tavily": Service(
-        name="tavily",
-        purpose="no longer used: Enzo searches the web itself",
-        tools=("web_search",),
-        env_var="TAVILY_API_KEY",
-        check=check_tavily_key,
-    ),
     "github": Service(
         name="github",
         purpose="issues, pull requests, CI and releases on your repos",
@@ -165,10 +158,12 @@ def build_accounts(cfg: Settings, config: BrainsConfig) -> AccountsService:
         return accounts
     store = CredentialStore(vault, cfg.config_dir / "connections.json")
     try:
-        if "telegram" in store.connections():  # removed 2026-12-05: its saved bot token goes too
-            store.disconnect("telegram")
+        # Services Enzo no longer uses: what an older Enzo saved for them goes too (ADR 0128).
+        for gone in ("telegram", "tavily"):
+            if gone in store.connections():
+                store.disconnect(gone)
     except (OSError, ValidationError):  # a broken index must not stop Enzo starting
-        log.warning("accounts.telegram_cleanup_failed")
+        log.warning("accounts.cleanup_failed")
     accounts = AccountsService(
         config,
         store,
@@ -236,7 +231,6 @@ _NAMES = {
     "openai": "OpenAI",
     "xai": "xAI",
     "moonshot": "Moonshot",
-    "tavily": "Tavily",
     "github": "GitHub",
     "google": "Google",
     "maps": "Google Maps",
