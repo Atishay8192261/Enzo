@@ -469,7 +469,7 @@ ASKS: tuple[Ask, ...] = (
         "goal-check-in",
         (
             Say(
-                "goal: read 12 books this yr. check in w me sundays at 6pm",
+                "goal: read 12 books in the next 12 months. check in w me sundays at 6pm",
                 (
                     row(
                         "jobs",

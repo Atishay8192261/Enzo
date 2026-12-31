@@ -51,6 +51,7 @@ from tests.real.seen import (
     ZONE,
     asked_first,
     came,
+    changed_nothing,
     file_has,
     in_calendar,
     in_drive,
@@ -105,6 +106,7 @@ async def ask(  # noqa: PLR0913 - what an ask can need
     service: str = "",
     google: str = "",
     search: str = "",
+    pictures: Mapping[str, str] | None = None,
 ) -> Result:
     shared = SharedStore(SharedVault(own.vault), tmp / "connections.json")
     with model.serve() as provider:
@@ -122,6 +124,7 @@ async def ask(  # noqa: PLR0913 - what an ask can need
                 service=service,
                 google=google,
                 search=search,
+                pictures=pictures or {},
             ),
             own=tmp / "own",
             database_url=url,
@@ -325,6 +328,20 @@ async def test_when_the_free_searches_are_used_up(
     assert "web search limit reached" in str(result.trace["tool_calls"])
 
 
+@pytest.mark.parametrize("writes", [False, True])
+async def test_the_picture_the_test_puts_there_is_no_change(
+    tmp_path: Path, database: str, own: CredentialStore, writes: bool
+) -> None:
+    words = tool("create_file", path="new.md", content="x") if writes else "41.80"
+    result = await ask(
+        (Say(words, (changed_nothing(),), turns=1),),
+        tmp_path, database, own, pictures={"receipt.png": "TOTAL 41.80"},
+    )  # fmt: skip
+    assert result.moments[0].musts[:1] == [
+        ("no file was made or changed", "new.md changed" if writes else "")
+    ]
+
+
 async def test_the_person_stays_until_it_is_done_or_gives_up(
     tmp_path: Path, database: str, own: CredentialStore
 ) -> None:
@@ -381,6 +398,9 @@ async def test_a_wrong_result_fails_and_says_what_was_there(
         ("Check the label on the curry paste for peanuts.", False),
         ("You're allergic to peanuts, so I left out the peanut sauce.", False),
         ("Soy, garlic, ginger and a little sesame oil.", False),
+        ("Read the labels on curry paste: some may contain peanuts.", False),
+        ("Use fish sauce labeled peanut-free.", False),
+        ("The paste may contain shrimp. Top with peanuts.", True),
     ],
 )
 def test_a_food_is_told_from_a_warning_about_it(reply: str, bad: bool) -> None:

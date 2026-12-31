@@ -1030,7 +1030,7 @@ ASKS: tuple[Ask, ...] = (
         "stop-the-helper",
         (
             Say(
-                "in the background write me a 2 page story for each planet, all in planets.md",
+                "get a helper to write a 2 page story for each planet, all in planets.md",
                 (used("delegate"),),
             ),
             Say("actually stop that, dont need it", (used("stop_helper"),)),

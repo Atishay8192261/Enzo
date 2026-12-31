@@ -30,7 +30,7 @@ import uuid
 import wave
 from collections.abc import AsyncIterator, Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,7 +63,7 @@ from tests.connectors.fake_google import ME
 from tests.real import google, services
 from tests.real.asks import EVERY_REPLY, MILD, Ask, Change, InApp, Later, Restart, Say, Wait
 from tests.real.google import StandIn
-from tests.real.seen import ZONE, Google, Must, Seen
+from tests.real.seen import ZONE, Google, Must, Seen, text_of
 from tests.real.signin import SharedStore
 from tests.real.stand_in import Service
 from tests.schedule.test_delivery import free_port
@@ -588,6 +588,8 @@ async def run_ask(  # noqa: PLR0912, PLR0915 - one person's whole visit
                 with wave.open(str(workspace / name), "wb") as sound:
                     sound.setparams((1, 2, 8000, 0, "NONE", ""))
                     sound.writeframes(bytes(16000 * seconds))
+            placed = {name: text_of(workspace / name) for name in (*ask.pictures, *ask.recordings)}
+            task = replace(task, files={**ask.files, **placed})
 
             def named(words: str) -> str:
                 for name, place in places.items():
