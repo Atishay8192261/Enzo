@@ -66,6 +66,9 @@ from enzo.tools.registry import (
 log = logging.getLogger(__name__)
 
 DEFAULT_MAX_STEPS = 16
+#: For a turn that works in an app or on a page: Enzo asks for one step per reply there, since the
+#: screen changes after each, so the same job takes more replies.
+SCREEN_STEPS = 40
 
 type StopReason = Literal[
     "final_answer",
@@ -209,7 +212,7 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
     history: Sequence[Message],
     *,
     task: TaskKind = "streaming",
-    max_steps: int = DEFAULT_MAX_STEPS,
+    max_steps: int | None = None,
     max_output_tokens: int = 16_000,
     budget_tokens: int | None = None,
     decisions: Mapping[str, bool] | None = None,
@@ -303,7 +306,9 @@ async def run_turn(  # noqa: PLR0913 - keyword-only turn settings
                 if isinstance(event, TurnDone):
                     return
             continue
-        if (halt := _halt(turn, stop, max_steps, registry)) is not None:
+        if (
+            halt := _halt(turn, stop, _step_limit(turn, registry, max_steps), registry)
+        ) is not None:
             yield halt
             return
         if steer is not None and turn.steps:
@@ -329,6 +334,15 @@ def _approval_queue(
         ]
     covered = [r for r in asking if r.session is not None and r.session.key in granted]
     return covered, [r for r in asking if r not in covered]
+
+
+def _step_limit(turn: _Turn, registry: ToolRegistry, max_steps: int | None) -> int:
+    """More steps for a turn that works in an app or on a page; a limit set for it (a workflow
+    step's) stays."""
+    if max_steps is not None:
+        return max_steps
+    used = (registry.get(o.call.name) for o in turn.tool_outcomes)
+    return SCREEN_STEPS if any(t and (t.acts or t.observes) for t in used) else DEFAULT_MAX_STEPS
 
 
 @dataclass(frozen=True, slots=True)

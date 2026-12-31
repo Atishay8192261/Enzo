@@ -45,6 +45,13 @@ class Rect:
     def area(self) -> float:
         return max(self.w, 0) * max(self.h, 0)
 
+    def within(self, other: "Rect") -> "Rect | None":
+        """The part of it inside ``other``; None when it lies outside."""
+        x, y = max(self.x, other.x), max(self.y, other.y)
+        w = min(self.x + self.w, other.x + other.w) - x
+        h = min(self.y + self.h, other.y + other.h) - y
+        return Rect(x, y, w, h) if w > 0 and h > 0 else None
+
     def overlaps(self, other: "Rect") -> bool:
         return (
             self.x < other.x + other.w
@@ -139,6 +146,8 @@ class Tree:
     nodes: tuple[Node, ...]
     #: Elements were left out (the window has more than Enzo reads at once).
     cut: bool = False
+    #: A list or page in it goes on past what is on screen.
+    more: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -344,7 +344,7 @@ class ConversationService:
         people: People | None = None,
         tracked: Tracked | None = None,
         index: SemanticIndex | None = None,
-        max_steps: int = 16,
+        max_steps: int | None = None,
         outputs: OutputStore | None = None,
         hooks: Sequence[TurnHooks] = (),
         discretion: Discretion | None = None,

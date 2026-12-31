@@ -117,11 +117,26 @@
       task goes on: the chat still has the sign.
     - Not built: the persona in the status bar (no decision yet).
 
+13. **The same help for every model (2026-12-29):** on Dec 2 a small model only opened apps and never got
+    on. Reading the code for what Enzo itself did to it found six causes besides the clicks (#11):
+    - An app that was still opening, or running with every window closed, gave an empty first view. Enzo now
+      waits for its window (5 s), opens a closed one again, and says so when there is none.
+    - macOS lists every row of a list, on screen or not, so a long one filled the 400 elements before the rest
+      of the window was read. Rows scrolled away are left out (`enzo.desktop.walk`), as on Linux.
+    - The middle of a long page was a point far off the screen. An element's frame is now the part that shows.
+    - Menus were not in the view at all. The app's menu bar is (without Apple's own menu), and an open
+      menu's items.
+    - A click that did nothing looked like one that worked. The view now says when a step changed nothing.
+    - A turn ended after 16 replies, though Enzo asks for one step per reply here: 40 in an app or on a page
+      (`SCREEN_STEPS`). Every 20th step still asks after outside content (ADR 0104).
+
 ## Limits (honest)
 
 - macOS is verified only against PyObjC's metadata here; the laptop test runs it for real
   (docs/ops/desktop.md). Newer macOS versions may ask again for Screen Recording from time to
   time (not checked here).
+- Decision 13 is tested on a fake desktop and, for what Linux shares, a real app on Xvfb. The macOS part (menus, scroll
+  areas) has not run on a Mac.
 - Labels can lie: an app could call "Send" something else. The brain's own words also count,
   and Enter in fields asks, but a mislabelled button in an app with no accessibility can slip.
 - Apps that share no elements get no refs and no secret masking beyond Enzo's text rules.
