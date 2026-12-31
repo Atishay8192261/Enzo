@@ -425,6 +425,7 @@ async def test_the_app_registers_the_core_tools(
         "search_past_chats",
         "run_command",
         "read_stored_output",
+        "view_image",  # a picture in the Enzo folder
         "transcribe_recording",  # what was said in the recording is outside content
         *(n for n in names if n.startswith("browser_") and n != "browser_close"),
         *(n for n in names if n.startswith("computer_") and n != "computer_finish"),
