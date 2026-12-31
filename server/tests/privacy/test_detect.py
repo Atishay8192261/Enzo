@@ -227,6 +227,16 @@ def test_an_email_that_quotes_a_memory_says_so_but_a_search_does_not() -> None:
     assert found("It is in the box over there", known=common) == []
 
 
+def test_a_row_of_sizes_is_no_account_number() -> None:
+    """Five kettle temperatures passed the card check (Luhn), and a search for them asked first."""
+    kettle = "site:cuisinart.com CPK-17 instruction booklet pdf 160 175 185 190 200"
+    assert found(kettle, "search") == []
+    # A card number stays one however it is grouped.
+    for number in ("4242 4242 4242 4242", "4242424242424242", "3782 822463 10005"):
+        assert found(f"card {number}") == [("ids", f"ending {number.replace(' ', '')[-4:]}")]
+    assert found("424 242 424 242 424 2") == [("ids", "ending 4242")]
+
+
 # ---------- the card's words ----------
 
 

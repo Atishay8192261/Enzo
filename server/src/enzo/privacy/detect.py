@@ -26,6 +26,7 @@ charity run") is flagged anyway. A flag is a note or a question, never a block.
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Literal
 
 from enzo.memory.guard import KEY_SHAPES
@@ -578,7 +579,7 @@ def _numbers(text: str) -> list[Finding]:
                 continue
             out.append(Finding("ids", _masked(m.group()), span=(m.start(), m.end())))
     for m in _DIGIT_RUN.finditer(text):
-        if _luhn(re.sub(r"\D", "", m.group())):
+        if _luhn(re.sub(r"\D", "", m.group())) and not _row_of_sizes(m.group()):
             out.append(Finding("ids", _masked(m.group()), span=(m.start(), m.end())))
     for pattern in (KEY_SHAPES, _PASSWORD):
         for m in pattern.finditer(text):
@@ -741,6 +742,13 @@ def _loose(words: str) -> str:
 
 def _within(at: int, found: Iterable[Finding]) -> bool:
     return any(f.span[0] <= at < f.span[1] for f in found)
+
+
+def _row_of_sizes(run: str) -> bool:
+    """Short numbers, each larger than the one before ("160 175 185 190 200"): cards and accounts
+    are not written that way."""
+    groups = [int(g) for g in re.split(r"[ -]", run)]
+    return max(groups) < 1000 and all(a < b for a, b in pairwise(groups))
 
 
 def _luhn(digits: str) -> bool:

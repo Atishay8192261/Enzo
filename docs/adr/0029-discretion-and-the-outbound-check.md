@@ -82,6 +82,10 @@ search, a page address, a typed form field) would carry it with no card at all.
    (`phonenumberslite`, a 0.5 MB wheel) was weighed: it needs the user's region for national numbers,
    which Enzo does not know, so hand-built shapes plus the user's own numbers are used.
 
+   **Account numbers (amended 2026-12-30):** a row of numbers under 1,000, each larger than the one
+   before ("160 175 185 190 200"), is a row of sizes, not a card or account number, even when
+   its digits pass the card check (Luhn).
+
    **Points (amended 2026-12-16, #172):** coordinates the user gave (memory, people, this chat)
    are theirs, like their address. A point is decimal degrees, latitude first, at least two
    decimals each, with optional degree signs and N/S/E/W letters ("37.3349, -122.0090",
