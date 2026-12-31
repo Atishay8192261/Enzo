@@ -35,6 +35,7 @@ from enzo.evals.harness import settle, task_service
 from enzo.evals.suite import EvalTask
 from enzo.paths import data_dir
 from enzo.tools.focus import in_toolbox
+from enzo.tools.stored import OutputStore, stored_tools
 from tests.auto.compare import OUT, Rig, _ended, _rig, mail_tools
 from tests.auto.jobs import Mail
 
@@ -138,6 +139,15 @@ async def run(
     out: list[Done] = []
     async with task_service(task, rig.router(first), rig.store, rig.made) as (env, service):
         service.images = rig.images
+        ctx = rig.config.context  # long texts are kept outside the chat, as in the app
+        service.outputs = OutputStore(
+            env.workspace.parent / "context",
+            tool_inline_chars=ctx.tool_inline_chars,
+            paste_inline_chars=ctx.paste_inline_chars,
+            excerpt_chars=ctx.excerpt_chars,
+        )
+        for t in stored_tools(service.outputs):
+            service.registry.register(t)
         for t in in_toolbox("google", mail_tools([PARCEL])):
             service.registry.register(t)
         chat = await rig.store.create_conversation(brain=first)

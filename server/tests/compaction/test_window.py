@@ -1,5 +1,6 @@
 """The context window inside the agent loop: count before every call, compact when over budget."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -236,6 +237,15 @@ async def test_a_summary_in_the_wrong_form_is_asked_for_again_with_what_was_wron
     assert "last try" not in first
     assert "last try" in second
     assert "notes" in third[len(first) :]  # it hears what was wrong
+
+
+async def test_a_summary_with_objects_where_texts_belong_is_read() -> None:
+    fact = {"text": "The lease ends on March 3, 2029.", "source": "turn 7", "date": None}
+    told = json.dumps({"story": "A lease was read.", "facts": [fact, "Mia can't eat walnuts."]})
+    fakes = brains(quick={"bad_summaries": [told]})
+    _, _, window, _ = await run([*chat(24), Message.user("next")], fakes=fakes)
+    facts = [f.text for f in window.made[0].summary.facts]
+    assert facts[:2] == ["The lease ends on March 3, 2029. | turn 7", "Mia can't eat walnuts."]
 
 
 async def test_with_no_summary_a_chat_too_long_goes_on_with_its_transcript_stored(

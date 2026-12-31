@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from enzo.brain.models import IMAGE_ID_PATTERN, Message, TextPart, ToolCall, ToolResult, ToolSpec
 from enzo.tools.fence import fence, unfence
@@ -73,7 +73,14 @@ class Summary(_Frozen):
     images: tuple[StoredRef, ...] = ()
 
 
-type Line = Annotated[str, Field(min_length=1, max_length=600)]
+def _as_text(value: object) -> object:
+    """A small model may write an object where a text belongs: its values, in one line."""
+    if isinstance(value, dict):
+        return " | ".join(str(v) for v in value.values() if v not in (None, "", [], {}))
+    return value
+
+
+type Line = Annotated[str, BeforeValidator(_as_text), Field(min_length=1, max_length=600)]
 
 
 class ImageNote(BaseModel):

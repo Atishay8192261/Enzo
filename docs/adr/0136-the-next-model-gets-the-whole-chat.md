@@ -32,4 +32,4 @@ one summary of the older part and the newest messages as they were.
 - The new model reads the whole chat once at its full price: 60,000 tokens cost 3.0 credits on GPT-6.2 Sol, 0.15 on each
   message after that. A summary first would still cost about 2.2 (the newest 30,000 stay as they are), and it loses words. So the whole chat goes.
 - `invalid_encrypted_content` is known from others' reports, not seen in Enzo.
-- Real AI (ChatGPT and gpt-oss 20B): 6 of 8 before the summary row; that row is NOT TESTED. Claude, Gemini, Grok and Kimi cannot be tested now.
+- Real AI (ChatGPT and gpt-oss 20B): 7 of 8. The local model wrote objects where texts belong, three times; since then such a summary is read. That is NOT TESTED on real AI. Claude, Gemini, Grok and Kimi cannot be tested now.
