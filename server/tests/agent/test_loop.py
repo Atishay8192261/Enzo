@@ -8,7 +8,11 @@ import pytest
 from enzo.agent.approvals import approval_request
 from enzo.agent.history import open_calls
 from enzo.agent.loop import (
+    CLOSE,
     CUT_CALL,
+    DEFAULT_MAX_STEPS,
+    SCREEN_STEPS,
+    UNCHANGED,
     AgentEvent,
     ApprovalNeeded,
     ToolFinished,
@@ -119,13 +123,52 @@ async def test_invalid_call_is_rejected_before_running_then_retried() -> None:
 
 
 async def test_a_looping_task_stops_at_max_steps_with_a_report() -> None:
-    """Spec §4.3: a task that would loop stops at the limit and says what was tried."""
+    """Spec §4.3: a task that would loop stops at the limit. It is asked for its answer once, and
+    when it asks for a step instead, Enzo says what was tried."""
     brain = ScriptedBrain([calls(call("step", str(i), f"c{i}")) for i in range(10)])
     _, out = await run(brain, t.registry(), max_steps=3)
-    assert (out.stop, out.steps, len(brain.calls)) == ("max_steps", 3, 3)
+    assert (out.stop, out.steps, len(brain.calls)) == ("max_steps", 3, 4)
     assert "Stopped after 3 steps" in out.text
     assert "Tried: Doing 0, Doing 1, Doing 2." in out.text
     assert "Still open: do the thing" in out.text
+
+
+async def test_a_job_out_of_steps_still_ends_with_an_answer() -> None:
+    steps = [calls(call("step", str(i), f"c{i}")) for i in range(2)]
+    brain = ScriptedBrain([*steps, Message.assistant("Two are done, one is left.")])
+    _, out = await run(brain, t.registry(), max_steps=2)
+    assert (out.stop, out.text, out.steps) == ("final_answer", "Two are done, one is left.", 2)
+    last = brain.calls[-1]
+    assert (last.messages[-1], last.tool_choice) == (CLOSE, "none")
+    assert last.tools == brain.calls[0].tools  # the same prompt, so it is read from the cache
+    assert CLOSE not in out.messages
+
+
+@pytest.mark.parametrize(("needs", "asks"), [(DEFAULT_MAX_STEPS + 4, 21), (99, SCREEN_STEPS + 1)])
+async def test_a_long_job_goes_on_when_nobody_stronger_can_take_it(needs: int, asks: int) -> None:
+    steps = [calls(call("step", str(i), f"c{i}")) for i in range(needs)]
+    brain = ScriptedBrain([*steps[: asks - 1], Message.assistant("All of it is done.")])
+    _, out = await run(brain, t.registry())
+    assert (out.stop, out.text, len(brain.calls)) == ("final_answer", "All of it is done.", asks)
+    assert len(t.ran) == min(needs, SCREEN_STEPS)
+
+
+async def test_a_look_that_never_changes_is_not_done_a_third_time_in_a_row() -> None:
+    looked: list[str] = []
+
+    @tool(name="look", description="Looks.", reads=True)
+    async def look(args: Args) -> t.Out:
+        looked.append(args.value)
+        return t.Out(value=args.value)
+
+    def asks(value: str, n: int) -> Message:
+        return calls(call("look", value, f"l{n}"))
+
+    script = [asks("a", 1), asks("a", 2), asks("a", 3), asks("b", 4), asks("a", 5)]
+    brain = ScriptedBrain([*script, Message.assistant("done")])
+    _, out = await run(brain, ToolRegistry([look]))
+    assert looked == ["a", "a", "b", "a"]  # something else came in between
+    assert UNCHANGED in results(out.messages)[2].content
 
 
 async def test_the_max_steps_report_is_plain_words_and_only_the_users_request() -> None:
@@ -133,7 +176,7 @@ async def test_the_max_steps_report_is_plain_words_and_only_the_users_request() 
     request as they wrote it, without the context note or the memory that rode with it."""
     looping = [calls(call("step", "again", f"c{i}")) for i in range(2)]
     failing = [calls(call("boom", f"x{i}", f"b{i}")) for i in range(2)]
-    brain = ScriptedBrain([*looping, *failing])
+    brain = ScriptedBrain([*looping, *failing, Message.assistant(" ")])
     asked = Message(
         role="user",
         parts=(

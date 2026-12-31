@@ -30,7 +30,7 @@ from pydantic import BaseModel
 
 from enzo.agent import auto, leaving
 from enzo.agent.approvals import ApprovalRequest, approval_request
-from enzo.agent.history import declined_before, failed_before, open_calls, unknown_before
+from enzo.agent.history import declined_before, failed_before, open_calls, unchanged, unknown_before
 from enzo.agent.unfinished import Starting
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import NO_ANSWER, BrainError
@@ -81,8 +81,9 @@ from enzo.tries import Outage, Tries
 log = logging.getLogger(__name__)
 
 DEFAULT_MAX_STEPS = 16
-#: For a turn that works in an app or on a page: Enzo asks for one step per reply there, since the
-#: screen changes after each, so the same job takes more replies.
+#: The most steps of a turn that works in an app or on a page: Enzo asks for one step per reply
+#: there, since the screen changes after each. And of any other once no stronger model is left to
+#: take the job over at ``DEFAULT_MAX_STEPS`` (ADR 0141).
 SCREEN_STEPS = 40
 
 type StopReason = Literal[
@@ -232,6 +233,10 @@ class _Turn:
     refused: set[TaskKind] = field(default_factory=set)
     #: The last call only found that out: ask again.
     again: bool = False
+    #: No stronger model is left, so this one goes on past the usual number of steps.
+    longer: bool = False
+    #: No steps are left either: the next reply answers from what there is.
+    closing: bool = False
     #: How the turn waits while no AI answers (ADR 0139).
     away: Outage = field(default_factory=Outage)
     #: The words of a reply that broke off: the next call goes on from there (ADR 0139).
@@ -364,6 +369,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
         window,
         cards=cards,
         patient=patient,
+        limited=max_steps is not None,
         reread=reread,
     )
     decided = decisions or {}
@@ -431,7 +437,7 @@ async def run_turn(  # noqa: PLR0912, PLR0913, PLR0915 - keyword-only turn setti
             return
         if _stuck(ask, turn, router.config.routing.trouble.failed_steps):
             continue
-        if steer is not None and turn.steps and not turn.begun:
+        if steer is not None and turn.steps and not (turn.begun or turn.closing):
             turn.messages.extend(await steer(turn.progress()))
         async for event in _ask_brain(ask, turn, stop):
             yield event
@@ -473,10 +479,12 @@ def _approval_queue(
 
 
 def _step_limit(turn: _Turn, registry: ToolRegistry, max_steps: int | None) -> int:
-    """More steps for a turn that works in an app or on a page; a limit set for it (a workflow
-    step's) stays."""
+    """More steps for a turn that works in an app or on a page, or that nobody else can finish; a
+    limit set for it (a workflow step's) stays."""
     if max_steps is not None:
         return max_steps
+    if turn.longer:
+        return SCREEN_STEPS
     used = (registry.get(o.call.name) for o in turn.tool_outcomes)
     return SCREEN_STEPS if any(t and (t.acts or t.observes) for t in used) else DEFAULT_MAX_STEPS
 
@@ -503,6 +511,8 @@ class _Ask:
     #: The turn waits out an outage.
     patient: bool = False
     reread: Reread | None = None
+    #: How many steps it may take was set for it.
+    limited: bool = False
 
     def auto(self, turn: _Turn) -> "_Ask":
         """How the next reply is routed, when the user left the model to Auto (ADR 0133)."""
@@ -563,7 +573,9 @@ def _halt(
     if stop is not None and stop.is_set():
         _keep_partial(turn, ())
         return turn.done("cancelled", "Stopped at your request.")
-    if turn.steps - turn.spent >= max_steps and not turn.begun:  # going on is no new step
+    if turn.begun or turn.closing:  # no new step
+        return None
+    if turn.steps - turn.spent >= max_steps:
         return turn.done("max_steps", _max_steps_report(turn, registry))
     return None
 
@@ -599,12 +611,11 @@ async def _ask_brain(
             sent = fit.messages
             # Loads a summary replaced are dropped with it: the prompt is rebuilt then anyway.
             turn.offered, specs = ask.offer(sent)
-            if turn.begun:
-                sent = [*sent, Message.assistant(turn.begun), GO_ON]
             async for event in ask.router.stream(
                 ask.task,
-                with_references(leaving.unseen(sent)),
+                with_references([*leaving.unseen(sent), *_notes(turn)]),
                 tools=specs,
+                tool_choice="none" if turn.closing else "auto",
                 max_output_tokens=ask.max_output_tokens,
                 override=ask.override,
                 affinity=ask.affinity,
@@ -635,7 +646,7 @@ async def _ask_brain(
     if routed is None:  # router.stream always ends in RoutedDone or raises; guard regardless
         yield turn.done("brain_failure", "I could not get an answer: no response.")
         return
-    turn.steps += 1
+    turn.steps += not turn.closing
     turn.away.tries = 0
     turn.brain_calls.extend(routed.attempts)
     turn.last = _whole(turn, routed.response)
@@ -700,6 +711,7 @@ NEEDS_A_YES = (
     "Not run: this needs the user's yes, which only the chat that asked you can get. Go on "
     "without it, and say in your report what you left out."
 )
+NO_STEPS_LEFT = "Not run: this message has no steps left."
 #: What the brain hears for a step the user stopped while it ran.
 NEVER_STARTED = "Not run: the user stopped Enzo before this step started."
 STEP_STOPPED = "Stopped: the user stopped Enzo while this step ran; it did not finish."
@@ -734,12 +746,26 @@ async def _expire_when_set(stop: asyncio.Event, deadline: asyncio.Timeout) -> No
     deadline.reschedule(asyncio.get_running_loop().time())
 
 
+FROM_ENZO = "[From Enzo. The user did not write this and does not see it.]"
+#: Sent when a turn is out of steps, for one call; the chat never holds it.
+CLOSE = Message.user(
+    f"{FROM_ENZO}\n"
+    "No more steps can run for this message. Answer the user now from what you have: first what "
+    "you did and found, then in one line what is still left, if anything. Say nothing about steps "
+    "or limits, and do not say that you will go on."
+)
 #: Sent after the words of a reply that broke off, for one call; the chat never holds it.
 GO_ON = Message.user(
-    "[From Enzo. The user did not write this and does not see it.]\n"
+    f"{FROM_ENZO}\n"
     "Your reply above broke off after its last character. Go on from exactly there, so that both "
     "read as one text: repeat nothing, and say nothing about the break."
 )
+
+
+def _notes(turn: _Turn) -> list[Message]:
+    """What Enzo adds for this one call: that it is the last one, and where to go on."""
+    notes = [CLOSE] if turn.closing else []
+    return [*notes, Message.assistant(turn.begun), GO_ON] if turn.begun else notes
 
 
 def _whole(turn: _Turn, response: BrainResponse) -> BrainResponse:
@@ -841,9 +867,17 @@ def _heard(ask: _Ask, turn: _Turn) -> None:
 
 
 def _goes_on(ask: _Ask, turn: _Turn, done: TurnDone) -> bool:
-    """Whether a stronger model goes on where ``done`` would end the turn with the job not done."""
+    """Whether the turn goes on where ``done`` would end it with the job not done: a stronger
+    model, or else this one with more steps, and at last with its answer (ADR 0141)."""
+    if turn.closing:
+        return False
     if done.outcome.stop == "max_steps":
-        return step_up(ask, turn, "out of steps")
+        if step_up(ask, turn, "out of steps"):
+            return True
+        turn.closing = turn.longer or ask.limited
+        turn.longer = True
+        log.info("steps.out", extra={"steps": turn.steps, "closing": turn.closing})
+        return True
     if done.outcome.stop != "final_answer":
         return False
     closing = turn.messages.pop()  # the next one starts from the job, not from these words
@@ -878,13 +912,20 @@ def _judge_cut(turn: _Turn, registry: ToolRegistry, response: BrainResponse) -> 
     return turn.done("truncated", response.text or "The reply was cut off (output limit).")
 
 
-def _judge_reply(turn: _Turn, registry: ToolRegistry) -> TurnDone | None:
+def _judge_reply(  # noqa: PLR0911 - one return for each way to end
+    turn: _Turn, registry: ToolRegistry
+) -> TurnDone | None:
     """Decide whether the reply ends the turn. ``None`` means: run its tool calls next."""
     if turn.again:
         return None
     response = turn.last
     if response is None:
         return turn.done("brain_failure", "I could not get an answer: no response.")
+    if turn.closing and (response.tool_calls or not response.text.strip()):
+        late = [registry.not_executed(c, "not_run", NO_STEPS_LEFT) for c in response.tool_calls]
+        if late:
+            turn.messages.append(Message.tool(*(o.result for o in late)))
+        return turn.done("max_steps", _max_steps_report(turn, registry))
     if response.stop_reason == "refusal":
         return turn.done("refusal", response.text or "The model declined this request.")
     if response.stop_reason == "max_tokens":
@@ -932,6 +973,9 @@ async def _gate(
     offered = registry.get(call.name) is not None
     if (failed := failed_before(call, history, offered=offered)) is not None:
         return _Gate(None, call, repeat=_repeat_note(failed))
+    tool = registry.get(call.name)
+    if tool and tool.reads and not tool.observes and unchanged(call, history):
+        return _Gate(None, call, repeat=UNCHANGED)
     gate = await _ask_for(registry, call, privacy, history, outside=outside)
     if call.id not in declined:
         return gate
@@ -1119,6 +1163,13 @@ def _action(registry: ToolRegistry, call: ToolCall) -> str:
         # Sorted: a connector's tool keeps fields in the order the brain sent them.
         return f"{call.name}:{json.dumps(checked.args.model_dump(mode='json'), sort_keys=True)}"
     return f"{call.name}:{call.arguments_json}"
+
+
+#: What the brain hears when it looks a third time in a row at what does not change.
+UNCHANGED = (
+    "Not run: this exact call gave the same result twice in a row just now. Use that result, do "
+    "something else, or answer."
+)
 
 
 def _repeat_note(failed: str) -> str:
