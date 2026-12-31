@@ -35,7 +35,7 @@ from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.history import NEVER_ANSWERED, close_open_calls, open_calls
 from enzo.agent.unfinished import Card, Starting, Unfinished
 from enzo.brain.models import Message, TextPart
-from enzo.brain.router import CallRecord, routes_as
+from enzo.brain.router import CallRecord, companies_of, routes_as
 from enzo.compaction import Compaction, Summary
 from enzo.images.store import named_in
 from enzo.store.schema import (
@@ -92,16 +92,16 @@ class ConversationInfo:
     affinity: str | None = None
     #: Enzo learns nothing from it and deletes it later (ADR 0065).
     temporary: bool = False
-    #: The company whose model gave the chat's last reply: Auto goes on with it (ADR 0135).
-    company: str | None = None
-    #: The chat that company is from: this one, or until it has a reply the one it was made from.
-    #: A fork or a helper of this chat starts there.
+    #: The companies whose models answered in it, or in the chat it was made from, the last one
+    #: first: Auto goes on with that one (ADR 0135), and a local one limits who may (ADR 0137).
+    companies: tuple[str, ...] = ()
+    #: The chat the last one is from: this one, or until it has a reply the one it was made from.
     home: str | None = None
 
     @property
     def routes_as(self) -> str:
         """What the router keeps this chat with one provider by (ADR 0010)."""
-        return routes_as(self.home or str(self.id), self.company)
+        return routes_as(self.home or str(self.id), *self.companies)
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,10 +338,14 @@ class Store:
         brain: str | None = None,
         *,
         temporary: bool = False,
-        affinity: str | None = None,
+        asked_in: uuid.UUID | None = None,
     ) -> uuid.UUID:
-        """``affinity``: it stays with the company of the chat that has it (a helper's)."""
+        """``asked_in``: the chat that asked for the work this one is for (a helper, a task, a
+        watch, a panel, a workflow step). It starts with that chat's company, and may go only
+        where that chat may (ADR 0135, 0137)."""
         async with self._sessions.begin() as session:
+            asks = await session.get(Conversation, asked_in) if asked_in is not None else None
+            affinity = routes_as(*await _home(session, asks)) if asks is not None else None
             row = Conversation(
                 kind=kind, title=title, brain=brain, temporary=temporary, affinity=affinity
             )
@@ -354,7 +358,7 @@ class Store:
             row = await session.get(Conversation, conversation_id)
             if row is None:
                 return None
-            home, company = await _home(session, row)
+            home, *companies = await _home(session, row)
         kind: ConversationKind = row.kind  # type: ignore[assignment]  # enforced by a CHECK
         return ConversationInfo(
             row.id,
@@ -365,7 +369,7 @@ class Store:
             row.pinned,
             row.affinity,
             row.temporary,
-            company,
+            tuple(companies),
             home,
         )
 
@@ -1448,32 +1452,31 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
     )
 
 
-async def _company(session: AsyncSession, chat: uuid.UUID | None) -> str | None:
-    """Whose model answered last in ``chat``. A stand-in for one that was down does not count."""
-    if chat is None:
-        return None
-    found: str | None = await session.scalar(
+async def _companies(session: AsyncSession, chat: uuid.UUID) -> list[str]:
+    """Whose models answered in ``chat``, the last one first. Those that only stood in for one that
+    was down come after: Auto goes back to the other, but a local one still counts (ADR 0137)."""
+    at = func.max(BrainCallRow.started_at)
+    found = await session.scalars(
         select(BrainCallRow.provider)
-        .where(
-            BrainCallRow.conversation_id == chat,
-            BrainCallRow.outcome == "ok",
-            BrainCallRow.fallback_from.is_(None),
-        )
-        .order_by(BrainCallRow.started_at.desc())
-        .limit(1)
+        .where(BrainCallRow.conversation_id == chat, BrainCallRow.outcome == "ok")
+        .group_by(BrainCallRow.provider)
+        .order_by(at.filter(BrainCallRow.fallback_from.is_(None)).desc().nulls_last(), at.desc())
     )
-    return found
+    return list(found)
 
 
-async def _home(session: AsyncSession, chat: Conversation) -> tuple[str, str | None]:
-    """The chat whose company ``chat`` goes on with, and that company: its own once it has a
-    reply, before that the one a fork or a helper's chat was made from. A fork also has the
-    company's name, for when that chat is deleted."""
-    company = await _company(session, chat.id)
-    if company is not None or chat.affinity is None:
-        return str(chat.id), company
-    home, _, then = chat.affinity.partition("@")
-    return home, await _company(session, uuid.UUID(home)) or then or None
+async def _home(session: AsyncSession, chat: Conversation) -> tuple[str, ...]:
+    """The chat whose company ``chat`` goes on with, and the companies it had, the last one first:
+    its own once it has a reply, then those of the chat that a fork, a helper or a task was made
+    from. Such a chat also has their names, for when that one is deleted."""
+    own = await _companies(session, chat.id)
+    if chat.affinity is None:
+        return str(chat.id), *own
+    home = chat.affinity.partition("@")[0]
+    before = await _companies(session, uuid.UUID(home)) or companies_of(chat.affinity)
+    if not own:
+        return home, *before
+    return str(chat.id), *own, *(c for c in before if c not in own)
 
 
 def _rule(request: ApprovalRequest) -> dict[str, str] | None:

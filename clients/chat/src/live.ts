@@ -190,15 +190,14 @@ export class LiveChat<D> {
         }),
       );
       if (heard.how !== "refused") return;
-      if (this.#chat !== where) {
-        this.#keep(where, message, wordsOf(heard.error));
-        return;
+      if (this.#chat === where) {
+        if (heard.error instanceof GatewayUnreachableError) {
+          this.dispatch({ type: "unsent", reason: "unreachable" });
+          return;
+        }
+        this.dispatch({ type: "taken_back", id });
       }
-      this.dispatch(
-        heard.error instanceof GatewayUnreachableError
-          ? { type: "unsent", reason: "unreachable" }
-          : { type: "unsent", reason: "failed", message: reasonOf(heard.error) },
-      );
+      this.#keep(where, message, wordsOf(heard.error));
     } finally {
       taken();
       void this.flush();

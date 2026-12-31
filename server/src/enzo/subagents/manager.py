@@ -262,9 +262,8 @@ class Subagents:
         that chat's company."""
         store = self.service.store
         asks = await store.conversation(parent)
-        if asks is None:
-            return await store.create_conversation("side", title)
-        return await store.create_conversation("side", title, asks.brain, affinity=asks.home)
+        brain = asks.brain if asks is not None else None
+        return await store.create_conversation("side", title, brain, asked_in=parent)
 
     async def read(self, parent: uuid.UUID, *, title: str, task: str, tools: Sequence[str]) -> Read:
         """A lighter model reads for the turn that calls this, which waits for the report (ADR
@@ -339,7 +338,9 @@ class Subagents:
                 log.info("child.refused", extra={"reason": "cap", "working": working})
                 msg = f"{working} helpers are working already, the most at once."
                 raise HelperRefusedError(msg)
-            chat = await self.service.store.create_conversation("side", f"Workflow step: {name}")
+            chat = await self.service.store.create_conversation(
+                "side", f"Workflow step: {name}", asked_in=root
+            )
             helper = await self.store.add(
                 parent_id=None,
                 root_id=root,

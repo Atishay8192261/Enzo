@@ -7,10 +7,12 @@ Every brain has a tier. Tasks map to tiers, and the router picks the brain of th
 providers the user connected, so no provider is favoured.
 """
 
+import ipaddress
 import tomllib
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -21,6 +23,8 @@ type Tier = Literal["fast", "balanced", "powerful"]
 TIERS: tuple[Tier, ...] = ("fast", "balanced", "powerful")
 type Api = Literal["anthropic", "openai-responses"]
 
+#: Names that only a home or office network answers to (RFC 6762, ICANN's .internal).
+_OWN_NETWORK = (".local", ".internal", ".lan", ".home.arpa", ".localhost")
 ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 type BrainName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
 
@@ -116,6 +120,15 @@ class BrainConfig(_Strict):
     @property
     def provider_name(self) -> str:
         return self.provider or ("anthropic" if self.api == "anthropic" else "openai")
+
+    @property
+    def local(self) -> bool:
+        """It runs on this computer or in its own network: nothing said to it goes to a company."""
+        host = (urlsplit(self.base_url or "").hostname or "").rstrip(".")
+        try:
+            return not ipaddress.ip_address(host).is_global
+        except ValueError:
+            return bool(host) and ("." not in host or host.endswith(_OWN_NETWORK))
 
     @property
     def replays(self) -> str:

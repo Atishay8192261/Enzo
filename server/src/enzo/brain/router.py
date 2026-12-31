@@ -99,6 +99,10 @@ class RoutePlan:
     reason: str
 
 
+#: Outcomes of a call that no model answered.
+_NO_ANSWER = {"connection", "timeout", "server_error", "rate_limit"}
+#: What the user reads when a local model gave no answer (ADR 0137).
+LOCAL_AWAY = "Your local AI didn't answer. Start it or pick another model."
 #: Nearest tiers first when a provider has no brain in the asked tier: stronger before weaker.
 _NEAREST: dict[Tier, tuple[Tier, ...]] = {
     "fast": ("fast", "balanced", "powerful"),
@@ -114,6 +118,15 @@ class NoBrainAvailableError(BrainError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, provider="none", model="none")
+
+
+class LocalAwayError(BrainError):
+    """Auto has a chat of a local model that is not connected now (ADR 0137)."""
+
+    kind = "connection"
+
+    def __init__(self) -> None:
+        super().__init__(LOCAL_AWAY, provider="none", model="none")
 
 
 class CantSeeImagesError(BrainError):
@@ -172,9 +185,20 @@ type BrainFactory = Callable[[BrainConfig], BrainProvider]
 type Availability = Callable[[BrainConfig], bool]
 
 
-def routes_as(chat: str, company: str | None) -> str:
-    """The ``affinity`` of a chat: its id, and the company that has it once one answered."""
-    return f"{chat}@{company}" if company else chat
+def routes_as(chat: str, *companies: str) -> str:
+    """The ``affinity`` of a chat: its id, and the companies that answered in it, the last one
+    first."""
+    return f"{chat}@{','.join(companies)}" if companies else chat
+
+
+def companies_of(affinity: str | None) -> list[str]:
+    """The companies in an ``affinity``, the last one first."""
+    return [c for c in (affinity or "").partition("@")[2].split(",") if c]
+
+
+def _company(affinity: str | None) -> str:
+    """The one that answered last, which Auto goes on with; "" before a reply."""
+    return next(iter(companies_of(affinity)), "")
 
 
 def classify(config: BrainsConfig, messages: Sequence[Message]) -> tuple[TaskKind, str]:
@@ -287,7 +311,8 @@ class Router:
             if vision and not self._config.sees(override):
                 raise CantSeeImagesError(self._cant_see(override))
             others = [p for p in order if p != chosen.provider_name]
-            backup = self._candidates(chosen.tier, others, vision=vision)
+            among = self._reach(affinity, override)
+            backup = self._candidates(chosen.tier, others, vision=vision, among=among)
             plan = RoutePlan(
                 task,
                 chosen.tier,
@@ -298,15 +323,17 @@ class Router:
         else:
             tier: Tier = override if override in TIERS else self._config.tier_of(task)
             first = self._config.routing.made_for.get(task, ()) if override is None else ()
-            company = (affinity or "").partition("@")[2]
-            candidates = self._candidates(tier, order, vision=vision, first=first, stays=company)
+            company = _company(affinity)
+            among = self._reach(affinity)
+            find = partial(self._candidates, tier, order, first=first, stays=company, among=among)
+            candidates = find(vision=vision)
             if not candidates:
-                if vision and self._candidates(tier, order):
-                    raise CantSeeImagesError(self._cant_see(None))
-                raise NoBrainAvailableError(_nothing_connected(self._config))
+                raise self._nobody(find() if vision else [], among)
             if override is None:  # the chat stays, even where another has a stronger model for this
                 candidates.sort(key=lambda c: brains[c[0]].provider_name != company)
-            (primary, got), backup = candidates[0], candidates[1:]
+            (primary, got), rest = candidates[0], candidates[1:]
+            among = self._reach(affinity, primary)
+            backup = [c for c in rest if among is None or c[0] in among]
             why = "selected by user" if override else f"task {task}"
             reason = f"tier {tier} ({why}); providers in order: {', '.join(order)}"
             if got != tier:
@@ -328,10 +355,47 @@ class Router:
         )
         return plan
 
+    def _reach(self, affinity: str | None, picked: str | None = None) -> set[str] | None:
+        """The brains that a chat may go to; None: any (ADR 0137, the one place for its rule).
+        Once a local model answered in it, or is ``picked`` for it, only local ones, and those of
+        the company the user picked a model of: ``picked``, or the one that answered last. A
+        company in no catalogue any more may have been a local model too."""
+        brains = self._config.brains
+        local = {n for n, c in brains.items() if c.local}
+
+        def of(company: str) -> set[str]:
+            return {n for n, c in brains.items() if c.provider_name == company}
+
+        had = [of(company) for company in companies_of(affinity)]
+        if picked not in local and not any(not own or own & local for own in had):
+            return None
+        if picked is None:  # one name for a local model and a company: it may have been the local
+            return local if had[0] & local else local | had[0]
+        return local if picked in local else local | of(brains[picked].provider_name)
+
+    def _nobody(self, blind: Sequence[tuple[str, Tier]], among: set[str] | None) -> BrainError:
+        """Why no model may take a prompt. ``blind``: those that could, but for its image."""
+        if blind:
+            return CantSeeImagesError(self._cant_see(blind[0][0] if among else None))
+        if among is not None:
+            return LocalAwayError()
+        return NoBrainAvailableError(_nothing_connected(self._config))
+
+    def no_answer(self, exc: BrainError | AllBrainsFailedError) -> str | None:
+        """The words for a chat whose local model gave no answer; None for any other failure."""
+        if isinstance(exc, LocalAwayError):
+            return str(exc)
+        tried = [a for a in exc.attempts if isinstance(a, CallRecord)]
+        if not tried or not all(self._config.brains[a.brain].local for a in tried):
+            return None
+        if tried[-1].outcome not in _NO_ANSWER:
+            return None
+        return LOCAL_AWAY
+
     def _leaves(self, sees: str, stays: str, affinity: str | None) -> bool:
         """Going to ``sees`` for an old image would take the chat from the company that has it,
         which can go on with ``stays``."""
-        company = (affinity or "").partition("@")[2]
+        company = _company(affinity)
         brains = self._config.brains
         return brains[sees].provider_name != company == brains[stays].provider_name
 
@@ -343,7 +407,7 @@ class Router:
         )
         if not names or affinity is None:
             return names
-        chat, _, company = affinity.partition("@")
+        chat, company = affinity.partition("@")[0], _company(affinity)
         return sorted(
             names, key=lambda n: (n != company, hashlib.sha256(f"{chat} {n}".encode()).digest())
         )
@@ -356,12 +420,14 @@ class Router:
         vision: bool = False,
         first: Sequence[str] = (),
         stays: str = "",
+        among: set[str] | None = None,
     ) -> list[tuple[str, Tier]]:
         """Per provider: its recommended brain of the nearest tier it has. A weaker brain comes
         only when no provider has a better one (§1.3.4). Before that, the provider the chat
         ``stays`` with, then those with a brain of just this tier (an everyday question needs no
         strongest one), in provider order.
-        ``vision``: only brains that can see images. ``first``: brains made for the task."""
+        ``vision``: only brains that can see images. ``first``: brains made for the task.
+        ``among``: only these (``_reach``)."""
         out: list[tuple[str, Tier]] = []
         for provider in providers:
             own = [
@@ -369,6 +435,7 @@ class Router:
                 for n, c in self._config.brains.items()
                 if c.provider_name == provider
                 and self._available(c)
+                and (among is None or n in among)
                 and (not vision or self._config.sees(n))
             ]
             for want in _NEAREST[tier]:
@@ -441,10 +508,7 @@ class Router:
         if pinned is not None:
             label = self._config.brains[pinned].model
             if seeing:
-                return (
-                    f"{label} can't see images, so nothing was sent. Choose a model that can "
-                    f"with /model (for example {seeing[0]}), or send the message without the image."
-                )
+                return f"{label} can't see images. Pick a model that can, or remove the image."
             return (
                 f"{label} can't see images, and none of your connected models can, so nothing "
                 "was sent. Connect one that can (Claude or ChatGPT: /login), or send the "

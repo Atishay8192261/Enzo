@@ -30,7 +30,7 @@ SECRET = "the-old-models-hidden-thinking"
 
 def catalogue() -> BrainsConfig:
     def one(api: str, model: str, provider: str, **more: Any) -> dict[str, Any]:
-        base = {"base_url": "http://x.example/v1"} if provider == "local" else {}
+        base = {"base_url": "http://127.0.0.1:9/v1"} if provider == "local" else {}
         return {
             "api": api, "model": model, "provider": provider, "api_key_env": "K",
             "tier": "balanced", **base, **more,
@@ -234,14 +234,10 @@ async def test_an_earlier_photo_does_not_close_the_chat_to_a_model_that_cannot_s
 async def test_on_auto_a_chat_with_a_photo_goes_to_a_model_that_sees(
     store: Store, tmp_path: Path
 ) -> None:
-    chat = Chat(
-        store, tmp_path, gpt=[gpt("A boat."), gpt("Blue.")], local=[Message.assistant("Hi.")]
-    )
+    chat = Chat(store, tmp_path, gpt=[gpt("A boat."), gpt("Blue.")])
     chat.connected = {"openai", "local"}
     kept = chat.images.keep(photo(300, 200), source="file")
-    await chat.start("local")
-    await chat.say("hello")
-    await chat.pick(None)
+    await chat.start(None)
     await chat.say("what is this?", kept.id)
     await chat.say("which colour?")
     assert any(m.images for m in chat.got("gpt"))
@@ -266,7 +262,10 @@ async def test_an_old_photo_does_not_take_the_chat_from_the_company_that_has_it(
     await chat.pick(None)
     await chat.say("go on")
     assert len(chat.brains["m-local"].calls) == 2
-    await chat.say("and this?", kept.id)  # a photo sent now needs one that sees
+    with pytest.raises(CantSeeImagesError):  # a photo sent now is no yes to that company either
+        await chat.say("and this?", kept.id)
+    await chat.pick("gpt")
+    await chat.say("and this?", kept.id)
     assert len(chat.brains["m-gpt"].calls) == 2
 
 
