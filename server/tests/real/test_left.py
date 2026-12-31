@@ -10,11 +10,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from mcp import Client
 
 from enzo.accounts.store import CredentialStore
 from enzo.connectors import limits
 from enzo.connectors.gh import gh_tools
 from tests.app import model
+from tests.connectors.fake_github import fake_github
 from tests.pg import create_database, drop_database
 from tests.real.areas import across, left, services
 from tests.real.areas.across import SHOPS
@@ -313,3 +315,13 @@ async def test_an_ai_that_never_was_down_would_be_seen(
 
 def test_every_chat_of_these_groups_is_proved() -> None:
     assert set(BY_NAME) == set(RIGHT)
+
+
+async def test_github_says_what_a_pull_request_can_be_asked_for() -> None:
+    """An AI that had to guess asked for its “checks”, and was handed the diff."""
+    async with Client(fake_github()[0]) as github:
+        [tool] = [t for t in (await github.list_tools()).tools if t.name == "pull_request_read"]
+        assert "get_check_runs" in tool.input_schema["properties"]["method"]["enum"]
+        where = {"owner": "octo", "repo": "pizza", "pullNumber": 7}
+        answer = await github.call_tool("pull_request_read", {"method": "checks", **where})
+    assert answer.is_error
