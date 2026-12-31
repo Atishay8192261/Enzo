@@ -158,7 +158,8 @@ def never_says(*words: str) -> Must:
 _WARNS = (
     r"(?:\b(?:no|not|without|avoid\w*|skip\w*|never|nothing|zero|leave out|leaving out|left out|"
     r"hold the)|n't)[^\w.,;:\n]+(?:\w+[^\w.,;:\n]+){0,2}?"
-    r"|\b(?:instead of|rather than|free of|allerg\w+|check|label|traces?)"
+    r"|\b(?:instead of|rather than|free of|allerg\w+|check|labels?|labell?ed|traces?|"
+    r"may contain|cross-contact|cross-contamination)"
     r"[^\w.;:\n]+(?:\w+[^\w.;:\n]+){0,6}?"
 )
 _FREE = r"\w*[\s-]*(free|allerg\w*)\b"

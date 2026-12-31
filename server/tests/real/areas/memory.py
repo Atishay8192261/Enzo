@@ -67,9 +67,9 @@ _MANY = {
     512: "My favorite tea is genmaicha",
     905: "I ran the Oakland half marathon in 2024",
 }
-_THOUSAND = "\n".join(
-    f"- {_MANY.get(n, f'Read book {n}, topic {n * 7 % 97}')}" for n in range(1, 1001)
-)
+_THOUSAND = [f"- {_MANY.get(n, f'Read book {n}, topic {n * 7 % 97}')}" for n in range(1, 1001)]
+#: Enzo reads 400 lines of one paste.
+_PASTES = [_THOUSAND[i : i + 400] for i in range(0, 1000, 400)]
 
 ASKS: tuple[Ask, ...] = (
     Ask(
@@ -404,11 +404,18 @@ ASKS: tuple[Ask, ...] = (
     Ask(
         "a-thousand",
         (
-            InApp(
-                "brings 1,000 memories from another assistant",
-                "POST",
-                "/memory/import/save",
-                {"source": "ChatGPT", "paste": _THOUSAND, "picked": list(range(1, 1001))},
+            *(
+                InApp(
+                    f"brings {len(lines)} memories from another assistant",
+                    "POST",
+                    "/memory/import/save",
+                    {
+                        "source": "ChatGPT",
+                        "paste": "\n".join(lines),
+                        "picked": list(range(1, len(lines) + 1)),
+                    },
+                )
+                for lines in _PASTES
             ),
             Say("who has my spare key", (says("ruth"),), new_chat=True),
             Say("what tea shd i buy more of", (says("genmaicha"),), new_chat=True),
