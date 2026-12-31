@@ -41,14 +41,7 @@ def say(*words: object) -> None:
 
 
 def serve(own: Path, port: int) -> int:
-    from enzo.accounts.chatgpt import host_id
-    from enzo.accounts.check import check_api_key
-    from enzo.accounts.service import AccountsService
-    from enzo.accounts.vault import open_vault
-    from enzo.brain.config import load_config
-    from enzo.config import Settings
-    from enzo.gateway.connections import SERVICES
-    from tests.real.run import SharedStore, SharedVault
+    from tests.real.signin import sign_in
 
     if SCRIPTED:
         own_folders(own, port)
@@ -57,17 +50,11 @@ def serve(own: Path, port: int) -> int:
         backup.default_folder = lambda: own / "Enzo-backups"  # never the real ~/Enzo-backups
         return cli.serve_gateway(managed=True)
 
-    mine = Settings()
-    key = mine.vault_key.get_secret_value() if mine.vault_key else None
-    store = SharedStore(
-        SharedVault(open_vault(mine.config_dir, key)), mine.config_dir / "connections.json"
-    )
-    openai = store.connections().get("openai")
-    if openai is None or openai.method != "chatgpt":
-        sys.exit("Sign in with ChatGPT in Enzo first (an API key would be billed per token).")
-    accounts = AccountsService(load_config(None), store, check_api_key, services=SERVICES)
-    accounts.enable_chatgpt(host_id(mine.config_dir), httpx2.AsyncClient(timeout=20.0))
+    signed = sign_in()
+    accounts = signed.accounts(httpx2.AsyncClient(timeout=20.0))
     own_folders(own, port)
+    if signed.brains_file:
+        os.environ["ENZO_BRAINS_CONFIG"] = str(signed.brains_file)
 
     import enzo.gateway.app as app
     from enzo import backup, cli
@@ -520,8 +507,10 @@ async def main() -> int:
     (own / "data").mkdir()
     if (real / "models").is_dir():  # 90 MB: not fetched again
         (own / "data" / "models").symlink_to(real / "models")
+    from tests.real.signin import which_ai
+
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    say(f"case {args.case}, {AI or f'REAL AI ({args.model})'}, commit {head.stdout.strip()}, "
+    say(f"case {args.case}, {AI or which_ai(args.model)}, commit {head.stdout.strip()}, "
         f"{datetime.now(UTC):%Y-%m-%d %H:%M} UTC")  # fmt: skip
     enzo = Enzo(own, args.model)
     try:
