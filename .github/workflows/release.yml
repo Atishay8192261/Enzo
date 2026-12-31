@@ -384,6 +384,10 @@ jobs:
           assert len(asked) == 1 and asked[0].startswith("http://127.0.0.1:8899/"), asked
           print("search model ready from the release:", asked[0])
           PY
+      - name: Everything Enzo does with a package works with only what the install brought
+        run: |
+          ENZO_RELEASE_BASE=http://127.0.0.1:8899 \
+          "$(uv tool dir)/enzo-agent/bin/python" -I .github/release/rehearse_features.py
       - name: Offline on the first start, the gateway still starts, with pgvector off (words only)
         run: |
           ENZO_RELEASE_BASE=http://127.0.0.1:9 \

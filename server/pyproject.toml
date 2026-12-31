@@ -30,6 +30,7 @@ dependencies = [
     # Enzo's own HTTP client (it came only through anthropic and openai before); httpcore2 for
     # the pinned connects of outside pages (enzo.tools.pinned).
     "httpcore2>=2.16.2",
+    "httptools>=0.9.0",  # with uvloop, below
     "httpx2>=2.16.2",
     "jeepney>=0.9.0 ; sys_platform == 'linux'",
     "jsonschema>=4.26.0",
@@ -63,10 +64,11 @@ dependencies = [
     "python-pptx>=1.0.2",
     "python-xlib>=0.33 ; sys_platform == 'linux'",
     "sqlalchemy[asyncio]>=2.1.9",
-    # The local search model uses the 0.x truncation, padding and batch encoding API.
-    "tokenizers>=0.23.3,<1",
     "trafilatura>=2.3.1",
-    "uvicorn[standard]>=0.54.0",
+    "uvicorn>=0.54.0",
+    # The parts of uvicorn[standard] Enzo runs on. It also brings a file watcher for reloading, a
+    # WebSocket server and YAML log settings, which Enzo has no use for.
+    "uvloop>=0.23.0",
 ]
 
 [project.urls]
@@ -95,6 +97,8 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-timeout>=2.4.0",
     "ruff>=0.17.5",
+    # Only to compare Enzo's own WordPiece with (tests/semantic/test_wordpiece.py).
+    "tokenizers>=0.23.3,<1",
     "types-jsonschema>=4.26.0.20261006",
     "types-lxml>=2026.2.16",
     "types-psutil>=7.2.2.20261111",
