@@ -1001,4 +1001,8 @@ Run pieces by hand: `cd server && uv run enzo-server` (port 8787; it requires it
   gateway token, drops cookies and `Origin`, streams the answer; `ENZO_DEMO=1` leaves out the browser, computer,
   code and media toolboxes and `run_command` and refuses account and machine routes (`enzo.gateway.demo`). Tests:
   `tests/demo`, `tests/gateway/test_demo.py`. Real Oracle VM and Funnel pending Atishay's sign-ups.
+- [x] One way to GitHub (Atishay 2026-12-26, ADR 0132): a connected account's tools, else `look_on_github` (reads through the
+  user's own `gh`, no shell, a fixed list, github.com only), which says "not connected" when there is no `gh`. Changes go through `run_command`, where git signs in to github.com as `gh`
+  does (`enzo.tools.gh_git`: settings for that one command, never the user's own; no `SSH_AUTH_SOCK`).
+  Tests never see the developer's `gh` (`_no_gh_of_this_computer` in `tests/conftest.py`).
 - Then continue in the order of the spec §17 checklist.
