@@ -53,8 +53,8 @@ TOOLBOXES: dict[str, str] = {
     "people": "People in the user's life (add someone or add to what you know, find, forget, "
     "birthday reminders) and what is tracked with them (lent, borrowed, owed, waiting for)",
     "helpers": "Hand long work of many steps to a helper working in the background; stop one",
-    "workflows": "Built-in plans of several steps (compare products, inbox digest, check my pull "
-    "requests): run or stop one",
+    "workflows": "Built-in plans of several steps: deep research (a web report with its sources), "
+    "compare products, inbox digest, check my pull requests; run or stop one",
     "privacy": "The user's discretion rules: save one they state, remove one they lift",
     "chats": "The user's other chats: list them, read one when the user asks about it",
     "cards": "Show options, products, an agenda, an event, trips, links or a checklist as a "

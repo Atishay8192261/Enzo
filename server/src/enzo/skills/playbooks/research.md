@@ -3,7 +3,7 @@ when: the user asks to research something in depth, for a report with sources, o
 ---
 ## Steps
 1. Turn what the user asked into 2 to 5 questions that together answer it: the facts a good answer needs (prices, specs, dates, trade-offs, who says what), each one a full question.
-2. Start the deep-research workflow with the topic in the user's own words and those questions. The user sees the questions on a card and says yes before anything is searched.
+2. Load the workflows toolbox and start its deep-research workflow with run_workflow: the topic in the user's own words and those questions. The user sees the questions on a card and says yes before anything is searched.
 3. Do not research it yourself while it runs: its report comes to this chat by itself.
 
 ## Check before saying it is done

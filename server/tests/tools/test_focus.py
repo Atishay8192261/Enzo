@@ -9,9 +9,17 @@ from enzo.agent.loop import ApprovalNeeded, ToolFinished, ToolStarted
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, ToolCall, ToolResult
 from enzo.brain.fake import ScriptedBrain
+from enzo.skills import builtin_skills
 from enzo.store.repository import Store
 from enzo.tools import ToolRegistry
-from enzo.tools.focus import LOAD_TOOLS, focused, in_toolbox, loaded_toolboxes, with_references
+from enzo.tools.focus import (
+    LOAD_TOOLS,
+    TOOLBOXES,
+    focused,
+    in_toolbox,
+    loaded_toolboxes,
+    with_references,
+)
 from tests.agent import tools as t
 from tests.agent.test_loop import call, calls, make_router, results, run
 from tests.gateway.test_api import client, events, new_conversation
@@ -308,3 +316,11 @@ def test_only_a_load_that_worked_refers_to_tools() -> None:
     other = worked.model_copy(update={"call_id": "s1", "name": "step"})
     sent = with_references([Message.tool(worked, failed, other)])
     assert [r.references for r in sent[0].parts if isinstance(r, ToolResult)] == [("a",), (), ()]
+
+
+def test_deep_research_can_be_found_and_started_from_what_the_brain_reads() -> None:
+    # A small model starts only what these words name: it searched by hand 5 times out of 5.
+    assert "deep research" in TOOLBOXES["workflows"]
+    playbook = next(s.body for s in builtin_skills() if s.name == "research")
+    assert "Load the workflows toolbox" in playbook
+    assert "run_workflow" in playbook
