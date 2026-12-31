@@ -548,14 +548,12 @@ def test_a_request_holding_an_unkept_result_turns_the_prompt_cache_off() -> None
     after = [Message.assistant("Blue Bottle opens at 7."), Message.user("and on Sunday?")]
     holding = [*turn, Message.tool(whole), *after]
     plain = [*turn, Message.tool(whole.model_copy(update={"unstored": False})), *after]
-    for b in (
-        brain(streaming(response([])), cache_off=True),
-        plan_brain(streaming(response([])), cache_off=True),
-    ):
-        off = b.build_request(holding, [SPEC], "auto", 10)
-        assert off["prompt_cache_options"] == {"mode": "explicit"}
-        assert "prompt_cache_options" not in b.build_request(plain, [SPEC], "auto", 10)
-    # GPT-5.5 (a user's brains.toml may name it), Grok or Kimi: no switch, the request is as before.
+    b = brain(streaming(response([])), cache_off=True)
+    off = b.build_request(holding, [SPEC], "auto", 10)
+    assert off["prompt_cache_options"] == {"mode": "explicit"}
+    assert "prompt_cache_options" not in b.build_request(plain, [SPEC], "auto", 10)
+    # GPT-5.5 (a user's brains.toml may name it), Grok, Kimi, or the ChatGPT plan: no switch, the
+    # request is as before.
     for other in (brain(streaming(response([]))), plan_brain(streaming(response([])))):
         assert "prompt_cache_options" not in other.build_request(holding, [SPEC], "auto", 10)
 

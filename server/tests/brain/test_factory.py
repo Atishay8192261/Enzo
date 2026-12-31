@@ -57,7 +57,8 @@ def test_only_brains_that_can_skip_the_prompt_cache_are_told_to() -> None:
 
     plan = build_brain(CFG.brains["gpt-sol"], keys=lambda _p: PlanLogin(token))
     assert isinstance(plan, OpenAIBrain)
-    assert plan._cache_off
+    # The plan route refuses the switch for every model (HTTP 400, live 2026-12-30).
+    assert not plan._cache_off
 
 
 def test_a_connected_account_wins_over_the_environment() -> None:
