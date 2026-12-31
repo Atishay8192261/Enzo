@@ -66,7 +66,7 @@ def catalog_words(flows: list[Workflow]) -> str:
 
 
 #: Pages a step that reads the web reads at most per item (its brief says so).
-PAGES_PER_ITEM = 4
+PAGES_PER_ITEM = 6
 
 
 def plan_words(flow: Workflow, inputs: dict[str, str | list[str]]) -> str:
