@@ -37,6 +37,7 @@ import httpx2
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from enzo.accounts.answers import renewal_trouble, trouble
 from enzo.accounts.revoke import REQUEST_TIMEOUT, Revocation, revoke
 from enzo.accounts.store import CredentialStore, GoogleCredential
 from enzo.brain.errors import (
@@ -472,6 +473,11 @@ class GoogleSignIn:
             ),
             headers={"Accept": "application/json"},
         )
+        if msg := trouble("Google", response, "so nothing was connected"):
+            log.warning(
+                "google code exchange got no answer", extra={"status": response.status_code}
+            )
+            raise SignInError(msg)
         if response.status_code != httpx2.codes.OK:
             error = _oauth_error(response)
             log.warning(
@@ -604,6 +610,9 @@ class GoogleSignIn:
         except httpx2.HTTPError as exc:
             msg = "Could not reach Google to renew the sign-in"
             raise ProviderConnectionError(msg, **ctx) from exc
+        if away := renewal_trouble("Google", response, PROVIDER):
+            log.warning("google renewal got no answer", extra={"status": response.status_code})
+            raise away
         if response.status_code == httpx2.codes.OK:
             body = _json(response)
             if not isinstance(body.get("access_token"), str) or not isinstance(
@@ -636,9 +645,6 @@ class GoogleSignIn:
         if error in ("invalid_grant", "invalid_client", "unauthorized_client"):
             self._end()  # over for good: forget the tokens, say how to come back
             raise AuthError(SIGN_IN_AGAIN, **ctx)
-        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
-            msg = f"Google could not renew the sign-in right now ({response.status_code})"
-            raise ProviderServerError(msg, **ctx)
         msg = f"Google refused to renew the sign-in ({error or response.status_code})"
         raise AuthError(msg, **ctx)
 

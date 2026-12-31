@@ -34,6 +34,7 @@ import httpx2
 import jwt
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
+from enzo.accounts.answers import renewal_trouble, trouble
 from enzo.accounts.revoke import REQUEST_TIMEOUT, Revocation, revoke
 from enzo.accounts.store import ChatGPTCredential, CredentialStore
 from enzo.accounts.store import held as held_lock
@@ -307,6 +308,11 @@ class ChatGPTSignIn:
             },
             headers={"Accept": "application/json"},
         )
+        if msg := trouble("OpenAI", response, "so nothing was connected"):
+            log.warning(
+                "chatgpt code exchange got no answer", extra={"status": response.status_code}
+            )
+            raise SignInError(msg)
         if response.status_code != httpx2.codes.OK:
             error = _oauth_error(response)
             _log_refusal("code exchange", response, error)
@@ -467,6 +473,9 @@ class ChatGPTSignIn:
         except httpx2.HTTPError as exc:
             msg = "Could not reach OpenAI to renew the ChatGPT sign-in"
             raise ProviderConnectionError(msg, **ctx) from exc
+        if away := renewal_trouble("OpenAI", response, PROVIDER):
+            log.warning("chatgpt renewal got no answer", extra={"status": response.status_code})
+            raise away
         if response.status_code == httpx2.codes.OK:
             body = _json(response)
             if not isinstance(body.get("access_token"), str) or not isinstance(
@@ -494,9 +503,6 @@ class ChatGPTSignIn:
             self._store.disconnect(PROVIDER)
             self._on_change()
             raise AuthError(SIGN_IN_AGAIN, **ctx)
-        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
-            msg = f"OpenAI could not renew the ChatGPT sign-in right now ({response.status_code})"
-            raise ProviderServerError(msg, **ctx)
         msg = f"OpenAI refused to renew the ChatGPT sign-in ({error or response.status_code})"
         raise AuthError(msg, **ctx)
 

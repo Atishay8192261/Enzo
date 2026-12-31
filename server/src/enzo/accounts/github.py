@@ -32,6 +32,7 @@ from typing import Any, Literal, TypeGuard
 import httpx2
 from pydantic import SecretStr
 
+from enzo.accounts.answers import renewal_trouble, trouble
 from enzo.accounts.revoke import Revocation
 from enzo.accounts.store import CredentialStore, GitHubCredential, held
 from enzo.brain.errors import (
@@ -187,10 +188,7 @@ class GitHubSignIn:
             msg = "Could not reach GitHub to start signing in. Check the connection."
             raise SignInError(msg) from exc
 
-        if _rate_limited(response):
-            msg = "GitHub is rate limiting sign-in requests. Try again shortly."
-            raise ThrottledError(msg)
-
+        self._no_answer_to_start(response)
         body = _json(response)
         error = _oauth_error(body)
         if response.status_code != httpx2.codes.OK or error is not None:
@@ -252,6 +250,18 @@ class GitHubSignIn:
             task.add_done_callback(lambda _: self._poll_tasks.pop(attempt.id, None))
         return attempt
 
+    @staticmethod
+    def _no_answer_to_start(response: httpx2.Response) -> None:
+        """Raises when GitHub is busy or down, or something else answered in its place."""
+        if _rate_limited(response):
+            msg = "GitHub is busy right now. Try again in a few minutes."
+            raise ThrottledError(msg)
+        if response.status_code == httpx2.codes.NOT_FOUND:
+            return  # GitHub's answer to a client ID it does not know, whatever its form
+        if away := trouble("GitHub", response, "so the sign-in could not start"):
+            log.warning("github device start got no answer", extra={"status": response.status_code})
+            raise SignInError(away)
+
     async def _follow(self, attempt: Attempt) -> None:
         while attempt.status == "pending":
             next_check = min(attempt.next_poll_at, attempt.expires_at)
@@ -310,15 +320,14 @@ class GitHubSignIn:
             return
 
         if _rate_limited(response):
-            msg = "GitHub is rate limiting this sign-in. Start again later."
+            msg = "GitHub is busy right now, so nothing was connected. Try again in a few minutes."
             raise SignInError(msg)
 
-        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
+        if away := trouble("GitHub", response, "so nothing was connected"):
             attempt.consecutive_errors += 1
             attempt.next_poll_at = self._clock() + attempt.interval
             if attempt.consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                msg = f"GitHub could not finish the sign-in (HTTP {response.status_code})."
-                raise SignInError(msg)
+                raise SignInError(away)
             return
 
         attempt.consecutive_errors = 0
@@ -555,11 +564,14 @@ class GitHubSignIn:
             raise ProviderConnectionError(msg, **ctx) from exc
 
         if _rate_limited(response):
-            msg = "GitHub is rate limiting sign-in renewal. Try again later."
+            msg = (
+                "GitHub is busy right now, so Enzo could not renew the sign-in. Try again in a few "
+                "minutes."
+            )
             raise RateLimitError(msg, **ctx)
-        if response.status_code >= httpx2.codes.INTERNAL_SERVER_ERROR:
-            msg = f"GitHub could not renew the sign-in right now ({response.status_code})"
-            raise ProviderServerError(msg, **ctx)
+        if away := renewal_trouble("GitHub", response, PROVIDER):
+            log.warning("github renewal got no answer", extra={"status": response.status_code})
+            raise away
 
         body = _json(response)
         error = _oauth_error(body)
