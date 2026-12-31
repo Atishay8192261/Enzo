@@ -35,7 +35,7 @@ from enzo.agent.approvals import ApprovalRequest
 from enzo.agent.history import NEVER_ANSWERED, close_open_calls, open_calls
 from enzo.agent.unfinished import Card, Starting, Unfinished
 from enzo.brain.models import Message, TextPart
-from enzo.brain.router import CallRecord, companies_of, routes_as
+from enzo.brain.router import A_MODEL, CallRecord, companies_of, routes_as
 from enzo.compaction import Compaction, Summary
 from enzo.images.store import named_in
 from enzo.store.schema import (
@@ -372,6 +372,30 @@ class Store:
             tuple(companies),
             home,
         )
+
+    async def went_up(self, chat: uuid.UUID) -> tuple[str, str] | None:
+        """The stronger brain that has the chat's latest job, and the one it began with (ADR
+        0140); None when it is still with that one. A stand-in for one that was down is a second
+        attempt, never a first."""
+        asked = (
+            select(func.max(MessageRow.created_at))
+            .where(MessageRow.conversation_id == chat, MessageRow.role == "user")
+            .scalar_subquery()
+        )
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(BrainCallRow)
+                .where(
+                    BrainCallRow.conversation_id == chat,
+                    BrainCallRow.outcome == "ok",
+                    BrainCallRow.started_at >= asked,
+                )
+                .order_by(BrainCallRow.started_at.desc(), BrainCallRow.id.desc())
+                .limit(1)
+            )
+        if row is None or row.fallback_from is None or row.attempt != 1:
+            return None
+        return row.brain, row.fallback_from
 
     async def last_user_chat(self) -> uuid.UUID | None:
         """The most recently active visible ordinary user chat (EZ-14, ADR 0075): not in the
@@ -1454,15 +1478,24 @@ def _brain_call_row(conversation_id: uuid.UUID, c: CallRecord, turn_id: str | No
 
 async def _companies(session: AsyncSession, chat: uuid.UUID) -> list[str]:
     """Whose models answered in ``chat``, the last one first. Those that only stood in for one that
-    was down come after: Auto goes back to the other, but a local one still counts (ADR 0137)."""
-    at = func.max(BrainCallRow.started_at)
-    found = await session.scalars(
-        select(BrainCallRow.provider)
+    was down come after: Auto goes back to the other, but a local one still counts (ADR 0137).
+    Before a stronger one that did a job comes the model it did it for, by name: that one may have
+    given no answer at all, and the chat is still its (ADR 0140)."""
+    row = (BrainCallRow.provider, BrainCallRow.fallback_from, BrainCallRow.attempt)
+    calls = await session.execute(
+        select(*row)
         .where(BrainCallRow.conversation_id == chat, BrainCallRow.outcome == "ok")
-        .group_by(BrainCallRow.provider)
-        .order_by(at.filter(BrainCallRow.fallback_from.is_(None)).desc().nulls_last(), at.desc())
+        .group_by(*row)
+        .order_by(func.max(BrainCallRow.started_at).desc())
     )
-    return list(found)
+    own: list[str] = []
+    began: list[str] = []
+    others: list[str] = []
+    for company, instead_of, attempt in calls:
+        (own if instead_of is None else others).append(company)
+        if instead_of is not None and attempt == 1:
+            began.append(A_MODEL + instead_of)
+    return list(dict.fromkeys([*own, *began, *others]))
 
 
 async def _home(session: AsyncSession, chat: Conversation) -> tuple[str, ...]:

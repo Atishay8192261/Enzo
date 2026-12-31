@@ -164,6 +164,11 @@ describe("toAgentEvent", () => {
     );
   });
 
+  it("says that no AI answers and Enzo goes on by itself (ADR 0139)", () => {
+    const text = "The AI isn't answering.";
+    expect(toAgentEvent("ai_away", JSON.stringify({ text }))).toEqual({ type: "ai_away", text });
+  });
+
   it("says when older messages were summarized (spec §5.2)", () => {
     expect(
       toAgentEvent("compacted", '{"text":"Older messages were summarized.","turns":12,"ok":true}'),

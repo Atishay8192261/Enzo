@@ -12,10 +12,12 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select, text
 
+from enzo.agent.loop import AiAway
 from enzo.agent.prompt import MemorySnippet, render_memory
 from enzo.agent.service import ConversationService
 from enzo.brain import Message, ToolCall
 from enzo.brain.adapters import anthropic_brain, openai_brain
+from enzo.brain.errors import ProviderConnectionError
 from enzo.brain.fake import ScriptedBrain
 from enzo.brain.models import NativePart, TextPart, ToolResult
 from enzo.brain.router import Router
@@ -25,6 +27,7 @@ from enzo.store.recalled import NO_WORDS
 from enzo.store.repository import Store
 from enzo.store.schema import MessageRow
 from enzo.tools.registry import ToolRegistry
+from tests.agent.test_loop import reply
 from tests.gateway.test_api import client, config, events, new_conversation
 
 #: Words only the memory holds: none of the user's messages below say them (but one, on purpose).
@@ -98,6 +101,50 @@ async def test_a_forgotten_allergy_is_gone_from_the_next_message(
         await c.post(f"/conversations/{chat}/turns", json={"message": "And a drink?"})
         assert not _prompt_says(brain, "walnuts-91K")
     assert await _anywhere(store, "walnuts-91K") == []
+
+
+async def test_what_is_forgotten_while_no_ai_answers_is_not_sent_when_one_does(
+    store: Store, memory: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("enzo.tries.OUTAGE_S", 60.0)
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.05,))
+    gone = await memory.remember(f"The gym locker has a {SECRET} sticker.", kind="fact")
+    await memory.remember("The gym locker is on floor 4-kept.", kind="fact")
+    diet = await memory.remember("Severe allergy to walnuts-91K.", kind="fact", said_by="user")
+    look = ToolCall(id="c1", name="search_memory", arguments_json='{"query":"gym locker"}')
+    down = ProviderConnectionError("gone", provider="fake", model="m")
+    brain = ScriptedBrain(
+        [Message.assistant(tool_calls=(look,)), down, Message.assistant("On floor 4.")]
+    )
+    svc = _service(store, memory, brain)
+    async for event in await svc.send(await store.create_conversation(), "Which locker is mine?"):
+        if isinstance(event, AiAway):
+            assert _prompt_says(brain, SECRET)
+            await memory.forget(gone.id)
+            await memory.forget(diet.id)
+    sent = "".join(m.model_dump_json() for m in brain.calls[-1].messages)
+    assert SECRET not in sent
+    assert "walnuts-91K" not in sent
+    assert "floor 4-kept" in sent  # what is still known stays
+    assert sum(len(m.tool_calls) for m in brain.calls[-1].messages) == 1  # and so does the step
+
+
+async def test_a_step_that_was_cut_off_does_not_keep_what_is_forgotten_in_the_wait(
+    store: Store, memory: Memory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("enzo.tries.OUTAGE_S", 60.0)
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.3,))
+    gone = await memory.remember(f"The gym locker has a {SECRET} sticker.", kind="fact")
+    look = ToolCall(id="c1", name="search_memory", arguments_json='{"query":"gym')
+    cut = reply(Message.assistant(tool_calls=(look,)), "max_tokens")
+    down = ProviderConnectionError("gone", provider="fake", model="m")
+    brain = ScriptedBrain([cut, down, Message.assistant("I don't know.")])
+    svc = _service(store, memory, brain)
+    async for event in await svc.send(await store.create_conversation(), "Which locker is mine?"):
+        if isinstance(event, AiAway):
+            assert _prompt_says(brain, SECRET)
+            await memory.forget(gone.id)
+    assert not _prompt_says(brain, SECRET)
 
 
 async def test_an_older_version_goes_too(store: Store, memory: Memory) -> None:

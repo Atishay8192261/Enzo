@@ -388,6 +388,20 @@ async def test_an_outage_never_ends_a_task_and_is_said_once(
     assert len(shown) == 3  # a new outage is news again
 
 
+async def test_a_one_time_task_waits_for_the_outage_to_end_and_reports(
+    store: Store, schedule: Schedule, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("enzo.tries.OUTAGE_S", 60.0)
+    monkeypatch.setattr("enzo.tries.OUTAGE_WAITS_S", (0.01,))
+    down = ProviderConnectionError("no route", provider="fake", model="m-main")
+    brain = ScriptedBrain([down, down, Message.assistant("Sunny.")])
+    _svc, _runner, tasks, _bus, shown = runner_for(store, brain, schedule)
+    await task(schedule)
+    end = await tasks.run((await schedule.claim_tasks(la(21, 8)))[0])
+    assert (end.outcome, end.stopped) == ("reported", True)
+    assert shown == ["Check the weather: Sunny. That was its last run."]
+
+
 async def test_an_outage_does_not_hide_a_task_that_really_fails(schedule: Schedule) -> None:
     tid = await task(schedule, repeat="hourly", max_runs=10)
     ends = []

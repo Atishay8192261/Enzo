@@ -29,6 +29,7 @@ from enzo.agent.history import close_open_calls, open_calls, repair
 from enzo.agent.live import LiveTurn
 from enzo.agent.loop import (
     AgentEvent,
+    AiAway,
     Progress,
     SessionApproved,
     StopReason,
@@ -36,6 +37,7 @@ from enzo.agent.loop import (
     ToolStarted,
     TurnDone,
     TurnOutcome,
+    Unsaid,
     run_turn,
 )
 from enzo.agent.prompt import (
@@ -54,7 +56,14 @@ from enzo.agent.used import Used, read_back
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
 from enzo.brain.models import ImagePart, Message, TextDelta, TextPart, ToolResult, looks
-from enzo.brain.router import CallRecord, LocalAwayError, NoBrainAvailableError, Router, classify
+from enzo.brain.router import (
+    CallRecord,
+    CantSeeImagesError,
+    LocalAwayError,
+    NoBrainAvailableError,
+    Router,
+    classify,
+)
 from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextUse, ContextWindow
 from enzo.context import (
@@ -114,6 +123,10 @@ PAST_CHATS = 2
 DOCUMENTS = 2
 #: Device tag for one-shot script turns (`enzo ask`, ADR 0075): never inherits session grants.
 SCRIPT_DEVICE = "cli-ask"
+EVAL_DEVICE = "enzo eval"
+VERIFY_DEVICE = "enzo verify"
+#: These want to hear at once that no AI answers; every other turn waits it out (ADR 0139).
+HURRIED = frozenset({SCRIPT_DEVICE, EVAL_DEVICE, VERIFY_DEVICE})
 TITLE_CHARS = 120
 #: How often the words of a reply being written are kept, so a crash loses no more than this.
 SAID_EVERY_S = 1.0
@@ -317,10 +330,13 @@ class _Said:
         self._words: list[str] = []
         self._next = time.monotonic() + SAID_EVERY_S
 
-    async def more(self, text: str) -> None:
-        self._words.append(text)
-        if time.monotonic() >= self._next:
-            await self.keep()
+    async def hear(self, event: AgentEvent) -> None:
+        if isinstance(event, Unsaid):
+            self._words.clear()
+        elif isinstance(event, TextDelta):
+            self._words.append(event.text)
+            if time.monotonic() >= self._next:
+                await self.keep()
 
     async def keep(self) -> None:
         if not self._words:
@@ -942,6 +958,10 @@ class ConversationService:
             )
         except (NoBrainAvailableError, LocalAwayError):
             return  # nothing to answer it: the turn says so in its usual words
+        except CantSeeImagesError:  # unless another takes it by itself (ADR 0140)
+            picked = info.brain if info.brain in self.router.config.brains else None
+            if self.router.next_up(picked, task, info.routes_as, vision=True) is None:
+                raise
 
     async def _past_chats(self, text: str, conversation_id: uuid.UUID) -> list[PastExcerpt]:
         """Turns of other chats this message is about, by meaning only (spec §6.3)."""
@@ -1303,7 +1323,7 @@ class ConversationService:
             if self._doing.pop(conversation_id, None) is not None:
                 self._changed(conversation_id)
 
-    async def _drive(  # noqa: PLR0913, PLR0917 - one turn's parts
+    async def _drive(  # noqa: PLR0913, PLR0915, PLR0917 - one turn's parts
         self,
         info: ConversationInfo,
         job: Job,
@@ -1325,7 +1345,7 @@ class ConversationService:
         began = time.perf_counter()
         done: TurnOutcome | None = None
         window = await self._window(info.id)
-        task = plan.task or self._classified(prompt, resume=saved.messages == len(prompt))
+        task, up = await self._routed(info.id, plan, prompt, resume=saved.messages == len(prompt))
         # The message is kept before any work starts (ADR 0116).
         await self._save(info.id, saved, prompt, job=job.id, running=True)
         words = self._saying[info.id] = _Said(self.store, info.id)
@@ -1381,6 +1401,15 @@ class ConversationService:
             live.saved(saved.held)  # a window that read them in the chat goes on after them
             return messages
 
+        async def reread(progress: Progress) -> Sequence[Message]:
+            """The turn as a restart would read it: without what the user made Enzo forget while
+            no AI answered. Only when the chat holds all of it, so no step is done again."""
+            if len(progress.messages) > saved.messages:  # e.g. a step that was cut off
+                await checkpoint(progress)
+            if len(progress.messages) > saved.messages:
+                return progress.messages
+            return await self._going_on(info, job, saved)
+
         async for event in run_turn(
             self.router,
             self._tools_for(plan, info),
@@ -1400,10 +1429,12 @@ class ConversationService:
             steer=steer if steers else None,
             granted=None if _turn_device(prompt) == SCRIPT_DEVICE else self.grants.keys(info.id),
             cards=not plan.waited,
+            up=up,
+            patient=not plan.waited and _turn_device(prompt) not in HURRIED,
+            reread=reread,
         ):
             await self._on_record(info.id, event)  # a call a session rule lets through
-            if isinstance(event, TextDelta):
-                await words.more(event.text)
+            await words.hear(event)
             if isinstance(event, TurnDone):
                 # Persist, and end what the turn had running, before telling the client.
                 o = event.outcome
@@ -1425,7 +1456,8 @@ class ConversationService:
             if isinstance(event, ToolFinished):  # told after the save that put it in the chat
                 live.saved(saved.held)
             steps += isinstance(event, ToolStarted) - isinstance(event, ToolFinished)
-            quiet.reschedule(None if steps else asyncio.get_running_loop().time() + QUIET_S)
+            silent = QUIET_S + (event.seconds if isinstance(event, AiAway) else 0)
+            quiet.reschedule(None if steps else asyncio.get_running_loop().time() + silent)
         return done
 
     async def _meanwhile(
@@ -1470,7 +1502,17 @@ class ConversationService:
         note = " ".join(n for n in (asked.note, STEER_NOTE) if n)
         return self._typed(replace(asked, note=note))
 
-    def _classified(self, prompt: list[Message], *, resume: bool) -> TaskKind:
+    async def _routed(
+        self, chat: uuid.UUID, plan: TurnPlan, prompt: Sequence[Message], *, resume: bool
+    ) -> tuple[TaskKind, tuple[str, str] | None]:
+        """What the turn is routed as, and the stronger model it goes on with if its job went up
+        before it waited or was cut off (ADR 0140)."""
+        up = await self.store.went_up(chat) if resume else None
+        if up is not None and not self.router.still_up(*up):
+            up = None
+        return plan.task or self._classified(prompt, resume=resume), up
+
+    def _classified(self, prompt: Sequence[Message], *, resume: bool) -> TaskKind:
         task, why = classify(self.router.config, prompt)
         log.info(
             "turn.start",

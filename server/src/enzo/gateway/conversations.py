@@ -22,11 +22,13 @@ from enzo.agent.delivery import (
 )
 from enzo.agent.grounding import Outside, outside_of, unchecked_of_turn, unchecked_per_message
 from enzo.agent.loop import (
+    AiAway,
     ApprovalNeeded,
     SessionApproved,
     ToolFinished,
     ToolStarted,
     TurnDone,
+    Unsaid,
 )
 from enzo.agent.service import (
     AlreadyAnswered,
@@ -738,6 +740,8 @@ SUMMARIZED = (
     "stays here."
 )
 NOT_SUMMARIZED = "Couldn't summarize older messages this time, so this reply read the whole chat."
+#: The words while no AI answers (ADR 0139).
+AI_AWAY = "The AI isn't answering. Enzo keeps trying and goes on by itself."
 
 
 class _Ran(Protocol):
@@ -842,7 +846,7 @@ def _line_event(event: Began | Joined | TakenBack | AlreadyAnswered) -> ServerSe
             return ServerSentEvent(event="answered", data={})
 
 
-def _sse(  # noqa: PLR0911 - one return per event kind
+def _sse(  # noqa: PLR0911, PLR0912 - one return per event kind
     event: ServiceEvent,
     delivery: Delivery | None = None,
     context: ContextOut | None = None,
@@ -856,6 +860,10 @@ def _sse(  # noqa: PLR0911 - one return per event kind
             return _line_event(event)
         case TextDelta(text=text):
             return ServerSentEvent(event="text", data={"text": text})
+        case Unsaid():
+            return ServerSentEvent(event="unsaid", data={})
+        case AiAway():
+            return ServerSentEvent(event="ai_away", data={"text": AI_AWAY})
         case ToolStarted(call=call, label=label):
             return ServerSentEvent(
                 event="tool_started", data={"id": call.id, "tool": call.name, "label": label}

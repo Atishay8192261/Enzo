@@ -46,9 +46,11 @@ WORDS = "Your local AI didn't answer. Start it or pick another model."
 
 
 def router(brains: dict[str, BrainProvider], connected: set[str]) -> Router:
-    return Router(
+    made = Router(
         CATALOGUE, build=lambda c: brains[c.model], available=lambda c: c.model in connected
     )
+    made.companies.save(allowed=False)  # the user said no (ADR 0140)
+    return made
 
 
 def never(_c: BrainConfig) -> BrainProvider:

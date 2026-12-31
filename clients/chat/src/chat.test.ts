@@ -73,6 +73,30 @@ describe("chat reducer", () => {
     expect(s.draft).toBe("Found it.");
   });
 
+  it("drops the words of a model that gave up when a stronger one goes on (ADR 0140)", () => {
+    let s = reduce(ready, { type: "user_sent", text: "hi" });
+    s = reduce(s, { type: "event", event: { type: "text", text: "I could not." } });
+    s = reduce(s, { type: "event", event: { type: "unsaid" } });
+    s = reduce(s, { type: "event", event: started("c1", "Searching the web for “x”") });
+    expect(plain(s.items).map((i) => i.text)).toEqual(["hi", "Searching the web for “x”"]);
+  });
+
+  it("says once that no AI answers, however often Enzo tries again (ADR 0139)", () => {
+    const away = {
+      type: "event",
+      event: { type: "ai_away", text: "It isn't answering." },
+    } as const;
+    let s = reduce(ready, { type: "user_sent", text: "hi" });
+    for (let n = 0; n < 3; n++) s = reduce(s, away);
+    expect(plain(s.items)).toEqual([
+      { role: "user", text: "hi" },
+      { role: "notice", text: "It isn't answering." },
+    ]);
+    expect(s.status).toBe("streaming"); // Stop is still there
+    s = reduce(s, { type: "event", event: { type: "text", text: "Here." } });
+    expect(s.draft).toBe("Here.");
+  });
+
   it("streams text into a draft, then commits the final answer", () => {
     let s = reduce(ready, { type: "user_sent", text: "hi" });
     // Providers stream raw chunks that carry their own spacing, even mid-word.

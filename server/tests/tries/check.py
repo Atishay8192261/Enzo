@@ -64,13 +64,18 @@ class NoAnswerError(Exception):
 
 
 async def turn(
-    router: Router, tools: ToolRegistry, ask: str, cards: list[ApprovalRequest] | None = None
+    router: Router,
+    tools: ToolRegistry,
+    ask: str,
+    cards: list[ApprovalRequest] | None = None,
+    *,
+    patient: bool = False,
 ) -> TurnOutcome:
     """One turn, with a yes to every card. ``cards`` collects them."""
     history = [Message.user(ask)]
     decisions: dict[str, bool] = {}
     while True:
-        async for event in run_turn(router, tools, history, decisions=decisions):
+        async for event in run_turn(router, tools, history, decisions=decisions, patient=patient):
             if isinstance(event, TurnDone):
                 out = event.outcome
         if out.stop == "brain_failure":
@@ -153,6 +158,15 @@ async def a_call_that_fails_twice(router: Router) -> str | None:
     return None if "5" in out.text else f"no answer: {out.text[:200]}"
 
 
+async def an_ai_that_is_gone_for_a_while(router: Router) -> str | None:
+    """Three quick tries fail, so Enzo waits (30 s) and asks again by itself."""
+    ask = "What is 2 + 3? Only the number."
+    out = await turn(breaking(router, 3, 0), ToolRegistry([]), ask, patient=True)
+    if not out.waited_s:
+        return "it did not wait, so nothing was tested"
+    return None if "5" in out.text else f"no answer: {out.text[:200]}"
+
+
 async def a_reply_that_breaks_off(router: Router) -> str | None:
     """Twenty numbers, broken off after a few: each must be there once, in order."""
     ask = "Write the numbers from 1 to 20 in digits on one line, with commas. Nothing else."
@@ -188,6 +202,11 @@ CASES = (
         a_change_that_may_have_gone_out,
     ),
     Case("an AI call that fails twice", (Message.assistant("5"),), a_call_that_fails_twice),
+    Case(
+        "an AI that is gone for a while",
+        (Message.assistant("5"),),
+        an_ai_that_is_gone_for_a_while,
+    ),
     Case(
         "a reply that breaks off",
         (Message.assistant("1, 2, 3, 4, 5, 6,"), Message.assistant(COUNTED)),

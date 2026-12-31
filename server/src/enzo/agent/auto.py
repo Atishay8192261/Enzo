@@ -4,11 +4,11 @@ No model is asked. The AI already says what the job is when it opens a toolbox, 
 its steps say how it is going, so both are read from the chat's own messages:
 
 - **the job:** the toolboxes this turn opened or used (``routing.jobs``);
-- **trouble:** steps that keep failing with none working between them (``routing.trouble``).
+- **trouble:** steps that keep failing with none working between them (``routing.trouble``), when
+  the job goes to a stronger model (``step_up`` in ``enzo.agent.loop``, ADR 0140).
 
 A new message starts as the last work in the chat ended, so a follow-up stays on the same model and
-its prompt cache. Read from the messages alone, a turn that waited for a yes, or for Enzo to start
-again, goes on as it was. A model or a tier the user picked is never changed.
+its prompt cache.
 """
 
 import json
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from enzo.brain.config import TIERS, BrainsConfig, TaskKind
 from enzo.brain.models import Message, ToolResult
-from enzo.brain.router import Router
+from enzo.steer import last_turn
 from enzo.tools.fence import unfence
 from enzo.tools.focus import loaded_toolboxes
 from enzo.tools.registry import Tool, ToolRegistry
@@ -25,6 +25,8 @@ from enzo.tools.registry import Tool, ToolRegistry
 #: What a step's result says when the model, or the way it chose, was wrong. Not a no from the
 #: user, a stop, or a step cut off.
 _WRONG = {"invalid_arguments", "unknown_tool", "failed", "bad_result", "timeout", "not_run"}
+#: Of these, what only the model can get wrong.
+_MISUSED = {"invalid_arguments", "unknown_tool"}
 
 
 @dataclass
@@ -32,9 +34,10 @@ class _Work:
     """What one user message led to."""
 
     boxes: list[str] = field(default_factory=list)
-    #: Failed steps with none working since; and the most there were at once.
+    #: Failed steps with none working since.
     failing: int = 0
-    worst: int = 0
+    #: Calls of a tool that is not there, or to read something with wrong arguments, likewise.
+    misused: int = 0
 
 
 def wanted(
@@ -52,9 +55,6 @@ def wanted(
     if now.boxes and not set(now.boxes) & set(before.boxes):
         before = _Work()
     out: list[tuple[TaskKind, str]] = []
-    worst = max(now.worst, before.worst)
-    if worst >= routing.trouble.failed_steps:
-        out.append(("hard", f"{worst} steps in a row failed"))
     box = next((b for b in (*now.boxes, *before.boxes) if b in routing.jobs), None)
     if box is not None:
         out.append((routing.jobs[box], f"the job uses the {box} toolbox"))
@@ -63,30 +63,11 @@ def wanted(
     return [*kept, (base, "the message")]
 
 
-def advice(
-    router: Router,
-    registry: ToolRegistry,
-    messages: Sequence[Message],
-    *,
-    picked: str | None,
-    affinity: str | None,
-    out_of_steps: bool,
-) -> str | None:
-    """What to tell the user when the model they picked could not do the job and their account has
-    a stronger one; None otherwise. Auto moves up by itself."""
-    if picked is None:
-        return None
-    failing = next(_work(registry, messages), _Work()).failing
-    if not out_of_steps and failing < router.config.routing.trouble.failed_steps:
-        return None
-    pair = router.stronger(picked, affinity)
-    if pair is None:
-        return None
-    now, stronger = (router.config.brains[n].model for n in pair)
-    return (
-        f"{now} could not do this one. {stronger} is stronger: choose Auto or {pair[1]} with "
-        "/model, then ask again."
-    )
+def failing(registry: ToolRegistry, messages: Sequence[Message], since: int = 0) -> int:
+    """How many steps failed in a row, with none working since, in the latest turn, from message
+    ``since`` on."""
+    work = _read(registry, messages[max(last_turn(messages), since) :])
+    return work.failing + work.misused
 
 
 def _work(registry: ToolRegistry, messages: Sequence[Message]) -> Iterator[_Work]:
@@ -102,15 +83,17 @@ def _read(registry: ToolRegistry, messages: Sequence[Message]) -> _Work:
     work = _Work()
     boxes = dict.fromkeys(loaded_toolboxes(messages))
     for part in (p for m in messages for p in m.parts):
-        if not isinstance(part, ToolResult) or (tool := registry.get(part.name)) is None:
+        if not isinstance(part, ToolResult):
             continue
-        if tool.toolbox is not None:
+        tool, wrong = registry.get(part.name), _error(part) if part.is_error else None
+        if tool is not None and tool.toolbox is not None:
             boxes.setdefault(tool.toolbox)
-        if tool.reads:
-            continue  # looking again after a miss neither fixes nor worsens it
-        if part.is_error:
-            work.failing += _error(part) in _WRONG
-            work.worst = max(work.worst, work.failing)
+        if not part.is_error:
+            work.misused = 0
+        if tool is None or tool.reads:  # looking again after a miss neither fixes nor worsens it
+            work.misused += wrong in _MISUSED
+        elif part.is_error:
+            work.failing += wrong in _WRONG
         elif _gets_on(tool):
             work.failing = 0
     work.boxes = list(boxes)

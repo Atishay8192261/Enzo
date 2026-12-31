@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from enzo import __version__, tracing
 from enzo.agent.loop import TurnDone, TurnOutcome
-from enzo.agent.service import ConversationService, TurnFailed, TurnMeta
+from enzo.agent.service import VERIFY_DEVICE, ConversationService, TurnFailed, TurnMeta
 from enzo.brain.config import BrainConfig, BrainsConfig
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import Router
@@ -149,7 +149,7 @@ async def send(
 ) -> TurnOutcome:
     """One message in ``chat``, approvals answered as the task says, to its last outcome."""
     meta = TurnMeta(
-        timezone=TIMEZONE, device="enzo verify", received_at=datetime.now().astimezone()
+        timezone=TIMEZONE, device=VERIFY_DEVICE, received_at=datetime.now().astimezone()
     )
     events = await service.send(chat, text, meta)
     for _round in range(5):

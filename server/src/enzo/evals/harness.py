@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from enzo import __version__
 from enzo.agent.loop import TurnDone, TurnOutcome
 from enzo.agent.prompt import install_note
-from enzo.agent.service import ConversationService, TurnFailed, TurnMeta
+from enzo.agent.service import EVAL_DEVICE, ConversationService, TurnFailed, TurnMeta
 from enzo.agent.toolset import core_tools
 from enzo.brain.config import BrainsConfig
 from enzo.brain.models import TextDelta
@@ -85,7 +85,6 @@ TASK_TIMEOUT_S = 600.0
 MAX_APPROVAL_ROUNDS = 4
 #: Failures that make every later task on this brain fail the same way: stop instead.
 FATAL = ("auth", "not_connected")
-DEVICE = "enzo eval"
 REPLY_CHARS = 300
 
 
@@ -403,7 +402,7 @@ async def converse(
             run.conversation = conversation
         sent = datetime.now(UTC)
         start = time.perf_counter()
-        meta = TurnMeta(timezone=TIMEZONE, device=DEVICE, received_at=sent)
+        meta = TurnMeta(timezone=TIMEZONE, device=EVAL_DEVICE, received_at=sent)
         outcomes: list[TurnOutcome] = []
         events = await service.send(conversation, turn.text, meta)
         for _round in range(MAX_APPROVAL_ROUNDS + 1):
