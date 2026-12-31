@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     #: Search by meaning (ADR 0030): "local" runs a small model on this computer (downloaded
     #: once, nothing sent anywhere); "off" finds memories and past chats by their words only.
     embeddings: Literal["local", "off"] = "local"
+    #: Who searches the web (ADR 0128): "tavily", or "own": Enzo asks public sources itself. Tavily
+    #: stays the default until Enzo's own search has done as well with a real AI.
+    search: Literal["tavily", "own"] = "tavily"
     #: Show reminders as desktop notifications too (ENZO_NOTIFY=0 turns them off).
     notify: bool = True
     #: A Google OAuth client (Desktop app type) for Gmail and Calendar, when it is not set up in

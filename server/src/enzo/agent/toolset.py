@@ -11,6 +11,7 @@ from enzo.goals import Goals, goal_tools
 from enzo.memory import Memory, memory_tools
 from enzo.people import People, Tracked, people_tools
 from enzo.schedule import FinishedTasks, Schedule, schedule_tools
+from enzo.search import OwnSearch, own_search_tool
 from enzo.semantic import SemanticIndex, search_tools
 from enzo.skills import skill_tools
 from enzo.tools.files import file_tools
@@ -35,6 +36,7 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
     on_set: Callable[[], None] = lambda: None,
     index: SemanticIndex | None = None,
     private: Sequence[Path] = (),
+    own_search: OwnSearch | None = None,
 ) -> list[Tool[Any, Any]]:
     """Web, files, commands, playbooks, memory, past chats, scheduling, goals, and people and
     what is tracked with them. Connectors (GitHub, Google) come and go with their accounts.
@@ -43,7 +45,12 @@ def core_tools(  # noqa: PLR0913 - keyword-only, one per store
     (and finishing a scheduled run). The rest come in toolboxes the brain loads when a task
     needs them (spec §3 step 2, ADR 0040)."""
     return [
-        *web_tools(tavily_key=tavily_key, tavily_account=tavily_account, http=http),
+        *web_tools(
+            tavily_key=tavily_key,
+            tavily_account=tavily_account,
+            http=http,
+            search_tool=own_search_tool(own_search) if own_search is not None else None,
+        ),
         *in_toolbox("files", file_tools(workspace)),
         *memory_tools(memory),
         *(search_tools(index) if index is not None else []),

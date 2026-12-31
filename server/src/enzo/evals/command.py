@@ -40,6 +40,7 @@ from enzo.evals.results import (
 from enzo.evals.suite import CATEGORIES, EvalTask, select
 from enzo.gateway.connections import build_accounts
 from enzo.paths import data_dir, shown
+from enzo.search import OwnSearch
 
 OK, BAD, NOTE = "✓", "✗", "·"
 #: Hosts the tasks that need the internet use: web search, and the page one task reads.
@@ -104,7 +105,11 @@ async def _run(
             config=config,
             build=lambda c: build_brain(c, env, keys=accounts.auth),
             database_url=url,
-            tools=standard_tools(http, lambda: accounts.api_key("tavily")),
+            tools=standard_tools(
+                http,
+                lambda: accounts.api_key("tavily"),
+                OwnSearch(http) if settings.search == "own" else None,
+            ),
             tasks=tasks,
             online=online,
             secrets=secrets,
