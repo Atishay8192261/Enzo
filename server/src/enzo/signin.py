@@ -8,8 +8,8 @@ pictures the user attached go with the words again, by id; one gone since, or no
 now, and the words run alone.
 """
 
+import json
 import logging
-import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,14 +23,15 @@ from enzo.agent.service import (
     TurnInProgressError,
     TurnMeta,
 )
-from enzo.brain import Message, TextPart
+from enzo.brain import Message, TextPart, ToolCall
 from enzo.brain.router import CantSeeImagesError
+from enzo.connect_words import NAMES, named
 from enzo.schedule.bus import Bus, Event
+from enzo.tools.fence import holds_fenced
+from enzo.tools.registry import ToolOutcome, ToolRegistry
 
 log = logging.getLogger("enzo.signin")
 
-#: The sign-in a tool error asks for: ``/login google read``, ``run /login github``.
-HINT = re.compile(r"/login (google|github)\b")
 #: How long after the hint a sign-in still picks the request up.
 RESUME_WINDOW = timedelta(minutes=30)
 NOTE = (
@@ -41,7 +42,6 @@ NOTE = (
 NO_PICTURES = (
     " The pictures they attached then are no longer available: say so if the request needs them."
 )
-_NAMES = {"google": "Google", "github": "GitHub"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,14 +54,59 @@ class Pending:
     images: tuple[str, ...] = ()
 
 
-def hint_of(outcome: TurnOutcome) -> str | None:
-    """The provider a finished turn ended on a sign-in hint for: its last tool call failed with
-    ``/login <provider>`` and it then answered. None for any other end."""
-    if outcome.stop != "final_answer" or not outcome.tool_outcomes:
+def _said(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
+    """The provider the final reply itself names, unless the chat read a page, a mail or a file:
+    its words may be theirs (ADR 0104)."""
+    if outcome.stop != "final_answer" or registry.read_outside_content(outcome.messages):
         return None
-    last = outcome.tool_outcomes[-1]
-    found = HINT.search(last.result.content) if last.status != "ok" else None
-    return found.group(1) if found else None
+    return named(outcome.text)
+
+
+def button_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
+    """The account whose sign-in button goes under the reply. It runs nothing again, so any step
+    that missed the account counts, not only the last, and the reply's own words after a tool."""
+    if outcome.stop != "final_answer":
+        return None
+    missed = (_missed(o) for o in reversed(outcome.tool_outcomes))
+    return next(filter(None, missed), None) or _said(outcome, registry)
+
+
+def _missed(step: ToolOutcome) -> str | None:
+    """The account a step failed for, in Enzo's own words: not in the outside's, and not in those
+    of the call, which an error repeats and a page can have asked for."""
+    error = step.result.content
+    if step.status == "ok" or holds_fenced(error) or named(_all_text(step.call)):
+        return None
+    return named(error)
+
+
+def _all_text(call: ToolCall) -> str:
+    """All text in the call, as an error would repeat it."""
+    try:
+        parts = [call.name, json.loads(call.arguments_json)]
+    except ValueError:
+        return f"{call.name} {call.arguments_json}"
+    said = []
+    while parts:
+        part = parts.pop()
+        if isinstance(part, dict | list):
+            parts += [*part, *part.values()] if isinstance(part, dict) else part
+        else:
+            said.append(str(part))
+    return "\n".join(said)
+
+
+def hint_of(outcome: TurnOutcome, registry: ToolRegistry) -> str | None:
+    """The provider a finished turn ended on a sign-in hint for: its last tool call failed with
+    ``/login <provider>`` and it then answered. A turn with no tool call at all may say so itself:
+    the brain is told in its list of tools which account is missing. After a tool ran, words are
+    no hint: what the user asked may be done already. Nor is an error in the outside's own words.
+    None for any other end."""
+    if outcome.stop != "final_answer":
+        return None
+    if not outcome.tool_outcomes:
+        return _said(outcome, registry)
+    return _missed(outcome.tool_outcomes[-1])
 
 
 def images_of(outcome: TurnOutcome, text: str) -> tuple[str, ...]:
@@ -102,7 +147,8 @@ class SignInResume:
         if origin != "user":
             return
         images = images_of(outcome, text)
-        provider = hint_of(outcome) if text.strip() or images else None
+        named = hint_of(outcome, self._service.registry)
+        provider = named if text.strip() or images else None
         if provider is not None:
             self._pending[chat] = Pending(chat, text, provider, self._clock(), images)
 
@@ -128,7 +174,7 @@ class SignInResume:
             await self._run(max(fresh, key=lambda p: p.at))
 
     async def _run(self, p: Pending) -> None:
-        note = NOTE.format(name=_NAMES[p.provider])
+        note = NOTE.format(name=NAMES[p.provider])
         try:
             try:
                 events = await self._service.send(

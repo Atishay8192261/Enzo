@@ -324,6 +324,8 @@ export interface ChatItem {
   by?: string;
   /** For a notice about a failed turn: why, so each surface can say what to do. */
   failure?: string;
+  /** For a live reply that could not do the job: the account to sign in to first. */
+  connect?: "google" | "github";
   /** A message of the user's that the gateway did not accept (it never reached Enzo). */
   unsent?: true;
   /**
@@ -984,6 +986,9 @@ function onEvent(state: ChatState, event: AgentEvent, at?: number): ChatState {
           text: event.text,
           ...(answer && event.brain ? { by: event.brain } : {}),
           ...(event.failure ? { failure: event.failure } : {}),
+          ...(event.connect === "google" || event.connect === "github"
+            ? { connect: event.connect }
+            : {}),
         });
       }
       if (notice) items.push({ role: "notice", text: notice });

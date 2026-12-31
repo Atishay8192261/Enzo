@@ -53,6 +53,7 @@ from enzo.compaction import Compacted, Compaction, ContextUse
 from enzo.compaction.view import turn_positions
 from enzo.context import BrowserInUse, ComputerInUse
 from enzo.gateway.usage import ConversationUsageOut, per_turn, usage_of
+from enzo.signin import button_of
 from enzo.steer import joined
 from enzo.store.repository import ConversationInfo, ConversationKind
 from enzo.store.turns import MAX_WAITING, LineFullError, NotTheSameMessageError
@@ -452,6 +453,7 @@ async def _shown_events(
             outside_of(s.registry),
             s.unstored(),
             await _used_after(s, conversation_id, event),
+            button_of(event.outcome, s.registry) if isinstance(event, TurnDone) else None,
         )
 
 
@@ -849,6 +851,7 @@ def _sse(  # noqa: PLR0911 - one return per event kind
     outside: Outside = lambda _name: True,
     unstored: Mapping[str, str] = MappingProxyType({}),
     used: Used | None = None,
+    connect: str | None = None,
 ) -> ServerSentEvent:
     """Client-facing events. Plain data only: no provider payloads leave the gateway."""
     match event:
@@ -905,6 +908,8 @@ def _sse(  # noqa: PLR0911 - one return per event kind
                 "brain": answered.brain if answered else None,
                 "model": answered.model if answered else None,
                 "failure": o.failure,
+                # The account to sign in to before it can do this: a button on the web (ADR 0088).
+                "connect": connect,
                 # A ChatGPT plan paid for (part of) this reply: apps say so instead of a price.
                 "plan": any(c.billing == "plan" for c in o.brain_calls),
                 # Tokens, models and time behind the reply (#49).

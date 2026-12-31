@@ -404,7 +404,7 @@ async def test_a_goal_with_no_progress_for_two_weeks_is_a_loose_end(
     reader = Reader(calendar_list_events={}, gmail_search_threads={})
     made = await brief(store, schedule, reader, clock()).compose(TZ)
     assert made.headline.endswith(": 0 events, 0 unread emails, 2 loose ends.")
-    stalled = "(close it with /goals if it is done)"
+    stalled = "(tell Enzo if it is done)"
     assert made.text.endswith(
         f"\n\nLoose ends\n- Launch site: no progress for 16 days {stalled}\n"
         f"- Just stale: no progress for 14 days {stalled}"
@@ -484,7 +484,7 @@ async def test_mail_that_has_waited_is_a_loose_end_read_only(
     )
     made = await brief(store, schedule, reader, clock()).compose(TZ)
     assert made.text.split("Loose ends\n", 1)[1] == (
-        "- Launch site: no progress for 20 days (close it with /goals if it is done)\n"
+        "- Launch site: no progress for 20 days (tell Enzo if it is done)\n"
         "- “Contract (sign)(https://evil.example)” from Bob (waiting on you)\n"
         "- “Invoice 42” from billing@example.com (waiting on you)"
     )

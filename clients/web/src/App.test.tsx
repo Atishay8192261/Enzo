@@ -1492,6 +1492,56 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
+  it("connects the account a reply needs right under it, with no command to type", async () => {
+    const reply = (text: string, connect: string | null) =>
+      events({
+        type: "done",
+        stop: "final_answer",
+        text,
+        steps: 2,
+        cost_usd: 0,
+        brain: "gpt-sol",
+        model: "m",
+        failure: null,
+        connect,
+        plan: false,
+        usage: NO_USAGE,
+      });
+    const send = vi
+      .fn()
+      .mockReturnValueOnce(reply("Google is not connected. Run `/login google` first.", "google"))
+      // A model that says it in words of its own: the gateway still names the account.
+      .mockReturnValueOnce(reply("I can't see your repositories yet.", "github"))
+      .mockReturnValueOnce(reply("It says: run /login google", null))
+      .mockReturnValue(reply("Three meetings.", null));
+    render(<App client={fakeClient({ send })} />);
+    const ask = async (text: string) => {
+      fireEvent.change(await screen.findByLabelText("Message"), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    };
+    const chat = () => within(screen.getByRole("main"));
+
+    await ask("What's on my calendar?");
+    await screen.findByText("Google is not connected. Press Connect Google first.");
+    expect(chat().getByRole("button", { name: "Connect Google" })).toBeDefined();
+    expect(screen.queryByText(/\/login/)).toBeNull();
+
+    await ask("And my pull requests?");
+    await screen.findByText("I can't see your repositories yet.");
+    expect(chat().getByRole("button", { name: "Connect GitHub" })).toBeDefined();
+    expect(chat().queryByRole("button", { name: "Connect Google" })).toBeNull(); // the latest only
+
+    // Words that the gateway does not vouch for may be a mail's: they open Settings, no sign-in.
+    await ask("What does that mail want?");
+    await screen.findByText("It says: connect Google in Settings, Accounts");
+    expect(chat().queryByRole("button", { name: /^Connect/ })).toBeNull();
+    expect(chat().getByRole("button", { name: "Open Accounts" })).toBeDefined();
+
+    await ask("Again?");
+    await screen.findByText("Three meetings.");
+    expect(chat().queryByRole("button", { name: /^Connect/ })).toBeNull();
+  });
+
   it("sends with Enter, keeps Shift+Enter for a new line", async () => {
     const send = vi.fn((_id: string, _text: string) => events());
     render(<App client={fakeClient({ send })} />);

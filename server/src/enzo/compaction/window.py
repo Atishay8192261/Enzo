@@ -55,6 +55,7 @@ from enzo.compaction.view import (
     turn_positions,
     without_replay,
 )
+from enzo.connect_words import for_app, offered_in
 from enzo.steer import last_turn
 from enzo.tools.registry import Tool
 from enzo.tools.stored import OutputStore
@@ -150,8 +151,11 @@ class ContextWindow:
         record: Compaction | None = None,
         store: OutputStore | None = None,
         tools: Sequence[Tool[Any, Any]] = (),
+        device: str | None = None,
     ) -> None:
-        """``tools``: the chat's tools, for which old results stop being repeated (#92)."""
+        """``tools``: the chat's tools, for which old results stop being repeated (#92).
+        ``device``: the app the reply is read in, for how it connects an account."""
+        self._device = device
         self._router = router
         self._counter = counter
         self._store = store
@@ -170,13 +174,17 @@ class ContextWindow:
         )
 
     def view(self, messages: Sequence[Message]) -> list[Message]:
-        return build_view(
+        view = build_view(
             messages,
             self.record,
             paste_limit=self._store.paste_inline_chars if self._store else None,
             shorten=self._store.shorten_paste if self._store else None,
             retire=self._retire,
         )
+        return for_app(view, self._device)
+
+    def offered(self, specs: Sequence[ToolSpec]) -> list[ToolSpec]:
+        return offered_in(specs, self._device)
 
     def learn(
         self, brain: str, sent: Sequence[Message], tools: Sequence[ToolSpec], reported: int

@@ -286,8 +286,8 @@ class Media:
                 raise MediaRefusedError(
                     f"That would go over the daily limit for images and videos "
                     f"({money(limit.daily_usd)}): today has cost {money(so_far)} and this would "
-                    f"cost about {money(estimate)}. The user can raise the limit (/media limit), "
-                    "or it can wait until tomorrow."
+                    f"cost about {money(estimate)}. The user can raise the limit (Settings, Images "
+                    "and videos; /media limit in the terminal), or it can wait until tomorrow."
                 )
         return Plan(name, cfg, estimate, spent, limit)
 

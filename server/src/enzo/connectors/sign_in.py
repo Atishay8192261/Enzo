@@ -226,7 +226,9 @@ def saved_provider(
 ) -> Provider:
     """For a saved server in use: refreshes by itself, never opens a browser. ``again``: what to
     tell the user when only they can sign in again."""
-    ended = again or f"sign in again: /connectors check {spec.name}"
+    ended = (
+        again or f"sign in again: Settings, Connections (terminal: /connectors check {spec.name})"
+    )
 
     async def redirect(_url: str) -> None:
         raise CustomError(ended)

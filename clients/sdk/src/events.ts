@@ -50,6 +50,8 @@ export type AgentEvent =
       model: string | null;
       /** Why a brain_failure happened, e.g. "not_connected", so each client can word it. */
       failure: string | null;
+      /** The account to sign in to first ("google", "github"); absent from older gateways. */
+      connect?: string | null;
       /** The user's ChatGPT plan paid for (part of) this reply, so there is no per-token cost. */
       plan: boolean;
       /** Tokens, models and time behind the reply (#49). */

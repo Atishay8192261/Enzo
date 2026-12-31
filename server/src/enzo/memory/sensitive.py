@@ -44,8 +44,8 @@ NOTICE = (
     "This is the first memory about {topic} Enzo has kept. Tell the user once, in a sentence: "
     "Enzo remembers personal facts like this so it can help, keeps them on their own computer, "
     "never puts them in anything it sends unless they ask, and they can see or remove any memory "
-    "in Settings, Memories, or by asking you to forget it (/memory sensitive on stops it keeping "
-    "these)."
+    "in Settings, Memories, or by asking you to forget it (a switch there, or "
+    "/memory sensitive on in the terminal, stops it keeping these)."
 )
 
 

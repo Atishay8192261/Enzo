@@ -7,6 +7,7 @@ import {
   signInWithChatGPT,
   signInWithGitHub,
   signInWithGoogle,
+  withoutLogin,
 } from "@enzo/chat";
 import type { ProviderConnection } from "@enzo/sdk";
 import { type ReactNode, useCallback, useRef, useState } from "react";
@@ -287,7 +288,7 @@ export function SignInNotice({ notice }: { notice: Notice | null }) {
   if (!notice) return null;
   return (
     <p className="sign-in-notice" role={notice.error ? "alert" : "status"}>
-      {notice.text}
+      {withoutLogin(notice.text, "any").text}
       {notice.code && (
         <>
           {" "}

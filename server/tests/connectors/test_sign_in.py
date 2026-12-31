@@ -221,7 +221,10 @@ async def test_a_refused_refresh_stops_with_sign_in_again_and_a_check_signs_in_a
 
         out = (await c.post("/connectors/notes/check")).json()  # a plain reconnect still fails
         assert out["state"] == "failed"
-        assert "sign in again: /connectors check notes" in out["detail"]
+        assert (
+            "sign in again: Settings, Connections (terminal: /connectors check notes)"
+            in out["detail"]
+        )
 
         oauth.refuse_refresh = False
         again = (await c.post("/connectors/notes/sign-in")).json()  # a check: a new attempt

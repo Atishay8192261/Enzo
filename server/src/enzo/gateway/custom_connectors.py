@@ -421,7 +421,10 @@ class UserConnectors:
         listed = self._listed.get(name)
         connector = self._live.get(name)
         if listed is None or connector is None:
-            msg = f"{name} is not connected right now: check it first (/connectors check {name})"
+            msg = (
+                f"{name} is not connected right now: check it first in Settings, Connections "
+                f"(terminal: /connectors check {name})"
+            )
             raise CustomError(msg)
         if tool not in {short_name(t, name) for t in listed}:
             msg = f"{name} has no tool called “{tool}”"
