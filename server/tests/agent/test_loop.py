@@ -336,7 +336,7 @@ async def test_a_second_empty_answer_says_so_and_never_loops() -> None:
     brain = ScriptedBrain([ONLY_THOUGHT, Message.assistant("  \n"), Message.assistant("late")])
     _, out = await run(brain, t.registry())
     assert (out.stop, out.failure) == ("brain_failure", "no_answer")
-    assert out.text == "The model gave an empty answer twice, so nothing was done. Try again."
+    assert out.text == "The model gave an empty answer twice, so nothing was done."
     assert len(brain.calls) == 2
     assert list(out.messages) == USER
 

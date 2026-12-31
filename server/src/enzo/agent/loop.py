@@ -82,7 +82,7 @@ type StopReason = Literal[
 #: What the brain hears when the user says no to a card.
 DECLINED = "The user declined this action. Do not retry it unasked."
 #: What the user hears when the brain answered twice with no words and no step.
-NO_ANSWER = "The model gave an empty answer twice, so nothing was done. Try again."
+EMPTY_TWICE = "The model gave an empty answer twice, so nothing was done."
 ALREADY_DECLINED = (
     "Not asked again: the user already said no to this exact action in this turn. Do not ask "
     "again; tell the user what you could not do, or offer a different way."
@@ -540,7 +540,7 @@ def _judge_words(turn: _Turn, text: str) -> TurnDone | None:
         return turn.done("final_answer", text)
     turn.messages.pop()  # only thinking: providers refuse it when nothing follows
     if turn.asked_again:
-        return turn.done("brain_failure", NO_ANSWER, failure="no_answer")
+        return turn.done("brain_failure", EMPTY_TWICE, failure="no_answer")
     turn.asked_again = True
     return None
 
