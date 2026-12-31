@@ -256,5 +256,10 @@ describe("account names in the sidebar", () => {
         description: "paste a personal access token instead",
       }),
     ]);
+    // Where one click works, a code is the other way; elsewhere /login github shows one already.
+    const oneClick = { ...ghOAuth, one_click: true };
+    expect(
+      suggest("/login g", { connections: [oneClick], brains: BRAINS }).map((x) => x.label),
+    ).toEqual(["github", "github code", "github token"]);
   });
 });
