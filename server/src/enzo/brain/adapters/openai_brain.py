@@ -7,7 +7,7 @@ encrypted reasoning, in its original order (OpenAI's guidance for tool loops wit
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, Literal
 
@@ -26,6 +26,7 @@ from openai.types.responses import (
     ResponseTextDeltaEvent,
 )
 
+from enzo.brain.adapters.call_ids import CallIds
 from enzo.brain.errors import (
     AuthError,
     BadRequestError,
@@ -110,6 +111,8 @@ class OpenAIBrain:
         self._client = (client or openai.AsyncOpenAI()).with_options(max_retries=0)
         self._model = model
         self._reasoning_effort = reasoning_effort
+        #: Hidden thinking this account cannot open.
+        self._unread: set[str] = set()
         self._embedding_model = embedding_model
         self._forced_tool_choice = forced_tool_choice
         self._provider = provider
@@ -232,13 +235,18 @@ class OpenAIBrain:
     ) -> openai.AsyncStream[ResponseStreamEvent]:
         """The reply as it comes. If OpenAI refuses tools added in the chat, before it answers
         anything, the same request goes once with them in the list; if that works, so does every
-        later one."""
+        later one. Hidden thinking it cannot open (made under another account) is left out from
+        then on: what those replies said and did stays."""
         request = self.build_request(messages, tools, tool_choice, max_output_tokens)
         try:
             first: openai.AsyncStream[ResponseStreamEvent] = await self._client.responses.create(
                 **request, stream=True
             )
-        except openai.BadRequestError:
+        except openai.BadRequestError as exc:
+            if _cannot_open(exc) and (locked := self._locked(messages)):
+                self._unread |= locked
+                log.warning("openai.thinking_left_out", extra={"model": self._model})
+                return await self._answering(messages, tools, tool_choice, max_output_tokens)
             if not self._late(messages, tools):
                 raise
             self._late_tools = False
@@ -268,6 +276,7 @@ class OpenAIBrain:
                 search=self._search(tools),
                 tools=tools,
                 late=self._late(messages, tools),
+                unread=self._unread,
             ),
         }
         if tools:
@@ -303,6 +312,7 @@ class OpenAIBrain:
                 search=self._search(tools),
                 tools=tools,
                 late=self._late(messages, tools),
+                unread=self._unread,
             ),
             "store": False,
         }
@@ -335,6 +345,11 @@ class OpenAIBrain:
             # Explicit mode with no breakpoint caches nothing (GPT-5.6 and later; ADR 0080).
             request["prompt_cache_options"] = {"mode": "explicit"}
         return request
+
+    def _locked(self, messages: Sequence[Message]) -> set[str]:
+        """Hidden thinking that would be sent with ``messages``."""
+        own = (m.native(self._provider) for m in messages if m.role == "assistant")
+        return {t for native in own if native for t in _thinking(native)} - self._unread
 
     def _search(self, tools: Sequence[ToolSpec]) -> str | None:
         """The tool sent as the client-run ``tool_search`` (``load_tools``), with tool search."""
@@ -382,8 +397,10 @@ def to_wire_input(
     search: str | None = None,
     tools: Sequence[ToolSpec] = (),
     late: frozenset[str] = frozenset(),
+    unread: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """``late``: loaded tools that are added after the result that loaded them.
+    ``unread``: hidden thinking this account cannot open; its replies go as plain words and calls.
     ``namespace``: the tool namespace calls belong to, when tools are grouped in one.
     ``search``: the tool sent as a client-run ``tool_search``; its results go back as
     ``tool_search_output`` with the definitions of the ``tools`` they loaded."""
@@ -392,6 +409,7 @@ def to_wire_input(
     searched: set[str] = set()
     defined = {t.name: t for t in tools}
     added: set[str] = set()
+    ids = CallIds()
     for message in messages:
         if message.role == "system":
             # Developer messages keep their position, so mid-conversation instructions append
@@ -406,15 +424,16 @@ def to_wire_input(
                     content.append(_image_item(p))
             items.append({"role": "user", "content": content})
         elif message.role == "assistant":
-            out = _assistant_items(message, provider, namespace, search, late)
+            out = _assistant_items(message, provider, ids, namespace, search, late, unread)
             searched.update(str(i["call_id"]) for i in out if i.get("type") == "tool_search_call")
             items.extend(out)
         else:
             for r in message.parts:
                 if not isinstance(r, ToolResult):
                     continue
-                if r.call_id in searched:
-                    items.extend(_search_output(r, defined))
+                call_id = ids.result(r.call_id)
+                if call_id in searched:
+                    items.extend(_search_output(r, call_id, defined))
                     continue
                 # The Responses API has no error flag on outputs, so say it in the text.
                 text = f"Error: {r.content}" if r.is_error else r.content
@@ -426,9 +445,7 @@ def to_wire_input(
                     if r.images
                     else text
                 )
-                items.append(
-                    {"type": "function_call_output", "call_id": r.call_id, "output": output}
-                )
+                items.append({"type": "function_call_output", "call_id": call_id, "output": output})
             names = dict.fromkeys(
                 n
                 for r in message.parts
@@ -448,7 +465,9 @@ def to_wire_input(
     return items
 
 
-def _search_output(result: ToolResult, defined: dict[str, ToolSpec]) -> list[dict[str, Any]]:
+def _search_output(
+    result: ToolResult, call_id: str, defined: dict[str, ToolSpec]
+) -> list[dict[str, Any]]:
     """A tool search's answer: the definitions of the tools it loaded, which the model can call
     from then on. A failed load loads none, and says why in a developer note after it."""
     loaded = [] if result.is_error else [defined[n] for n in result.references if n in defined]
@@ -479,15 +498,31 @@ def _image_item(image: ImagePart) -> dict[str, Any]:
     return item
 
 
+def _thinking(native: NativePart) -> list[str]:
+    """The hidden thinking in a reply, as OpenAI locked it."""
+    return [i["encrypted_content"] for i in native.payload["output"] if i.get("encrypted_content")]
+
+
+def _cannot_open(exc: openai.BadRequestError) -> bool:
+    return exc.code == "invalid_encrypted_content" or "encrypted content" in str(exc).lower()
+
+
 def _assistant_items(
     message: Message,
     provider: str,
+    ids: CallIds,
     namespace: str | None,
-    search: str | None = None,
-    late: frozenset[str] = frozenset(),
+    search: str | None,
+    late: frozenset[str],
+    unread: Collection[str],
 ) -> list[dict[str, Any]]:
+    ids.reply()
     native = message.native(provider)
+    if native is not None and unread and any(t in unread for t in _thinking(native)):
+        native = None
     if native is not None:
+        for own in message.tool_calls:
+            ids.own(own.id)
         # Every output item, in order: reasoning (encrypted), messages with their phase, calls.
         output: list[dict[str, Any]] = native.payload["output"]
         return output
@@ -502,7 +537,7 @@ def _assistant_items(
                 {
                     "type": "tool_search_call",
                     "execution": "client",
-                    "call_id": part.id,
+                    "call_id": ids.call(part.id),
                     "status": "completed",
                     "arguments": _arguments(part.arguments_json),
                 }
@@ -510,7 +545,7 @@ def _assistant_items(
         elif isinstance(part, ToolCall):
             call = {
                 "type": "function_call",
-                "call_id": part.id,
+                "call_id": ids.call(part.id),
                 "name": part.name,
                 "arguments": part.arguments_json,
             }

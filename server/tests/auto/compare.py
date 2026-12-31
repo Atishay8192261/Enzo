@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -438,8 +438,18 @@ def _line(cells: Sequence[str]) -> str:
 
 
 @asynccontextmanager
-async def _rig(settings: Settings, url: str, tmp: Path, *, laptop: bool) -> AsyncIterator[Rig]:
+async def _rig(
+    settings: Settings,
+    url: str,
+    tmp: Path,
+    *,
+    laptop: bool,
+    more: Mapping[str, BrainConfig] | None = None,
+) -> AsyncIterator[Rig]:
+    """``more``: models on this computer, which need no account."""
     config = load_config(settings.brains_config)
+    own = list((more or {}).values())
+    config = config.model_copy(update={"brains": {**config.brains, **(more or {})}})
     async with httpx2.AsyncClient(timeout=20.0, follow_redirects=True) as http:
         accounts = build_accounts(settings, config)
         if accounts.chatgpt is None:
@@ -447,7 +457,7 @@ async def _rig(settings: Settings, url: str, tmp: Path, *, laptop: bool) -> Asyn
         env = os.environ if settings.use_env_keys else None
 
         def usable(c: BrainConfig) -> bool:
-            return accounts.usable(c) or has_key(c, env)
+            return c in own or accounts.usable(c) or has_key(c, env)
 
         async def quiet(_title: str, _body: str) -> bool:
             return False
@@ -461,11 +471,17 @@ async def _rig(settings: Settings, url: str, tmp: Path, *, laptop: bool) -> Asyn
             tmp / "browser", executable=settings.browser_path, headless=True,
             own_port=settings.port, notify_user=quiet,
         )  # fmt: skip
-        async with throwaway_database(url) as own:
-            store = Store.from_url(own)
+        async with throwaway_database(url) as empty:
+            store = Store.from_url(empty)
             try:
                 yield Rig(
-                    config, lambda c: build_brain(c, env, keys=accounts.auth), usable, store,
+                    config,
+                    lambda c: (
+                        build_brain(c, {c.api_key_env: "none"})
+                        if c in own
+                        else build_brain(c, env, keys=accounts.auth)
+                    ),
+                    usable, store,
                     standard_tools(http, lambda: accounts.api_key("tavily")),
                     ImageStore(tmp / "images"), http, desktops, browsers,
                 )  # fmt: skip

@@ -22,7 +22,7 @@ from typing import Any, cast
 
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
-from enzo.brain.models import Message, ToolSpec
+from enzo.brain.models import Message, ToolSpec, looks
 from enzo.brain.provider import BrainProvider
 from enzo.brain.router import (
     AllBrainsFailedError,
@@ -61,6 +61,9 @@ from enzo.tools.stored import OutputStore
 
 log = logging.getLogger("enzo.compaction")
 
+#: How often a model is asked for a summary whose form it gets wrong.
+TRIES = 3
+
 
 @dataclass(frozen=True, slots=True)
 class Compacted:
@@ -84,6 +87,9 @@ class Fit:
     #: Summary calls made for it, for the ledger (spec §1.3.5).
     calls: tuple[CallRecord, ...] = ()
     compacted: Compacted | None = None
+    #: The route's stand-in can take this prompt too. A smaller one is not tried, instead of
+    #: making the chat small enough for it (ADR 0136).
+    stands_in: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,9 +203,24 @@ class ContextWindow:
     ) -> Fit:
         """The prompt to send for ``messages``: within budget, compacted first if needed."""
         plan = self._router.plan(
-            task, override=override, affinity=affinity, quiet=True, provider=provider
+            task,
+            override=override,
+            affinity=affinity,
+            quiet=True,
+            vision=looks(self.view(messages)),
+            provider=provider,
         )
-        budget = self._budget(plan, reply)
+        fit = await self._fit(plan, messages, tools, reply)
+        if plan.fallback is None:
+            return fit
+        room = self._budget(plan.fallback, reply).limit
+        small = self._counter.estimate(plan.fallback, fit.messages, tools) > room
+        return replace(fit, stands_in=not small)
+
+    async def _fit(
+        self, plan: RoutePlan, messages: Sequence[Message], tools: Sequence[ToolSpec], reply: int
+    ) -> Fit:
+        budget = self._budget(plan.primary, reply)
         view = self.view(messages)
         fresh = last_turn(messages, -1) == len(messages) - 1 >= 0  # a new turn starts here
         bound = budget.compact_at if fresh else budget.limit
@@ -260,12 +281,14 @@ class ContextWindow:
         """How full the prompt for ``messages`` is (EZ-12): estimated, never a network count.
         ``specs``: the tool definitions, as ``fit`` gets them (the toolboxes the chat loaded).
         No brain the route could use has an account (a pinned one included): NoBrainAvailable."""
-        plan = self._router.plan(task, override=override, affinity=affinity, quiet=True)
+        view = self.view(messages)
+        plan = self._router.plan(
+            task, override=override, affinity=affinity, quiet=True, vision=looks(view)
+        )
         if not any(self._router.available(b) for b in (plan.primary, plan.fallback) if b):
             msg = f"no connected account can answer with {plan.primary}"
             raise NoBrainAvailableError(msg)
-        budget = self._budget(plan, reply)
-        view = self.view(messages)
+        budget = self._budget(plan.primary, reply)
         lead, rest = split_lead(view)
         head = lead + rest[: 1 if self.record is not None else 0]  # the summary comes first
 
@@ -292,12 +315,8 @@ class ContextWindow:
             limit=budget.limit,
         )
 
-    def _budget(self, plan: RoutePlan, reply: int) -> Budget:
-        brains = self._router.config.brains
-        budget = Budget.of(brains[plan.primary], self._ctx, reply=reply)
-        if plan.fallback is not None:  # the fallback must be able to take the same prompt
-            budget = budget.tighter(Budget.of(brains[plan.fallback], self._ctx, reply=reply))
-        return budget
+    def _budget(self, brain: str, reply: int) -> Budget:
+        return Budget.of(self._router.config.brains[brain], self._ctx, reply=reply)
 
     async def _count(
         self, brain: str, messages: Sequence[Message], tools: Sequence[ToolSpec], limit: int
@@ -358,9 +377,14 @@ class ContextWindow:
             raise _NotWorthItError(msg)
         writer = self._summarizer(primary)
         previous = self.record.summary if self.record else None
-        summary = await self._summarize(
-            writer, previous, {t: turns[t] for t in range(start, keep_from)}, calls
-        )
+        old = {t: turns[t] for t in range(start, keep_from)}
+        try:
+            summary = await self._summarize(writer, previous, old, calls)
+        except SummaryError as exc:
+            if not must or self._store is None:
+                raise
+            log.warning("context.compact stored whole", extra={"brain": writer, "error": str(exc)})
+            summary = self._stored_whole(previous, old, self._store)
         return Compaction(
             summary=summary,
             turns=keep_from,
@@ -370,6 +394,20 @@ class ContextWindow:
             before=0,
             after=0,
         )
+
+    def _stored_whole(
+        self, previous: Summary | None, turns: dict[int, list[Message]], store: OutputStore
+    ) -> Summary:
+        """The turns' summary when the model can't write one and they no longer fit: nothing but
+        where the whole transcript is, so the chat goes on and nothing is lost."""
+        folded = fold(turns, store, limit=self._ctx.excerpt_chars)
+        where = f"turns {folded.first + 1} to {folded.last + 1} of this chat"
+        kept = store.keep(folded.text, source=where, untrusted=True)
+        folded.refs[kept.id] = f"the transcript of {where}, {kept.chars:,} characters"
+        story = f"No notes were written. The transcript is stored as {kept.id}: look there first."
+        new = merge(previous, NotesParams(story=story), folded)
+        check(previous, new, folded, ())
+        return new
 
     def _summarizer(self, primary: str) -> str:
         """The conversation's own provider writes the summary: its ``summary_tier`` brain if it
@@ -430,20 +468,39 @@ class ContextWindow:
         calls: list[CallRecord],
     ) -> Summary:
         folded = fold(chunk, self._store, limit=self._ctx.excerpt_chars)
-        notes = await self._ask(writer, summary, folded, calls)
+        notes = await self._notes(writer, summary, folded, calls)
         new = merge(summary, notes, folded)
         check(summary, new, folded, notes.retire)  # raises rather than lose a correction
         return new
 
-    async def _ask(
+    async def _notes(
         self, writer: str, summary: Summary | None, folded: Folded, calls: list[CallRecord]
+    ) -> NotesParams:
+        """The model's notes. A small one may get their form wrong: it hears why and tries again."""
+        wrong = ""
+        for _ in range(TRIES - 1):
+            try:
+                return await self._ask(writer, summary, folded, calls, wrong)
+            except SummaryError as exc:
+                log.info("context.compact again", extra={"brain": writer, "error": str(exc)})
+                why = str(exc)[:500]
+                wrong = f"\n\nYour last try could not be used: {why}. Call {TOOL} again, mended."
+        return await self._ask(writer, summary, folded, calls, wrong)
+
+    async def _ask(
+        self,
+        writer: str,
+        summary: Summary | None,
+        folded: Folded,
+        calls: list[CallRecord],
+        wrong: str,
     ) -> NotesParams:
         brain = self._router.brain(writer)
         prompt = [
             Message.system(SYSTEM),
             Message.user(
                 f"{previous_notes(summary)}\n\nThe transcript of turns {folded.first + 1} to "
-                f"{folded.last + 1}:\n\n{folded.text}"
+                f"{folded.last + 1}:\n\n{folded.text}{wrong}"
             ),
         ]
         try:

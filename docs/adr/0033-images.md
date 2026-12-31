@@ -1,6 +1,7 @@
 # ADR 0033 — Enzo can see: images in messages and tool results
 
 - **Status:** Accepted (2026-11-27)
+- **Amended by:** ADR 0136 (#4: an earlier image)
 - **Issue:** #53 (images in the input box, sent to models that take images; say so before sending
   when the model can't)
 - **Spec:** §1.3.2 (translation per provider, never claim a capability), §5 (images count against

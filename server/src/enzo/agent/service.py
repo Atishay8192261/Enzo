@@ -53,7 +53,7 @@ from enzo.agent.unfinished import Starting, Unfinished, settle, unsure_words
 from enzo.agent.used import Used, read_back
 from enzo.brain.config import TaskKind
 from enzo.brain.errors import BrainError
-from enzo.brain.models import ImagePart, Message, TextDelta, TextPart, ToolResult
+from enzo.brain.models import ImagePart, Message, TextDelta, TextPart, ToolResult, looks
 from enzo.brain.router import CallRecord, NoBrainAvailableError, Router, classify
 from enzo.brain.tokens import TokenCounter, text_tokens
 from enzo.compaction import Compaction, ContextUse, ContextWindow
@@ -509,7 +509,7 @@ class ConversationService:
                 "streaming",
                 override=info.brain,
                 affinity=info.routes_as,
-                vision=any(m.images for m in prompt),
+                vision=looks(prompt),
             )
             # The tools the compaction check counts: those the whole chat loaded (``_ask_brain``).
             specs = focused(tools, loaded_toolboxes(prompt)).specs(vision=sees)
