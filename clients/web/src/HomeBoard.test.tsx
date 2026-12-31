@@ -559,7 +559,8 @@ describe("Home cards that come to you (ADR 0102)", () => {
       again(false);
       expect(within(card).getByText("Done")).toBeTruthy();
       expect(card.querySelector(".shimmer")).toBeNull();
-      await vi.advanceTimersByTimeAsync(DONE_MS + 10);
+      // In act(), or the check below can come before React has drawn the change.
+      await act(() => vi.advanceTimersByTimeAsync(DONE_MS + 10));
       expect(screen.queryByRole("region", { name: /^Bill/ })).toBeNull();
     } finally {
       vi.useRealTimers();

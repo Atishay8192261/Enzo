@@ -33,7 +33,9 @@
 5. **Outcomes** of each run are recorded in `job_runs.outcome`:
    - `reported`: the run answered;
    - `quiet`: a watch whose condition is not met yet. No notification, no pop-up, and nothing in the
-     originating chat. The run's words stay in the task's own chat;
+     originating chat. The run's words stay in the task's own chat. A check-in on a goal is never
+     quiet, also when it has an end (amended 2026-12-30): it asks the user something. The model must say
+     `stop_when` for every task, null for none: left out, a watch reported on every run;
    - `finished`: the stop condition was met;
    - `needs_approval`: the run reached a gated step. The task waits in its own chat, and nothing is
      sent or changed without the user (§12.3);

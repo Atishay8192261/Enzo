@@ -175,7 +175,9 @@ def judge(job: Job, done: TurnOutcome | None, finished: str | None) -> tuple[Out
         return "failed", summary or f"The run stopped ({done.stop})."
     if finished is not None:
         return "finished", summary or finished
-    return ("quiet" if job.stop_when else "reported"), summary or "Done."
+    # A check-in on a goal asks the user something: an end to it doesn't make it a watch.
+    watch = job.stop_when is not None and job.goal_id is None
+    return ("quiet" if watch else "reported"), summary or "Done."
 
 
 def run_note(job: Job, start: TaskStart) -> str:
@@ -214,12 +216,12 @@ def report_words(job: Job, end: TaskEnd, summary: str, *, outage: bool = False) 
 
 def first_line(text: str) -> str:
     """The report's first meaningful line, short: what the notification and notice show. After a
-    heading comes the line under it: "Price alert" alone would not say the news."""
+    heading or "results.txt says:" comes the line under it: alone it would not say the news."""
     heading = ""
     for raw in text.splitlines():
         # Plain words for a notification: no list or heading marks, no Markdown emphasis.
         line = _MARKS.sub("", _LEAD.sub("", raw)).strip()
-        if line and not heading and _HEADING.fullmatch(raw.strip()):
+        if line and not heading and (line.endswith(":") or _HEADING.fullmatch(raw.strip())):
             heading = line.rstrip(":")
         elif line:
             return plain_words(f"{heading}: {line}" if heading else line, SUMMARY_CHARS)
