@@ -85,6 +85,10 @@ _PLAN_ERRORS: dict[str, tuple[type[BrainError], str]] = {
 }
 
 
+#: The role Enzo's own rules are sent in.
+type RulesRole = Literal["developer", "system"]
+
+
 class OpenAIBrain:
     """A GPT model behind Enzo's ``BrainProvider`` interface."""
 
@@ -100,6 +104,7 @@ class OpenAIBrain:
         plan: bool = False,
         cache_off: bool = False,
         tool_search: bool = False,
+        rules_role: RulesRole = "developer",
     ) -> None:
         # The SDK retries 429/5xx by default; Enzo never retries around a failure (ADR 0002).
         self._client = (client or openai.AsyncOpenAI()).with_options(max_retries=0)
@@ -115,6 +120,8 @@ class OpenAIBrain:
         #: Toolboxes load through a client-run ``tool_search`` (GPT-5.4 and later; ADR 0040 #7).
         #: Not on the plan route, whose tools sit in one namespace.
         self._tool_search = tool_search and not plan
+        #: Not every server reads "developer" (``enzo.brain.factory``).
+        self._rules_role: RulesRole = rules_role
 
     @property
     def billing(self) -> Literal["usage", "plan"]:
@@ -225,7 +232,11 @@ class OpenAIBrain:
         kwargs: dict[str, Any] = {
             "model": self._model,
             "input": to_wire_input(
-                messages, self._provider, search=self._search(tools), tools=tools
+                messages,
+                self._provider,
+                search=self._search(tools),
+                tools=tools,
+                rules_role=self._rules_role,
             ),
         }
         if tools:
@@ -260,6 +271,7 @@ class OpenAIBrain:
                 namespace=NAMESPACE if self._plan else None,
                 search=self._search(tools),
                 tools=tools,
+                rules_role=self._rules_role,
             ),
             "store": False,
         }
@@ -322,6 +334,7 @@ def to_wire_input(
     namespace: str | None = None,
     search: str | None = None,
     tools: Sequence[ToolSpec] = (),
+    rules_role: RulesRole = "developer",
 ) -> list[dict[str, Any]]:
     """``namespace``: the tool namespace calls belong to, when tools are grouped in one.
     ``search``: the tool sent as a client-run ``tool_search``; its results go back as
@@ -334,7 +347,7 @@ def to_wire_input(
         if message.role == "system":
             # Developer messages keep their position, so mid-conversation instructions append
             # instead of rewriting the prefix (which would drop reasoning on newer models).
-            items.append({"role": "developer", "content": message.text})
+            items.append({"role": rules_role, "content": message.text})
         elif message.role == "user":
             content: list[dict[str, Any]] = []
             for p in message.parts:

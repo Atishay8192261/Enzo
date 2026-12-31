@@ -1,6 +1,6 @@
 import pytest
 
-from enzo.brain import AuthError
+from enzo.brain import AuthError, Message
 from enzo.brain.adapters.anthropic_brain import AnthropicBrain
 from enzo.brain.adapters.openai_brain import OpenAIBrain
 from enzo.brain.config import load_config
@@ -93,3 +93,24 @@ def test_the_process_environment_is_never_read_implicitly(monkeypatch: pytest.Mo
         build_brain(CFG.brains["gpt-sol"])
     assert not has_key(CFG.brains["gpt-sol"])
     assert has_key(CFG.brains["gpt-sol"], {"OPENAI_API_KEY": fake_key("shell")})  # opted in
+
+
+@pytest.mark.parametrize(
+    ("base_url", "role"),
+    [
+        (None, "developer"),  # OpenAI itself
+        ("https://api.openai.com/v1", "developer"),
+        ("https://api.x.ai/v1", "developer"),
+        ("https://api.moonshot.ai/v1", "developer"),
+        ("http://127.0.0.1:11434/v1", "system"),  # Ollama
+        ("http://studio.lan:1234/v1", "system"),
+    ],
+)
+def test_a_server_gets_enzos_rules_in_a_role_it_reads(base_url: str | None, role: str) -> None:
+    """gpt-oss and others on Ollama leave a developer message out without an error."""
+    cfg = CFG.brains["gpt-luna"].model_copy(update={"base_url": base_url})
+    brain = build_brain(cfg, env={"OPENAI_API_KEY": fake_key("openai")})
+    assert isinstance(brain, OpenAIBrain)
+    said = [Message.system("You are Enzo."), Message.user("hi"), Message.system("Be brief.")]
+    sent = brain.build_request(said, [], "auto", 100)["input"]
+    assert [m["role"] for m in sent] == [role, "user", role]
