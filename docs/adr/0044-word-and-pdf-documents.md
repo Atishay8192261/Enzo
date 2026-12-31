@@ -46,6 +46,8 @@ Library belong to the surfaces work, in its own modules.
    under the same path rules as the file tools (no `..`, absolute paths, hidden folder, Memory.md
    and the other protected files).
 6. The **write-a-document playbook** says when to use Word/PDF and to edit by block number.
+7. **Plain text never gets an office name** (2026-12-24): the text writers refuse `.docx`, `.pdf`, `.pptx`, `.xlsx`
+   and the like, and name the documents toolbox. A model that wrote a letter with `create_file` left a file Word could not open.
 
 ## Not done
 
