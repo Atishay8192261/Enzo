@@ -267,6 +267,7 @@ def test_create_writes_the_file_and_never_overwrites(docs: Documents, tmp_path: 
     ("path", "why"),
     [
         ("notes.txt", "must end in .docx"),
+        ("notes.txt", "create_file"),
         ("../out.pdf", "leads outside"),
         (".enzo/x.pdf", "internal folder"),
         ("/abs/x.pdf", "not inside the workspace"),

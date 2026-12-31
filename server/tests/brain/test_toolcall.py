@@ -32,6 +32,21 @@ def test_bad_arguments_are_rejected_before_execution(args: str, expected: str) -
     assert expected in result.reason
 
 
+def test_an_empty_setting_with_a_default_counts_as_left_out() -> None:
+    """Some models name every setting and send null for the ones they do not use."""
+    result = validate_call(call('{"query": "flights", "max_results": null}'), PARAMS)
+    assert isinstance(result, ValidatedCall)
+    assert result.args == validate_call(call('{"query": "flights"}'), PARAMS).args  # type: ignore[union-attr]
+
+
+def test_an_empty_setting_that_is_needed_is_still_refused() -> None:
+    result = validate_call(call('{"query": null, "max_results": null}'), PARAMS)
+    assert isinstance(result, ToolCallRejection)
+    assert result.reason == (
+        "Invalid arguments for search_web: query: Input should be a valid string."
+    )
+
+
 def test_unknown_tool_names_the_available_ones() -> None:
     result = validate_call(call("{}", name="delete_everything"), PARAMS)
     assert isinstance(result, ToolCallRejection)
