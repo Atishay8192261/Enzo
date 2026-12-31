@@ -59,6 +59,9 @@ from enzo.steer import last_turn
 from enzo.tools.registry import Tool
 from enzo.tools.stored import OutputStore
 
+#: How much of what was wrong with a summary its writer is told.
+MAX_WRONG = 500
+
 log = logging.getLogger("enzo.compaction")
 
 
@@ -443,6 +446,22 @@ class ContextWindow:
                 f"{folded.last + 1}:\n\n{folded.text}"
             ),
         ]
+        # A small model can miss the shape: told what was wrong, it gets one more try.
+        notes = await self._notes(writer, brain, prompt, calls)
+        if isinstance(notes, str):
+            again = Message.user(
+                f"That summary could not be used: {notes[:MAX_WRONG]}\nCall {TOOL} again, "
+                "with every field in the shape it asks for."
+            )
+            notes = await self._notes(writer, brain, [*prompt, again], calls)
+        if isinstance(notes, str):
+            raise SummaryError(notes)
+        return notes
+
+    async def _notes(
+        self, writer: str, brain: BrainProvider, prompt: list[Message], calls: list[CallRecord]
+    ) -> NotesParams | str:
+        """The notes the writer made, or what is wrong with them."""
         try:
             routed = await self._router.chat(
                 "light",
@@ -460,11 +479,10 @@ class ContextWindow:
         calls.extend(routed.attempts)
         call = next((c for c in routed.response.tool_calls if c.name == TOOL), None)
         if call is None:
-            msg = "the model answered without writing the summary"
-            raise SummaryError(msg)
+            return "the model answered without writing the summary"
         checked = validate_call(call, {TOOL: NotesParams})
         if isinstance(checked, ToolCallRejection):
-            raise SummaryError(checked.reason)
+            return checked.reason
         return cast("NotesParams", checked.args)
 
 

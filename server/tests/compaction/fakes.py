@@ -75,6 +75,8 @@ class RuleBrain:
     summary_errors: list[BrainError] = field(default_factory=list)
     #: Answer the summary request without calling the tool.
     refuses_summary: bool = False
+    #: Write this many summaries in a shape the tool does not take first.
+    broken_summaries: int = 0
     #: Each reply carries replay data, like Claude's thinking.
     replay: bool = True
     #: Replies to give first (before the rules), in order.
@@ -105,8 +107,16 @@ class RuleBrain:
         if request.summarizing:
             if self.summary_errors:
                 raise self.summary_errors.pop(0)
+            if broken := self.broken_summaries > 0:
+                self.broken_summaries -= 1
             reply = (
-                Message.assistant("Here is a summary.")
+                Message.assistant(
+                    tool_calls=(
+                        ToolCall(id="s", name="record_summary", arguments_json='{"facts": [{}]}'),
+                    )
+                )
+                if broken
+                else Message.assistant("Here is a summary.")
                 if self.refuses_summary
                 else (self._summary(request))
             )

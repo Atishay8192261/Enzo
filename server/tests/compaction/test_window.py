@@ -364,6 +364,29 @@ async def test_a_failed_summary_never_falls_back_to_another_provider() -> None:
     assert [c.brain for c in out.brain_calls if c.task == "compact"] == ["quick"]
 
 
+async def test_a_summary_in_the_wrong_shape_is_asked_for_once_more() -> None:
+    """A small model wrote its facts as objects: a chat over the limit could not go on, though
+    the model was never told what was wrong."""
+    history = [*chat(24), Message.user("next")]
+    fakes = brains(quick={"broken_summaries": 1})
+    events, out, window, _ = await run(history, fakes=fakes)
+    assert [e.failed for e in events if isinstance(e, Compacted)] == [None]
+    assert len(window.made) == 1
+    first, again, *more = (q for q in fakes["quick-1"].requests if q.summarizing)
+    assert again.messages[: len(first.messages)] == first.messages
+    assert "facts.0" in again.messages[-1].text  # what was wrong with it
+    assert len([c for c in out.brain_calls if c.task == "compact"]) == 2 + len(more)
+
+    # Wrong twice: a failure, never a third call.
+    fakes = brains(quick={"broken_summaries": 5})
+    events, _, window, _ = await run(history, fakes=fakes)
+    assert [e.failed for e in events if isinstance(e, Compacted)] == [
+        "the summary could not be written"
+    ]
+    assert len([q for q in fakes["quick-1"].requests if q.summarizing]) == 2
+    assert window.made == []
+
+
 async def test_a_summary_that_would_lose_a_correction_is_never_used(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
