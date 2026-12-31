@@ -24,6 +24,7 @@ import io
 import logging
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -56,9 +57,16 @@ from enzo.desktop.mac_windows import window_of
 log = logging.getLogger("enzo.desktop")
 
 SCREEN_SETTINGS = "System Settings → Privacy & Security → Screen & System Audio Recording"
+SETTINGS_PAGE = "x-apple.systempreferences:com.apple.preference.security"
 ACCESS_SETTINGS = "System Settings → Privacy & Security → Accessibility"
 #: Seconds an app may take to answer an accessibility question.
 AX_TIMEOUT_S = 1.0
+#: A screenshot takes under a second. About once a month macOS asks the user again first (15 and
+#: later; no app can turn that off), and an answer may never come: a task does not wait for it.
+SHOT_S = 8.0
+NO_PICTURE = (
+    "macOS gave no picture of the screen: it may be asking the user on that Mac to allow Enzo again"
+)
 KEY_PAUSE_S = 0.006
 
 #: Virtual key codes (HIToolbox Events.h, the US layout's positions).
@@ -201,6 +209,19 @@ def responsible_app() -> str | None:
     return None
 
 
+def _may_see_screen() -> bool:
+    """Whether Screen Recording is on. macOS tells a program only what held at its start: when that
+    was no, a new one is asked, so nobody has to restart Enzo after turning it on."""
+    if Quartz.CGPreflightScreenCaptureAccess():
+        return True
+    look = "import Quartz, sys; sys.exit(not Quartz.CGPreflightScreenCaptureAccess())"
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        asked = [sys.executable, "-I", "-c", look]
+        done = subprocess.run(asked, capture_output=True, timeout=15, check=False)  # noqa: S603
+        return done.returncode == 0
+    return False
+
+
 class MacBackend:
     """The Mac's main display, its apps and input."""
 
@@ -219,26 +240,39 @@ class MacBackend:
 
     def readiness(self) -> Readiness:
         who = responsible_app() or "the app you start Enzo from (Terminal, iTerm…)"
-        restart = "then quit Enzo (`enzo stop`) and start it again."
-        screen_ok = bool(Quartz.CGPreflightScreenCaptureAccess())
         access_ok = bool(AX.AXIsProcessTrusted())
-        screen = (
-            Check(ok=True, line=f"Screen Recording: allowed ({who})")
-            if screen_ok
-            else Check(
-                ok=False,
-                line=f"Screen Recording is off: in {SCREEN_SETTINGS}, turn on {who}, {restart}",
-            )
-        )
+        screen_ok = _may_see_screen()
+        # Enzo's own app stands there since 0.4.2; before, the user turned on their terminal.
+        turn_on = f"turn on {who}" + (" (not your terminal any more)" if who == "Enzo" else "")
         access = (
             Check(ok=True, line=f"Accessibility: allowed ({who})")
             if access_ok
+            else Check(ok=False, line=f"Accessibility is off: in {ACCESS_SETTINGS}, {turn_on}.")
+        )
+        screen = (
+            Check(ok=True, line=f"Screen Recording: allowed ({who})", needed=False)
+            if screen_ok
             else Check(
                 ok=False,
-                line=f"Accessibility is off: in {ACCESS_SETTINGS}, turn on {who}, {restart}",
+                line=f"Screen Recording is off: in {SCREEN_SETTINGS}, {turn_on}.",
+                needed=False,
             )
         )
-        return Readiness(self.label, (screen, access))
+        return Readiness(self.label, (access, screen))
+
+    def ask(self) -> bool:
+        if not AX.AXIsProcessTrusted():
+            # Asking puts Enzo in the list, so that there is a switch to turn on.
+            AX.AXIsProcessTrustedWithOptions({AX.kAXTrustedCheckOptionPrompt: False})
+            page = "Privacy_Accessibility"
+        elif not _may_see_screen():
+            Quartz.CGRequestScreenCaptureAccess()
+            page = "Privacy_ScreenCapture"
+        else:
+            return False
+        command = ["/usr/bin/open", f"{SETTINGS_PAGE}?{page}"]
+        subprocess.run(command, capture_output=True, timeout=15, check=False)  # noqa: S603
+        return True
 
     # -- what is on screen --------------------------------------------------------------------
 
@@ -250,15 +284,11 @@ class MacBackend:
         screen = self.screen()
         with tempfile.TemporaryDirectory(prefix="enzo-shot-") as folder:
             path = Path(folder) / "screen.png"
-            done = subprocess.run(  # noqa: S603 - Apple's own tool, fixed arguments
-                ["/usr/sbin/screencapture", "-x", "-m", "-t", "png", str(path)],
-                capture_output=True,
-                timeout=15,
-                check=False,
-            )
-            if done.returncode != 0 or not path.exists():
-                msg = "macOS did not take the screenshot (is Screen Recording on for Enzo?)"
-                raise OSError(msg)
+            command = ["/usr/sbin/screencapture", "-x", "-m", "-t", "png", str(path)]
+            with contextlib.suppress(subprocess.TimeoutExpired):  # its question is open
+                subprocess.run(command, capture_output=True, timeout=SHOT_S, check=False)  # noqa: S603
+            if not path.exists():
+                raise OSError(NO_PICTURE)
             png = path.read_bytes()
         with Image.open(io.BytesIO(png)) as image:
             width, height = image.size

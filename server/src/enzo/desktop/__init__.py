@@ -58,6 +58,9 @@ class Unsupported:
     def readiness(self) -> Readiness:
         return Readiness(self.label, (Check(ok=False, line=f"{self._WHY}."),))
 
+    def ask(self) -> bool:
+        return False
+
     def _no(self, *_args: object, **_kw: object) -> NoReturn:
         raise DesktopError(self._WHY)
 

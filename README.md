@@ -54,7 +54,8 @@ For a machine that never sleeps, such as your own server, use [`enzo deploy`](do
 | `enzo -c` | Return to your last terminal chat |
 | `enzo doctor` | Check the installation and see how to resolve problems |
 | `enzo update` | Update your installation |
-| `enzo stop` | Stop the background gateway and scheduled work |
+| `enzo stop` | Stop Enzo until you open it or restart the computer |
+| `enzo service remove` | Turn off staying on in the background |
 | `enzo service install` | Optional: keep Enzo on all the time on this computer |
 
 ## What you can do

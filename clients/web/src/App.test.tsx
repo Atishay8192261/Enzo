@@ -51,6 +51,7 @@ import type { HomeBoardClient } from "./HomeBoard.tsx";
 import type { PreviewClient } from "./PanelPreview.tsx";
 import { personaOf } from "./persona.testing.ts";
 import * as walk from "./places.testing.ts";
+import type { StaysOnClient } from "./StaysOn.tsx";
 import type { UpdateClient } from "./Update.tsx";
 import type { VoiceClient } from "./Voice.tsx";
 
@@ -145,6 +146,7 @@ type Client = ChatClient &
   PreviewClient &
   RunningClient &
   VoiceClient &
+  StaysOnClient &
   UpdateClient &
   Pick<
     GatewayClient,
@@ -446,6 +448,8 @@ function fakeClient(overrides: Partial<Client> = {}): Client {
       how: null,
       notes: "https://github.com/Atishay8192261/Enzo/releases",
     })),
+    staysOn: vi.fn(async () => true),
+    setStaysOn: vi.fn(async (on: boolean) => on),
     applyUpdate: vi.fn(async () => {
       throw new Error("not in this test");
     }),
@@ -1664,6 +1668,23 @@ describe("App", () => {
     expect(await screen.findByText(/Can't reach Enzo right now/)).toBeDefined();
     expect(screen.getByText("ECONNREFUSED")).toBeDefined();
   });
+
+  it("says so in an open chat too, and takes it back once Enzo answers", async () => {
+    let up = true;
+    const health = () =>
+      up
+        ? Promise.resolve({ status: "ok" as const, version: "0.1.0", env: "test" })
+        : Promise.reject(new Error("ECONNREFUSED"));
+    render(<App client={fakeClient({ health })} />);
+    await screen.findByLabelText("Message");
+    expect(screen.queryByText(/Can't reach Enzo right now/)).toBeNull();
+    up = false; // it stopped under this page
+    await screen.findByText(/Can't reach Enzo right now/, {}, { timeout: 5000 });
+    up = true;
+    await waitFor(() => expect(screen.queryByText(/Can't reach Enzo right now/)).toBeNull(), {
+      timeout: 5000,
+    });
+  }, 12_000);
 });
 
 describe("images in the web app (#53, ADR 0033)", () => {

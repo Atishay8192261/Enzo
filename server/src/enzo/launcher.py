@@ -75,7 +75,7 @@ def attach(
     ``first_start``: the database is not set up yet, which the gateway does before it answers.
     """
     private_dir(state / "clients")
-    with _locked(state):
+    with locked(state):
         info = health(port)
         managed = _gateway_pid(state)
         if info is not None and info.get("version") != __version__ and managed is not None:
@@ -117,7 +117,7 @@ def release(state: Path, port: int | None = None, *, say: Callable[[str], None] 
     """This app is closing. If it was the last, stop the gateway the launcher started, unless it
     still works on something or reminders are to come: then it stays on in the background, and
     stops itself once nothing is left (spec §9.2)."""
-    with _locked(state):
+    with locked(state):
         (state / "clients" / str(os.getpid())).unlink(missing_ok=True)
         if _open_clients(state):
             return
@@ -219,9 +219,22 @@ def quiet_held(port: int, headers: dict[str, str] | None = None) -> tuple[int, s
     return held, f"{window.end:%H:%M}"
 
 
+def hand_over(state: Path, port: int) -> bool:
+    """For the service that takes this gateway's place, under ``locked``: stop it, unless an app is
+    open or it works on something. True: nothing of the launcher's runs."""
+    if _open_clients(state):
+        return False
+    pid = _gateway_pid(state)
+    if pid is not None:
+        if working(port, auth_headers(state, port)):
+            return False
+        _stop(state, pid)
+    return True
+
+
 def stop_background(state: Path) -> bool:
     """`enzo stop`: stop the gateway the launcher started. False: none was running."""
-    with _locked(state):
+    with locked(state):
         pid = _gateway_pid(state)
         if pid is None:
             return False
@@ -235,7 +248,7 @@ def idle(state: Path) -> bool:
     stop. A gateway an app is using, or one started by hand, never stops on its own."""
     if not (state / BACKGROUND).exists():
         return False
-    with _locked(state):
+    with locked(state):
         if _open_clients(state):
             return False
         (state / BACKGROUND).unlink(missing_ok=True)
@@ -260,7 +273,7 @@ def revive(state: Path, port: int, cancel: threading.Event | None = None) -> boo
     its pid file is still there, but nothing runs under that pid and nothing answers. A gateway
     stopped on purpose never matches: `enzo stop`, its idle stop and a normal exit remove the
     pid file, and a restart after an update keeps its pid. True: it was started again."""
-    with _locked(state):
+    with locked(state):
         try:
             pid = int((state / GATEWAY_PID).read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -393,7 +406,7 @@ def _tail(log: Path, lines: int = 15) -> str:
 
 
 @contextlib.contextmanager
-def _locked(state: Path) -> Iterator[None]:
+def locked(state: Path) -> Iterator[None]:
     with (private_dir(state) / "launcher.lock").open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:

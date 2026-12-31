@@ -245,8 +245,7 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
         return found
 
     async def prepare_start(args: StartParams) -> Prepared[StartParams]:
-        ready = await desktops.readiness()
-        if (problem := ready.problem()) is not None:
+        if (problem := await desktops.ready()) is not None:
             raise DesktopError(problem)
         names: list[str] = []
         lines = []
@@ -684,7 +683,14 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
     async def computer_look(_args: NoParams) -> Look:
         t = task()
         async with t.lock:
-            png = await desktops.screenshot(t)
+            problem = await desktops.ready(pictures=True)
+            try:
+                png = b"" if problem else await desktops.screenshot(t)
+            except DesktopError as exc:
+                problem = str(exc)
+            if problem is not None:
+                msg = f"{problem} {WITHOUT_PICTURES}"
+                raise DesktopError(msg)
             view = await desktops.view(t)
         kept = await images.keep_async(
             png,
@@ -709,6 +715,11 @@ def desktop_tools(  # noqa: PLR0915 - one closure per tool
     return [_via(t) for t in tools]
 
 
+#: No picture ends no task: most windows can be read and used by their elements.
+WITHOUT_PICTURES = (
+    "Go on without pictures: read the window with its element refs and use those. Tell the user in "
+    "one plain line only if the task can't be finished that way."
+)
 VIA = "via Enzo's desktop control"
 
 

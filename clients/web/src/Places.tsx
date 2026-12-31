@@ -1,6 +1,6 @@
 import type { ChatSearch, ChatSummary } from "@enzo/sdk";
 import { useState } from "react";
-import { Icon } from "./Shell.tsx";
+import { Icon, UNREACHED } from "./Shell.tsx";
 import { type ChatActions, ChatRow, SEARCH_MOST, since, useChatSearch } from "./Workbench.tsx";
 
 /** What Projects says before the first project: what one is for, and where to start. */
@@ -128,7 +128,7 @@ export function ProjectsPage({
               </p>
             ) : reach === "offline" ? (
               <p className="muted note" role="alert">
-                Can't reach Enzo right now. It keeps trying and picks up by itself.
+                {UNREACHED}
               </p>
             ) : (
               !temporary && <Explainer />

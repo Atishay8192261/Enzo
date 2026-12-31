@@ -1,6 +1,7 @@
 """`enzo doctor` says whether Enzo can use this computer's apps, and how to fix it (ADR 0035)."""
 
 import importlib
+import subprocess
 import sys
 import types
 from typing import Any
@@ -60,22 +61,66 @@ def test_on_a_mac_doctor_names_each_permission_and_where_to_turn_it_on(
     mac = importlib.import_module("enzo.desktop.mac")
 
     monkeypatch.setattr(mac, "responsible_app", lambda: "iTerm2")
-    (screen, access) = cli._check_desktop()
+    monkeypatch.setattr(mac, "_may_see_screen", lambda: False)
+    (access, screen) = cli._check_desktop()
     assert screen == (
         cli.BAD,
         "Desktop apps (macOS): Screen Recording is off: in System Settings → Privacy & Security "
-        "→ Screen & System Audio Recording, turn on iTerm2, then quit Enzo (`enzo stop`) and "
-        "start it again.",
+        "→ Screen & System Audio Recording, turn on iTerm2.",
     )
     assert access == (cli.OK, "Desktop apps (macOS): Accessibility: allowed (iTerm2)")
     fake_macos(monkeypatch, screen=True, access=False)
     again = importlib.import_module("enzo.desktop.mac")
 
-    monkeypatch.setattr(again, "responsible_app", lambda: None)
-    (screen, access) = cli._check_desktop()
+    monkeypatch.setattr(again, "responsible_app", lambda: "Enzo")
+    (access, screen) = cli._check_desktop()
     assert screen[0] == cli.OK
     assert access[1].endswith(
         "Accessibility is off: in System Settings → Privacy & Security → Accessibility, turn on "
-        "the app you start Enzo from (Terminal, iTerm…), then quit Enzo (`enzo stop`) and start "
-        "it again."
+        "Enzo (not your terminal any more)."
     )
+
+
+def test_on_a_mac_a_picture_that_never_comes_is_not_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """macOS asks again about once a month: its question can stay open, or get a no."""
+    fake_macos(monkeypatch, screen=True, access=True)
+    mac = importlib.import_module("enzo.desktop.mac")
+    monkeypatch.setattr(mac.MacBackend, "screen", lambda _: None)
+
+    def open_question(command: list[str], **kw: Any) -> None:
+        raise subprocess.TimeoutExpired(command, kw["timeout"])
+
+    def refused(command: list[str], **_kw: Any) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(command, 1)
+
+    for run in (open_question, refused):
+        monkeypatch.setattr(mac.subprocess, "run", run)
+        with pytest.raises(OSError, match="may be asking the user"):
+            mac.MacBackend().capture()
+    assert mac.SHOT_S < 10
+
+
+def test_on_a_mac_the_page_of_the_switch_that_is_off_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_macos(monkeypatch, screen=False, access=False)
+    mac = importlib.import_module("enzo.desktop.mac")
+    ran: list[list[str]] = []
+    listed: list[str] = []
+
+    def run(command: list[str], **_kw: Any) -> subprocess.CompletedProcess[bytes]:
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(mac.subprocess, "run", run)
+    mac.AX.kAXTrustedCheckOptionPrompt = "prompt"
+    mac.AX.AXIsProcessTrustedWithOptions = lambda _: listed.append("access")
+    mac.Quartz.CGRequestScreenCaptureAccess = lambda: listed.append("screen")
+    assert mac.MacBackend().ask()
+    assert ran[-1] == ["/usr/bin/open", f"{mac.SETTINGS_PAGE}?Privacy_Accessibility"]
+    mac.AX.AXIsProcessTrusted = lambda: True
+    assert mac.MacBackend().ask()
+    assert ran[-1] == ["/usr/bin/open", f"{mac.SETTINGS_PAGE}?Privacy_ScreenCapture"]
+    assert listed == ["access", "screen"]  # asked too: only then is Enzo in the list
+    mac.Quartz.CGPreflightScreenCaptureAccess = lambda: True
+    assert not mac.MacBackend().ask()

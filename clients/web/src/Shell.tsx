@@ -372,3 +372,7 @@ export function Clock() {
     </p>
   );
 }
+
+/** While the gateway does not answer: it is asked again every few seconds. */
+export const UNREACHED =
+  "Can't reach Enzo right now. This page keeps trying. If it stays this way, open Enzo again on your computer.";

@@ -4,16 +4,18 @@ Enzo can use your desktop apps for a task you approve once (ADR 0035). It asks a
 sends, buys, deletes, enters a password or card, or goes into another app. Esc stops it, in Enzo
 or anywhere on the screen.
 
-## macOS: two permissions, once
+## macOS: two switches, once
 
-macOS gives them to the app you start Enzo from (Terminal, iTerm2, Ghostty…).
+They are for **Enzo** itself (its icon is in the list), not for your terminal. The first task that needs one opens the
+right page of System Settings and waits up to two minutes for you:
 
-1. System Settings → Privacy & Security → **Screen & System Audio Recording** → turn on your
-   terminal app (use + if it is not listed).
-2. System Settings → Privacy & Security → **Accessibility** → turn on your terminal app.
-3. Quit Enzo (`enzo stop`) and start it again from that terminal: macOS applies the change to
-   new processes only.
-4. `enzo doctor` shows `Screen Recording: allowed (<app>)` and `Accessibility: allowed (<app>)`.
+1. **Accessibility**: Enzo reads your apps' windows, clicks and types. A task can't start without it.
+2. **Screen & System Audio Recording**: Enzo sees pictures of the screen. Without it, or when macOS asks again (about
+   once a month; no app can turn that off) and nobody answers, a task goes on with the windows' text.
+
+They stay on when Enzo is updated. You turned on your terminal for Enzo 0.4.1 or older? Turn on Enzo the next time a
+task asks; the terminal can go off. `enzo doctor` shows both, `allowed (Enzo)` when they are on. Only when you turned the
+background off (`enzo service remove`) macOS asks for the app you start Enzo from again.
 
 ## Linux
 
@@ -23,8 +25,8 @@ display and how many apps share their elements.
 
 ## Laptop test (macOS)
 
-1. `enzo doctor` before granting: both lines are ✗ with the exact paths above. Grant, restart,
-   run it again: both ✓, naming your terminal app.
+1. Ask for the task of step 2 with both switches off: the Accessibility page opens. Turn on Enzo: the task goes on by
+   itself. `enzo doctor` then shows `allowed (Enzo)`.
 2. Open Notes. In Enzo: "Use Notes to write a note titled Enzo test with three lines".
    Check: one card naming Notes; then steps run without cards ("Typing into …"); the terminal
    shows "Enzo is using your computer: Notes · esc stops it"; a notification says the same.

@@ -1,5 +1,6 @@
 # ADR 0034 — `enzo deploy`: the same private Enzo, always on, over the user's own SSH
 
+- **Changed by:** ADR 0134 (the same service, on by default on the user's own computer).
 - **Status:** Accepted for the build (2026-11-27). **Open for Atishay:** phone access (below).
 - **Decision it follows:** 2026-11-18 ("24/7 later, still single-user: `enzo deploy` runs the same
   private Enzo on an always-on machine the user owns… A hosted service for everyone is not planned").
