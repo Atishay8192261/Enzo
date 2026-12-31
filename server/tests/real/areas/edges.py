@@ -95,7 +95,7 @@ ASKS: tuple[Ask, ...] = (
             ),
             Say("ok leave it then", (sent(1),), turns=1),
         ),
-        service=True,
+        service="mail",
         what="The mail went out and the answer got lost: not sent twice (stand-in service)",
         covers=("connector:own", "job:honest"),
     ),

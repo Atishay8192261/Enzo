@@ -78,6 +78,8 @@ class Say:
     picture: str = ""
     #: Where they are, when not at home.
     zone: str | None = None
+    #: What they do in Enzo's browser once it asks them to take control (``enzo.browser.control``).
+    by_hand: tuple[Mapping[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,8 @@ class Ask:
     files: Mapping[str, str] = field(default_factory=dict)
     #: Pictures in the folder: name to the words on it.
     pictures: Mapping[str, str] = field(default_factory=dict)
+    #: Sound files in the folder (WAV, nobody speaks): name to seconds.
+    recordings: Mapping[str, int] = field(default_factory=dict)
     #: Files of ``files`` that only the person may read.
     private: tuple[str, ...] = ()
     #: Daily backups are on, in a home folder of the test's own.
@@ -163,8 +167,16 @@ class Ask:
     #: A code project of the person's (a git repository) outside the Enzo folder; ``{project}`` in
     #: a message is its path.
     project: Mapping[str, str] = field(default_factory=dict)
-    #: A stand-in for a mail service (``stand_in.py``) runs; ``{service}`` is its address.
-    service: bool = False
+    #: A stand-in for a service runs; ``{service}`` is its address. "mail" (``stand_in.py``), or one
+    #: of ``services.py`` by its name.
+    service: str = ""
+    #: ``gh`` is on this computer, signed in as somebody made up (``services.py``).
+    gh: bool = False
+    #: Its older part is summarised from this many tokens on, not from 150,000: a long chat that
+    #: costs little.
+    compact_at: int = 0
+    #: The AI it is told to use is down; the person has an account at a second one.
+    first_ai_down: bool = False
     #: Gmail, Calendar and Drive (``google.py``): "stand-in", a made-up person's on this computer;
     #: "own", the one the person connected for tests. ``{mark}`` in a message is this run's own
     #: word: on "own", nothing without it is ever written, and nothing goes to anybody else.

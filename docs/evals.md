@@ -72,6 +72,7 @@ uv run python -m tests.real.all --pr 464                           # what proves
 uv run python -m tests.real.all                                    # your ChatGPT sign-in, gpt-luna
 ENZO_BRAINS_CONFIG=~/local.toml uv run python -m tests.real.all     # an AI on this computer
 uv run python -m tests.real.all first tools:receipt-in-the-folder --stop-at-limit   # tools no real AI had used: TOOLS.md
+uv run python -m tests.real.all services left across --stop-at-limit   # stand-ins for Notion and co, work across parts
 uv run python -m tests.real.all jobs memory                        # only some, by how the name starts
 uv run python -m tests.real.all --list                             # what there is
 ```
@@ -91,11 +92,20 @@ uv run python -m tests.real.all --list                             # what there 
   commit. `--times 3` runs all of them once, then again. With `--stop-at-limit` a run ends when the
   plan's limit is reached (exit code 3), and the same command goes on from there. The scripts of
   `monday/` look for a missing yes themselves, so the table says "its own checks" there.
+- **What went wrong,** `MISSES.md` in the run's own folder, has for each miss what was asked, what the AI
+  wanted and said, what Enzo did with it, and the check that failed. Each gets a label: Enzo, model or test.
+  One is filled in only where a record settles it (Enzo did something without a yes, or its own tool broke
+  its promise; the test's own code broke off). The rest is for a reader.
 - **Several AIs:** each has its own column (`--name qwen4-strata` names it). What fails on every one
   points at Enzo; what fails on one points at that AI. The scorecard lists them apart.
 - **An AI on this computer:** any server with OpenAI's Responses API, named by `base_url` in a brains
   file. Its own mistakes are many, so what it fails needs ChatGPT to settle. Each test keeps
   `trace.json` (every tool call and every call to the AI) and a hint of where to look first.
+- **Other services:** the asks named `services:` use stand-ins for Notion, Todoist, Linear, Jira, Sentry,
+  Stripe, Google Maps and GitHub, with those services' own tool names (`tests/real/services.py`). They
+  prove what Enzo does with such a service, not the sign-in and not the service.
+- **What costs money:** a picture, a video and a transcript are asked for, and the person says no: nothing
+  is made and nothing is paid.
 - **Google and web search:** the asks named `google:` use a stand-in for Gmail, Calendar and Drive on
   this computer, with a made-up person's mail. The six named `google_own:` use a real account, and
   run only with `REAL_TESTS_SIGNED_IN=<folder>`: the settings folder of an Enzo made for tests, with a

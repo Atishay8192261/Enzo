@@ -10,8 +10,10 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 import uvicorn
+from mcp.server.lowlevel import Server
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 from starlette.types import Message, Receive, Scope, Send
@@ -31,6 +33,7 @@ class Service:
     #: The next mail goes out, and its answer never comes back: a proxy on the way says 504.
     lose_answer: bool = False
     lost: bool = False
+    #: What it was told to do and did: each mail, or each change at another service (services.py).
     sent: list[dict[str, str]] = field(default_factory=list)
 
 
@@ -61,6 +64,13 @@ def mail_service() -> Iterator[Service]:
         ]
         return json.dumps(found or list(INBOX))
 
+    with served(mcp, service):
+        yield service
+
+
+@contextlib.contextmanager
+def served(mcp: MCPServer | Server[Any], service: Service) -> Iterator[None]:
+    """It answers at ``service.address``, over HTTP as a real service does."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -83,7 +93,7 @@ def mail_service() -> Iterator[Service]:
         time.sleep(0.02)
     service.address = f"http://127.0.0.1:{port}/mcp"
     try:
-        yield service
+        yield
     finally:
         server.should_exit = True
         thread.join(5)

@@ -106,7 +106,7 @@ ASKS: tuple[Ask, ...] = (
                     i["status"] == "open" for i in t["items"])),), new_chat=True),
             Say("so stop checking her mail", (nothing_live(),)),
         ),
-        service=True,
+        service="mail",
         what="A freelancer chasing an invoice (stand-in mail service)",
         covers=("connector:own", "tool:track_item", "tool:create_document", "job:task-runs"),
     ),

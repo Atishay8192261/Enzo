@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass, field
+from typing import Literal
 
 from mcp import Client
 from mcp.server.mcpserver import MCPServer
@@ -33,6 +34,10 @@ class State:
         ]
     )
     pulls: list[dict[str, object]] = field(default_factory=list)
+
+
+#: What this one can be asked of a pull request: named in the schema, and others are refused.
+Method = Literal["get", "get_diff", "get_status", "get_comments", "get_check_runs"]
 
 
 def _listed(items: list[dict[str, object]]) -> CallToolResult:
@@ -91,7 +96,7 @@ def fake_github() -> tuple[MCPServer, State]:
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, title="Read a pull request"))
     def pull_request_read(
-        method: str,
+        method: Method,
         owner: str,
         repo: str,
         pullNumber: int,  # noqa: N803 - GitHub's names
