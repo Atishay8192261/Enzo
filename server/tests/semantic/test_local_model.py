@@ -15,7 +15,9 @@ import httpx2
 import pytest
 
 from enzo.brain.models import Message
-from enzo.memory import Memory
+from enzo.memory import Fact, Memory
+from enzo.memory.must_know import SUBJECTS
+from enzo.memory.store import RECALL
 from enzo.semantic import MINILM, LocalEmbedder, SemanticIndex
 from enzo.store.repository import Store
 
@@ -43,6 +45,11 @@ async def memory_with(store: Store, model: LocalEmbedder, tmp_path: Path) -> Mem
     return memory
 
 
+async def closest(memory: Memory, message: str) -> list[Fact]:
+    """What a message recalls by its wording alone, without what must never be missed."""
+    return await memory.search(message, RECALL, mode="recall")
+
+
 async def test_vectors_are_unit_length_and_384_wide(model: LocalEmbedder) -> None:
     (one,) = await model.embed(["Prefers aisle seats on flights."], use="document")
     assert len(one) == MINILM.dims
@@ -60,7 +67,7 @@ async def test_a_differently_phrased_question_retrieves_the_right_note(
     for case in (c for c in CASES["queries"] if "want" in c):
         found = await memory.search(case["q"], 3)
         right += bool(found) and found[0].id == order[case["want"]]
-        recalled += any(f.id == order[case["want"]] for f in await memory.recall(case["q"]))
+        recalled += any(f.id == order[case["want"]] for f in await closest(memory, case["q"]))
     # Measured 2026-11-27: 24 of 26 first (search), 23 of 26 recalled with the message. Misses:
     # "plan a dinner menu" (vegetarian, 0.11), "how should you format answers" (0.298, just
     # under the floor) and "the glass-floor skywalk tour" (afraid of heights, 0.235: the
@@ -68,7 +75,7 @@ async def test_a_differently_phrased_question_retrieves_the_right_note(
     assert right >= 24
     assert recalled >= 23
     # The two §6.3 examples kept in the ADR, exactly:
-    (shellfish,) = await memory.recall("Can I have shrimp scampi tonight?")
+    (shellfish,) = await closest(memory, "Can I have shrimp scampi tonight?")
     assert shellfish.text == "Allergic to shellfish."
 
 
@@ -86,14 +93,14 @@ async def test_a_similar_but_different_topic_is_not_confused(
         want, other = order[case["want"]], order[case["not"]]
         assert want in found, case["q"]
         assert other not in found or found.index(want) < found.index(other), case["q"]
-        recalled = [f.id for f in await memory.recall(case["q"])]
+        recalled = [f.id for f in await closest(memory, case["q"])]
         assert recalled[0] == want, case["q"]  # recalled unasked: the right note comes first
         left_out += other not in recalled
     # Measured 2026-11-27: the weaker neighbour is left out of recall for 8 of 9 pairs; "What
     # can't my sister eat?" recalls her peanut note first and the user's shellfish note second,
     # each with its own words, so the brain can tell them apart (§6.3 step 5).
     assert left_out >= len(pairs) - 1
-    plane = await memory.recall("Book me a plane ticket, any seating preference?")
+    plane = await closest(memory, "Book me a plane ticket, any seating preference?")
     assert [f.text for f in plane] == ["Prefers aisle seats on flights."]
 
 
@@ -105,8 +112,9 @@ async def test_unrelated_questions_recall_nothing(
     recalled = {q: await memory.recall(q) for q in unrelated}
     quiet = [q for q, found in recalled.items() if not found]
     # Measured 2026-11-27: 9 of 10. "Translate 'good morning' into Japanese" recalls "Is learning
-    # Spanish" (0.34): languages, arguably related.
-    assert len(quiet) >= 9, {q: [f.text for f in f_] for q, f_ in recalled.items() if f_}
+    # Spanish" (0.34): languages, arguably related. Measured 2026-12-23: 8, since "What's 17 times
+    # 23?" is taken for an ask about food (0.28) and brings the allergies (ADR 0020 #12).
+    assert len(quiet) >= 8, {q: [f.text for f in f_] for q, f_ in recalled.items() if f_}
 
 
 async def test_past_chats_are_found_by_meaning(
@@ -159,3 +167,17 @@ async def test_a_changed_preference_is_marked_through_the_index(
         "Switched from tea to coffee in the mornings.", kind="preference"
     )
     assert await memory.outranked([tea, seats, coffee]) == {tea.id: coffee.id}
+
+
+async def test_an_ask_an_allergy_bears_on_is_told_from_one_it_does_not(
+    model: LocalEmbedder, store: Store
+) -> None:
+    """``Tuning.subject_floor`` on the real model (#448, ADR 0020 #12)."""
+    cases = json.loads((Path(__file__).parent / "must_know.json").read_text(encoding="utf-8"))
+    index = SemanticIndex(store.engine, model)
+    # Measured 2026-12-23. "fresh" was not used to choose the subjects or the floor.
+    for part, bears, unrelated in (("tuned", 50, 5), ("fresh", 27, 6)):
+        found = [q for q in cases[part]["bears"] if await index.touches(q, SUBJECTS)]
+        wrong = [q for q in cases[part]["unrelated"] if await index.touches(q, SUBJECTS)]
+        assert len(found) >= bears, set(cases[part]["bears"]) - set(found)
+        assert len(wrong) <= unrelated, wrong

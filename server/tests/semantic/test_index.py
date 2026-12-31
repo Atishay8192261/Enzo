@@ -206,10 +206,10 @@ async def test_a_new_model_embeds_everything_again_and_old_vectors_are_not_mixed
 async def test_memories_are_embedded_before_a_search_even_if_the_indexer_has_not_run(
     memory: Memory, embedder: ConceptEmbedder
 ) -> None:
-    await memory.remember("Allergic to shellfish.", kind="about")
+    await memory.remember("Loves shellfish.", kind="about")
     assert embedder.documents() == []  # nothing embedded on the write path itself
-    assert [f.text for f in await memory.recall("Can I eat prawns?")] == ["Allergic to shellfish."]
-    assert embedder.documents() == ["Allergic to shellfish."]
+    assert [f.text for f in await memory.recall("Can I eat prawns?")] == ["Loves shellfish."]
+    assert embedder.documents() == ["Loves shellfish."]
 
 
 async def test_a_long_backfill_is_embedded_in_passes(
