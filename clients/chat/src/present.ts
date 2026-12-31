@@ -251,6 +251,16 @@ function codeWords(code: number): string {
   return `Something went wrong (error ${code}). Try again.`;
 }
 
+/** After connecting a service Enzo offers, in one press: what it can do now. */
+export function connectedWords(
+  c: { label: string; tools: { changes: boolean }[] },
+  note?: string | null,
+): string {
+  const has = `Connected ${c.label}: ${toolsWord(c.tools.length)}.`;
+  if (note) return `${has} ${note}`; // "Enzo can only read here…"
+  return `${has} Anything that changes something asks you first.`;
+}
+
 /** After removing a connector: what is gone, and what only its own service can end. */
 export function removedWords(c: { label: string; has_key: boolean; sign_in: boolean }): string {
   if (c.sign_in) {

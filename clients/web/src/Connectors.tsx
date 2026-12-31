@@ -172,7 +172,7 @@ export function Connectors({
     if (!result.ok) throw new Error(result.text);
     return result;
   };
-  /** One click: the service's own server, signed in to, then the same preview as typing it. */
+  /** One click: the service's own server, added as soon as the user signed in (ADR 0120). */
   const connectPopular = (p: PopularConnector) => {
     const tab = blankTab();
     setName(p.name);
@@ -180,13 +180,21 @@ export function Connectors({
     setSignIn(true);
     void act(async () => {
       const signed = await waitForSignIn(tab, () =>
-        client.startConnectorSignIn({ name: p.name, url: p.url, sign_in: true }),
+        client.startConnectorSignIn({ name: p.name, url: p.url, sign_in: true }, { add: true }),
       );
       if (!signed) {
         setName(""); // not left behind in "Add your own"
         setWhere("");
         setSignIn(false);
         return CANCELLED;
+      }
+      if (signed.added) {
+        setName("");
+        setWhere("");
+        setSignIn(false);
+        load();
+        setTab("connected"); // where the new one now shows
+        return signed.added.text;
       }
       setLoginId(signed.loginId);
       setPreview(signed.preview);

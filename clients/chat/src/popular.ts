@@ -18,7 +18,8 @@ export interface PopularConnector {
  * with dynamic client registration, so Connect is the whole setup. The list is JSON so
  * `scripts/check_sign_ins.py` tries the same addresses. Slack, Asana, Canva and Figma are not
  * here: their servers take only apps registered (or approved) by hand. Hugging Face stays
- * `hidden` until one real sign-in has shown its tools' names and which only read. What Enzo may do at each is the gateway's to decide, not this list's.
+ * `hidden` until one real sign-in has shown its tools' names and which only read. What Enzo may do at each is the gateway's to decide, not this list's:
+ * the gateway keeps the same addresses itself (`connectors/known.py`), and a test compares them.
  */
 export const EVERY_POPULAR: readonly PopularConnector[] = list;
 
