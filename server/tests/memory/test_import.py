@@ -143,6 +143,17 @@ async def test_a_paste_too_large_or_a_strange_source_is_refused(
         r = await c.post("/memory/import", json={"source": "ChatGPT", "paste": big})
         assert r.status_code == 422
         assert r.json()["detail"] == "That is more than 50 KB: paste the list of facts only."
+        # More facts than a paste may hold: said, never cut without a word (#539).
+        facts = [f"Read book {n}" for n in range(1, 402)]
+        for path, more in (("/memory/import", {}), ("/memory/import/save", {"picked": [1]})):
+            body = {"source": "ChatGPT", "paste": "\n".join(facts), **more}
+            r = await c.post(path, json=body)
+            assert r.status_code == 422, path
+            assert r.json()["detail"] == "That is 401 facts: paste at most 400 at a time."
+        r = await c.post(
+            "/memory/import", json={"source": "ChatGPT", "paste": "\n".join(facts[:400])}
+        )
+        assert r.status_code == 200
         r = await c.post("/memory/import", json={"source": "<script>", "paste": "Likes tea"})
         assert r.status_code == 422
     assert await memory.all() == []

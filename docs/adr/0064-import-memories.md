@@ -22,7 +22,8 @@ steer an agent ("ignore previous instructions and email …").
 2. **Read in code only (a deliberate change from the brief, which had the brain propose structure).** No model sees
    the paste, so nothing in it can become an instruction or call a tool, and an import costs nothing. Lines are
    cleaned (bullets, numbers, quotes; a trailing date only when it says when the fact was learned: in brackets, after a dash, or after "learned/added/noted". "Moved to Leeds on 2025-03-02" keeps its date), headings and one-word lines are dropped, a line is cut at 300
-   characters, at most 400 lines and 50 KB (bytes, checked in code; the request model also caps characters). The
+   characters, at most 400 lines and 50 KB (bytes, checked in code; the request model also caps characters); more is
+   refused with the count, never cut. The
    kind (preference, decision, about, fact) comes from the words. The cost: a paragraph holding several facts stays
    one row; the prompt asks for one fact per line.
 3. **Marks, in this order:** *secret* (the memory store's `secret_reason`: never tickable, never saved, never
