@@ -8,7 +8,7 @@ it can't repeat it, whatever the model."""
 import re
 from collections.abc import Sequence
 
-from enzo.brain.models import Message, ToolResult, ToolSpec
+from enzo.brain.models import Message, NativePart, Part, TextPart, ToolResult, ToolSpec
 from enzo.tools.fence import holds_fenced
 from enzo.tools.focus import LOAD_TOOLS
 
@@ -19,7 +19,7 @@ WEB_DEVICE = "web"
 #: Not "Connect GitHub Actions to AWS": the button's own words end with the account.
 _NAMED = re.compile(r"/login\s+(google|github)\b|\bConnect (Google|GitHub)\b(?! [A-Z])")
 _COMMAND = re.compile(
-    r"(?P<verb>\b(?:run|use|with)\s+)?`?/login\s+(?P<account>[a-z]+)\b"
+    r"(?P<verb>\b(?:[Rr]un|[Uu]se|with)\s+)?`?/login\s+(?P<account>[a-z]+)\b"
     r"(?:\s+(?P<how>read|own|token|code|key)\b)?`?"
 )
 
@@ -46,15 +46,24 @@ def offered_in(specs: Sequence[ToolSpec], device: str | None) -> list[ToolSpec]:
 
 
 def _for_web(message: Message) -> Message:
-    parts = tuple(_told(p) if isinstance(p, ToolResult) else p for p in message.parts)
-    return message if parts == message.parts else message.model_copy(update={"parts": parts})
+    parts = tuple(_told(p, message.role, i) for i, p in enumerate(message.parts))
+    if parts == message.parts:
+        return message
+    # A provider's own copy of a reply would bring the old words back.
+    parts = tuple(p for p in parts if not isinstance(p, NativePart))
+    return message.model_copy(update={"parts": parts})
 
 
-def _told(result: ToolResult) -> ToolResult:
-    """Only Enzo's own errors: one in the outside's words stays as it came."""
-    if not result.is_error or holds_fenced(result.content):
-        return result
-    return result.model_copy(update={"content": _COMMAND.sub(_button, result.content)})
+def _told(part: Part, role: str, at: int) -> Part:
+    """Only what Enzo itself said: a tool's error, a reply (maybe read in the terminal then), and
+    the notes after the user's words, where an older chat can come back. Never the words the user
+    typed, nor the outside's."""
+    if isinstance(part, ToolResult) and part.is_error and not holds_fenced(part.content):
+        return part.model_copy(update={"content": _COMMAND.sub(_button, part.content)})
+    enzos = role == "assistant" or (role == "user" and at > 0)
+    if isinstance(part, TextPart) and enzos and not holds_fenced(part.text):
+        return part.model_copy(update={"text": _COMMAND.sub(_button, part.text)})
+    return part
 
 
 def _button(found: re.Match[str]) -> str:

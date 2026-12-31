@@ -10,10 +10,11 @@ from typing import Any
 import pytest
 
 from enzo.agent.loop import TurnOutcome
+from enzo.agent.prompt import PastExcerpt, render_past
 from enzo.agent.service import ConversationService, TurnMeta
-from enzo.brain import Message, ToolCall, ToolResult
+from enzo.brain import Message, TextPart, ToolCall, ToolResult
 from enzo.brain.fake import ScriptedBrain
-from enzo.brain.models import BrainResponse, ToolSpec
+from enzo.brain.models import BrainResponse, NativePart, ToolSpec
 from enzo.brain.router import Router
 from enzo.connect_words import named
 from enzo.connectors.mcp import ConnectorError
@@ -62,14 +63,14 @@ def load(box: str) -> ToolCall:
 
 
 async def said(
-    store: Store, brain: Parrot, device: str, asked: str
+    store: Store, brain: Parrot, device: str, asked: str, chat: uuid.UUID | None = None
 ) -> tuple[str, str | None, uuid.UUID]:
     router = Router(config(), build=lambda _c: brain, available=lambda _c: True)
     tools = ToolRegistry([mail, *in_toolbox("extra", [step])])
     service = ConversationService(store, router, tools)
     ended: list[Any] = []
     service.add_finished(lambda *turn: ended.append(turn[-1]))
-    chat = await store.create_conversation()
+    chat = chat or await store.create_conversation()
     await _drain(await service.send(chat, asked, meta=TurnMeta(device=device)))
     await service.wait_idle(chat)
     return ended[0].text, button_of(ended[0], tools), chat
@@ -111,6 +112,40 @@ async def test_an_ended_sign_in_too_and_the_button_stays_after_another_step(stor
     assert button == "google"
     # What is stored stays the tool's own words: a sign-in is recognized by them.
     assert "/login google read" in repr(await store.history(chat))
+
+
+async def test_a_chat_begun_in_the_terminal_does_not_bring_the_command_to_the_web(
+    store: Store,
+) -> None:
+    asked = "Any new mail today?"
+    text, _, chat = await said(store, Parrot("Google is not connected"), "cli", asked)
+    assert "/login google" in text
+    web = Parrot("Google is not connected")
+    await said(store, web, "web", "And now?", chat)
+    assert "/login" not in repr(web.calls[-1].messages)
+
+
+def test_nor_does_an_older_chat_that_comes_back_as_a_note() -> None:
+    """Seen with a real local AI: the note held its own reply from an earlier day."""
+    from enzo.connect_words import for_app  # noqa: PLC0415
+
+    typed = "What does `/login google` do?"
+    past = PastExcerpt("Enzo: Run `/login google` first.", "chat “Mail”, 30 Dec 2026", uuid.uuid4())
+    asked = Message(role="user", parts=(TextPart(text=typed), TextPart(text=render_past([past]))))
+    (shown,) = for_app([asked], "web")
+    words, note = (p.text for p in shown.parts if isinstance(p, TextPart))
+    assert words == typed
+    assert "Enzo: press Connect Google under this reply first." in note
+    assert for_app([asked], "cli") == [asked]
+
+
+def test_nor_does_the_providers_own_copy_of_a_reply() -> None:
+    from enzo.connect_words import for_app  # noqa: PLC0415
+
+    text = "Run `/login google` first."
+    copy = NativePart(provider="openai", payload={"output": [{"text": text}]})
+    (shown,) = for_app([Message(role="assistant", parts=(copy, TextPart(text=text)))], "web")
+    assert "/login" not in repr(shown)
 
 
 @pytest.mark.parametrize("name", ["step", "run /login google"])

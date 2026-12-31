@@ -70,7 +70,8 @@ by itself. What the code looks like today:
    **Update (2026-12-30):** the words on the page were changed, but not what the brain was told, and a small local model
    kept telling web users to run `/login google`. The brain now never reads the command on the web: in its list of toolboxes
    and in a tool's error it reads "press Connect Google under this reply" (`connect_words`). One place, by the app the
-   message came from; tools go on saying it one way, and what is stored does not change. The terminal is as before.
+   message came from; tools go on saying it one way, and what is stored does not change. The terminal is as before. The same
+   goes for Enzo's earlier replies, in this chat or in an older one that comes back as a note.
 
 ## Not built
 
