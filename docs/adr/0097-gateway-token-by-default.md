@@ -50,6 +50,9 @@ always-on machine's SSH forward.
    `127.0.0.1` to every port on it, so anything else listening there got the token itself, for 400 days. Now:
    - `/auth/web` sets `enzo_session`: a new random secret (`secrets.token_urlsafe(32)`), `HttpOnly`,
      `SameSite=Strict`, `Path=/`, kept 30 days. It also deletes the old `enzo_token` cookie.
+   - Since #434 the name carries the gateway's port, `enzo_session_8787`: with one name, two Enzos on one computer
+     replaced each other's cookie and signed the browser out. A cookie under the bare name still opens the Enzo whose
+     session it holds, which moves it to the new name; any other Enzo leaves it alone.
    - The gateway keeps only an HMAC of each secret, keyed with the token, in `web-sessions.json` in the state folder
      (0600, `write_private`). A new token ends every session. A missing or unreadable file lets nobody in.
    - A session ends after 30 days without use. A use past half its life starts it again and sends the cookie again.

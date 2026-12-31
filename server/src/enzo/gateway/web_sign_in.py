@@ -7,6 +7,11 @@ The cookie never holds the gateway token (ADR 0097 decision 7): browsers send co
 ``127.0.0.1`` to every port on it, so whatever else listens there would get it. It holds a
 random session secret instead, which only opens the web app, ends after 30 days without use,
 and can be ended on its own.
+
+For the same reason the cookie's name carries the port (#434): with one name on every port, two
+Enzos on one computer would each replace the other's cookie and sign the browser out of it. A
+cookie set before that, under the bare name, still opens the Enzo that set it, which then moves
+it to the new name.
 """
 
 import contextlib
@@ -23,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Cookie, Header, HTTPException, params
+from fastapi import APIRouter, Header, HTTPException, Request, params
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
@@ -295,16 +300,63 @@ def _when(at: float) -> datetime:
     return datetime.fromtimestamp(at, UTC)
 
 
-def set_session_cookie(response: Response, secret: str) -> None:
+def cookie_name(port: int) -> str:
+    """The session cookie of the Enzo on ``port``: ``enzo_session_8787``."""
+    return f"{COOKIE}_{port}"
+
+
+def session_secret(request: Request, port: int) -> tuple[str | None, bool]:
+    """The session secret this browser sent, and whether it came under the bare name an Enzo
+    before #434 set (to be moved to the new name once it proves to be this Enzo's)."""
+    secret = request.cookies.get(cookie_name(port))
+    if secret is not None:
+        return secret, False
+    old = request.cookies.get(COOKIE)
+    return old, old is not None
+
+
+def set_session_cookie(response: Response, secret: str, port: int) -> None:
     response.set_cookie(
-        COOKIE, secret, max_age=int(SESSION_S), httponly=True, samesite="strict", path="/"
+        cookie_name(port),
+        secret,
+        max_age=int(SESSION_S),
+        httponly=True,
+        samesite="strict",
+        path="/",
     )
 
 
+def session_opens(request: Request, response: Response, sessions: WebSessions, port: int) -> bool:
+    """Whether this browser's session cookie opens this Enzo. The browser keeps the cookie as long
+    as the session lasts; one under the bare name that opens it is this Enzo's, so it moves to
+    the name with the port."""
+    secret, bare = session_secret(request, port)
+    seen = sessions.check(secret)
+    if secret is None or seen == "no":
+        return False
+    if seen == "renewed" or bare:
+        set_session_cookie(response, secret, port)
+    if bare:
+        response.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
+    return True
+
+
+def forget_session_cookie(response: Response, port: int, *, bare: bool = False) -> None:
+    """Deletes this Enzo's cookie and, with ``bare``, the one under the name before #434 (only
+    when that one was this Enzo's: another Enzo may still be using it)."""
+    response.delete_cookie(cookie_name(port), path="/", httponly=True, samesite="strict")
+    if bare:
+        response.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
+
+
 def web_sign_in_routes(
-    auth: params.Depends, sessions: WebSessions, clock: Callable[[], float] = time.monotonic
+    auth: params.Depends,
+    sessions: WebSessions,
+    port: int,
+    clock: Callable[[], float] = time.monotonic,
 ) -> APIRouter:
-    """``clock`` times the one-time codes; it is a parameter so a test can move time."""
+    """``port``: the gateway's, which names its cookie. ``clock`` times the one-time codes; it is
+    a parameter so a test can move time."""
     router = APIRouter(prefix="/auth")
     codes: dict[str, float] = {}  # code -> when it stops working; in memory only
 
@@ -325,44 +377,43 @@ def web_sign_in_routes(
                 "This link has expired. Run `enzo web` again.", status_code=401
             )
         reply = RedirectResponse("/", status_code=303)
-        set_session_cookie(reply, sessions.start(user_agent))
+        set_session_cookie(reply, sessions.start(user_agent), port)
         reply.delete_cookie(OLD_COOKIE, path="/", httponly=True, samesite="strict")
         return reply
 
     @router.post("/sign-out", status_code=204)
-    def sign_out(enzo_session: str | None = Cookie(default=None)) -> Response:
+    def sign_out(request: Request) -> Response:
         """Ends this browser's session. Open: it can only end the session its own cookie holds."""
-        sessions.end(enzo_session)
+        secret, bare = session_secret(request, port)
+        mine = bare and sessions.check(secret) != "no"
+        sessions.end(secret)
         reply = Response(status_code=204)
-        reply.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
+        forget_session_cookie(reply, port, bare=mine)
         return reply
 
     @router.get("/web-sessions", dependencies=[auth])
-    def web_sessions(enzo_session: str | None = Cookie(default=None)) -> list[WebSessionOut]:
+    def web_sessions(request: Request) -> list[WebSessionOut]:
         """The browsers signed in to the web app, so a lost or unknown one can be ended."""
-        return sessions.listed(enzo_session)
+        return sessions.listed(session_secret(request, port)[0])
 
     @router.delete("/web-sessions/{session_id}", status_code=204, dependencies=[auth])
-    def end_web_session(
-        session_id: str, enzo_session: str | None = Cookie(default=None)
-    ) -> Response:
+    def end_web_session(session_id: str, request: Request) -> Response:
         """Ends one browser's session; ending this browser's own signs it out."""
-        this = sessions.is_this(session_id, enzo_session)
+        secret, bare = session_secret(request, port)
+        this = sessions.is_this(session_id, secret)
         if not sessions.end_id(session_id):
             raise HTTPException(404, "no browser is signed in with that id")
         reply = Response(status_code=204)
         if this:
-            reply.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
+            forget_session_cookie(reply, port, bare=bare)
         return reply
 
     @router.delete("/web-sessions", dependencies=[auth])
-    def end_web_sessions(
-        keep_this: bool = False, enzo_session: str | None = Cookie(default=None)
-    ) -> dict[str, int]:
+    def end_web_sessions(request: Request, keep_this: bool = False) -> dict[str, int]:
         """Signs every browser out, for when one was lost or the cookie may have leaked; with
         ``keep_this``, every browser but the one asking."""
         if keep_this:
-            return {"ended": sessions.end_others(enzo_session)}
+            return {"ended": sessions.end_others(session_secret(request, port)[0])}
         return {"ended": sessions.end_all()}
 
     return router
