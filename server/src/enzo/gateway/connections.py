@@ -236,6 +236,7 @@ _NAMES = {
     "openai": "OpenAI",
     "xai": "xAI",
     "moonshot": "Moonshot",
+    "gemini": "Gemini",
     "tavily": "Tavily",
     "github": "GitHub",
     "google": "Google",
