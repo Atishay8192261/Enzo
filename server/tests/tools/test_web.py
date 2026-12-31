@@ -229,7 +229,7 @@ async def test_redirect_loops_stop() -> None:
 @pytest.mark.parametrize(
     ("handler", "message"),
     [
-        (page(b"%PDF-1.7", "application/pdf"), "application/pdf, not a text page"),
+        (page(b"PK", "application/zip"), "application/zip, not a text page"),
         (page("gone", status=404), "returned HTTP 404; this fetch failed"),
         # a JavaScript app shell: nothing to read without a browser
         (
@@ -245,7 +245,7 @@ async def test_unreadable_pages_fail_honestly(handler: Handler, message: str) ->
 
 
 async def test_huge_pages_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(w, "MAX_PAGE_BYTES", 1000)
+    monkeypatch.setattr(w, "PAGE_LIMITS", {"text/plain": 1000})
     with pytest.raises(WebToolError, match="larger than"):
         await read(page("x" * 5000, "text/plain"))
 
