@@ -246,6 +246,20 @@ describe("guided setup (ADR 0048)", () => {
     expect(await until(s, "1 character")).not.toContain("1 characters");
   });
 
+  it("says why Gemini takes a key, and which kind, before one is pasted", async () => {
+    const { client, rows } = firstRun();
+    const like = rows.find((r) => r.models.length > 0);
+    if (!like) throw new Error("no model account");
+    rows.push({ ...like, provider: "gemini", methods: ["api_key"], models: ["gemini-helium"] });
+    await using s = await screen(client, { ready: "Set up Enzo", width: 80, height: 34 });
+    await pick(s, "Gemini API key");
+    const shown = await until(s, "Make your Gemini API key at:");
+    expect(shown.replace(/\s+/g, " ")).toContain(
+      "with a free key, Google may read what Enzo sends",
+    );
+    expect(shown).toContain("https://aistudio.google.com/apikey");
+  });
+
   it("offers Continue with GitHub in setup when configured, shows code and link before opening browser, and keeps PAT fallback", async () => {
     const opened: string[] = [];
     let resolvePoll: (v: {

@@ -74,6 +74,7 @@ body:
         - OpenAI API key
         - Grok (xAI) API key
         - Kimi (Moonshot) API key
+        - Gemini API key
         - None yet
   - type: textarea
     id: doctor

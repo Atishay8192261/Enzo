@@ -40,6 +40,7 @@ const NAMES: Record<string, string> = {
   anthropic: "Anthropic",
   xai: "xAI",
   moonshot: "Moonshot",
+  gemini: "Gemini",
   tavily: "Tavily",
   github: "GitHub",
   google: "Google",

@@ -21,6 +21,9 @@ def test_every_confirmed_limit_says_where_it_was_read() -> None:
         "gpt-astra",
         "gpt-sol",
         "gpt-luna",
+        "gemini-neon",
+        "gemini-helium",
+        "gemini-flash-lite",
     }
     for name in confirmed:
         source = cfg.brains[name].limits_source or ""

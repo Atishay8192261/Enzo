@@ -7,8 +7,8 @@ check. Stuck at any step? See [Troubleshooting](troubleshooting.md).
 
 - A Mac with Apple silicon (M1 or newer) and macOS 14 or newer, or Linux on an x64 or arm64
   processor. On Windows, use WSL and run everything inside it.
-- A model account: a ChatGPT plan, or an API key from Anthropic (Claude), OpenAI, xAI (Grok) or
-  Moonshot (Kimi). Enzo ships no model and has no demo mode. Your plan or your key pays.
+- A model account: a ChatGPT plan, or an API key from Anthropic (Claude), OpenAI, xAI (Grok),
+  Moonshot (Kimi) or Gemini. Enzo ships no model and has no demo mode. Your plan or your key pays.
 
 ## 1. Install
 
@@ -62,7 +62,8 @@ and Enzo ships no model.
   3. OpenAI API key           paste a key (hidden)
   4. Grok (xAI) API key       paste a key (hidden)
   5. Kimi (Moonshot) API key  paste a key (hidden)
-  6. Skip for now             Enzo can't reply until a model account is connected
+  6. Gemini API key           paste a key (hidden)
+  7. Skip for now             Enzo can't reply until a model account is connected
 ↑↓ choose · enter pick · esc skip the rest · ctrl+d quit
 ```
 
@@ -101,7 +102,7 @@ meaning. Later starts are quick.
   keeps it in your system keychain, or in an encrypted file where there is no keychain.
 
 Later, in the terminal app: `/login chatgpt`, `/login anthropic`, `/login openai`, `/login xai`,
-`/login moonshot`. `/connections` lists them and `/logout <provider>` removes one. In the web app,
+`/login moonshot`, `/login gemini`. `/connections` lists them and `/logout <provider>` removes one. In the web app,
 it's **Settings → Accounts**.
 
 Leave the model on **Auto**: Enzo picks from the accounts you connected. Details, usage limits and

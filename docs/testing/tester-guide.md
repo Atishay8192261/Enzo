@@ -7,8 +7,8 @@ point.
 ## Before you start
 
 - **A computer:** macOS or Linux. On Windows, use WSL.
-- **A model account:** a ChatGPT plan, or an API key from Anthropic, OpenAI, xAI or
-  Moonshot. Enzo has no model of its own, so your plan or your key pays for every reply. With a key,
+- **A model account:** a ChatGPT plan, or an API key from Anthropic, OpenAI, xAI,
+  Moonshot or Gemini. Enzo has no model of its own, so your plan or your key pays for every reply. With a key,
   set a small spending limit on the provider's site first (a few dollars is plenty for this test).
 - **Optional:** a Google account (for Gmail and Calendar) and a GitHub account.
 - **Keep secrets out of reports.** Paste keys only into Enzo's own hidden key prompt or the

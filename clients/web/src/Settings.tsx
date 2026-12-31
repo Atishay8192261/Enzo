@@ -40,6 +40,7 @@ export const SETTINGS_WORDS: Record<SettingsSection, readonly string[]> = {
     "Anthropic",
     "ChatGPT",
     "OpenAI",
+    "Gemini",
     "Google sign-in",
     "sign in",
   ],

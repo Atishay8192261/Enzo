@@ -1,7 +1,7 @@
 # Enzo
 
 **A private, local-first personal AI agent.** Enzo runs on your own computer, uses your own model
-accounts (sign in with your ChatGPT plan, or bring a Claude, OpenAI, Grok or Kimi API key), and
+accounts (sign in with your ChatGPT plan, or bring a Claude, OpenAI, Grok, Kimi or Gemini API key), and
 keeps your data on your machine. It chats, searches the web, reads pages, works with files in
 `~/Enzo` and with GitHub, and asks before anything that can't be undone.
 
@@ -34,7 +34,7 @@ enzo update     # the latest release
 ```
 
 In the app, connect a model account first: `/login chatgpt` uses your ChatGPT plan (no API key),
-or `/login anthropic`, `/login openai`, `/login xai`, `/login moonshot` with a key. Keys and
+or `/login anthropic`, `/login openai`, `/login xai`, `/login moonshot`, `/login gemini` with a key. Keys and
 sign-ins are kept in your system keychain, never in files or chats.
 
 Enzo remembers what you tell it about yourself across chats (preferences, people, decisions).

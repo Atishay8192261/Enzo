@@ -1,5 +1,7 @@
 """Per-call cost from published prices (spec §1.3.5). Unknown is ``None``, never 0."""
 
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from enzo.brain.models import Usage
@@ -28,19 +30,30 @@ class LongContext(_Strict):
     rates: Rates
 
 
+class Later(_Strict):
+    """Rates the provider has announced for calls from ``from_day`` on."""
+
+    from_day: date
+    rates: Rates
+
+
 class Pricing(_Strict):
     #: Where and when the numbers were read, so a later check can reach the evidence.
     source: str = Field(min_length=1)
     rates: Rates
     long_context: LongContext | None = None
+    later: Later | None = None
 
 
-def cost_usd(usage: Usage, pricing: Pricing | None) -> float | None:
-    """Cost of one call, or ``None`` when any part of it has no published price."""
+def cost_usd(usage: Usage, pricing: Pricing | None, day: date | None = None) -> float | None:
+    """Cost of one call, or ``None`` when any part of it has no published price. ``day``: when it
+    was made, for a price that changes."""
     if pricing is None:
         return None
     long = pricing.long_context
     rates = long.rates if long and usage.input_tokens >= long.from_input_tokens else pricing.rates
+    if pricing.later and day and day >= pricing.later.from_day:
+        rates = pricing.later.rates
     uncached = usage.input_tokens - usage.cached_input_tokens - usage.cache_write_input_tokens
     total = uncached * rates.input + usage.output_tokens * rates.output
     if usage.cached_input_tokens:
