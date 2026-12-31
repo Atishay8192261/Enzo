@@ -164,6 +164,11 @@ POINT_SLACK = 0.001
 
 _SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 _DIGIT_RUN = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+#: A card as it is printed, found at each place: its date or its code may stand right beside it.
+_CARD = re.compile(
+    r"(?<!\d)(?=[3-6]|2[2-7])"
+    r"(?=(\d{4}([ -])\d{4}\2\d{4}\2\d{4}|\d{4}[ -]\d{6}[ -]\d{5}|\d{15,16})(?!\d))"
+)
 _IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b")
 _ID_PHRASE = re.compile(
     r"\b(?:passport|driver'?s licen[cs]e|licen[cs]e|national insurance|social security|"
@@ -578,9 +583,10 @@ def _numbers(text: str) -> list[Finding]:
             if pattern is _ID_PHRASE and len(re.findall(r"\d", m.group())) < MIN_ID_DIGITS:
                 continue
             out.append(Finding("ids", _masked(m.group()), span=(m.start(), m.end())))
-    for m in _DIGIT_RUN.finditer(text):
-        if _luhn(re.sub(r"\D", "", m.group())) and not _row_of_sizes(m.group()):
-            out.append(Finding("ids", _masked(m.group()), span=(m.start(), m.end())))
+    numbers = {m.span() for m in _DIGIT_RUN.finditer(text) if not _row_of_sizes(m.group())}
+    for start, end in sorted(numbers | {m.span(1) for m in _CARD.finditer(text)}):
+        if _luhn(re.sub(r"\D", "", number := text[start:end])):
+            out.append(Finding("ids", _masked(number), span=(start, end)))
     for pattern in (KEY_SHAPES, _PASSWORD):
         for m in pattern.finditer(text):
             out.append(Finding("secret", None, span=(m.start(), m.end())))
