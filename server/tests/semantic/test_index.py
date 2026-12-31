@@ -22,7 +22,7 @@ from enzo.semantic.index import SOURCES, fuse
 from enzo.store.repository import Store
 from enzo.store.schema import ChunkRow
 from enzo.tools.stored import OutputStore
-from tests.semantic.embedders import ConceptEmbedder
+from tests.semantic.embedders import TUNING, ConceptEmbedder
 
 
 @pytest.fixture
@@ -92,6 +92,28 @@ async def test_a_similar_but_different_topic_is_not_confused(memory: Memory) -> 
     # The brain's own search is broader, and still puts the right one first.
     both = await memory.search("Book me a plane ticket, where do I like to sit?")
     assert [f.id for f in both] == [plane.id, stage.id]
+
+
+async def test_a_message_about_the_users_own_life_reaches_further(memory: Memory) -> None:
+    """An everyday ask rarely names the memory it needs ("what should I cook when my sister
+    visits?" never says peanuts): a looser match comes with it when the message speaks of the
+    user, and only then."""
+    peanuts = await memory.remember(
+        "Peanuts make Ana ill; she drives a car, likes the theatre and wears a jacket.",
+        kind="person",
+    )
+    asked = "What should I cook when my sister visits on Sunday?"
+    (hit,) = await _near(memory, asked)
+    assert TUNING.search_floor <= hit < TUNING.memory_floor  # the case the test is about
+    assert [f.id for f in await memory.recall(asked)] == [peanuts.id]
+    assert await memory.recall("What do people cook when a sister visits on Sunday?") == []
+
+
+async def _near(memory: Memory, asked: str) -> list[float]:
+    index = memory._index
+    assert index is not None
+    hits = await index.find(asked, sources={"memory"}, limit=5, mode="search")
+    return [h.similarity for h in hits if h.similarity is not None]
 
 
 async def test_an_unrelated_message_recalls_nothing(memory: Memory) -> None:

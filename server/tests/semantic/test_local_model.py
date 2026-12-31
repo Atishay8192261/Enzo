@@ -109,6 +109,23 @@ async def test_unrelated_questions_recall_nothing(
     assert len(quiet) >= 9, {q: [f.text for f in f_] for q, f_ in recalled.items() if f_}
 
 
+async def test_everyday_asks_bring_the_memory_they_need(
+    store: Store, model: LocalEmbedder, tmp_path: Path
+) -> None:
+    """Asks that need a fact without naming it ("Get me a flight to Lisbon": the window seat)."""
+    cases = json.loads((Path(__file__).parent / "everyday.json").read_text(encoding="utf-8"))
+    memory = Memory(store.engine, tmp_path / "Enzo", index=SemanticIndex(store.engine, model))
+    ids = [(await memory.remember(n, kind="fact")).id for n in cases["notes"]]
+    came = [
+        ids[c["want"][0]] in [f.id for f in await memory.recall(c["q"])] for c in cases["queries"]
+    ]
+    extra = [len(await memory.recall(q)) for q in cases["unrelated"]]
+    # Measured 2026-12-23: 26 of 38 (19 before the lower floor for messages about the user), and
+    # 3 memories in all with the 16 unrelated ones, as before.
+    assert sum(came) >= 26
+    assert sum(extra) <= 3
+
+
 async def test_past_chats_are_found_by_meaning(
     store: Store, model: LocalEmbedder, tmp_path: Path
 ) -> None:

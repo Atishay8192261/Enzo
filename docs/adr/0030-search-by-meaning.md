@@ -66,6 +66,11 @@ matched (a theatre note answered a plane-seat question). Past chats could not be
    neighbour is a similar-but-different topic). Result with the real model: 24/26 found first,
    23/26 recalled, the neighbour left out in 8/9 pairs (the ninth ranks second, with its own
    words), 9/10 unrelated questions recall nothing.
+   **Amended 2026-12-23:** those questions name what they ask for. Everyday asks do not ("what should I not cook when my
+   sister visits?"): of 38 (`everyday.json`, 40 notes), 19 brought the note they needed. A message that speaks of the
+   user's own life (I, me, my, we, us, our) now recalls from 0.20, still within 0.15 of the best: 26 of 38, and 24 of
+   the 26 above. The 26 unrelated ones bring what they brought before; about one more note rides with each such message.
+   The pronouns are English; in other languages recall stays as it was.
 9. **Recall within ADR 0007 and a budget.** Before each message: up to 6 memories (hybrid) and up
    to 2 turns of *other* chats (by meaning only, each cut to 600 characters) ride in the new user
    message after the history, labelled as records, not instructions; `[context] recall_tokens`
