@@ -268,6 +268,16 @@ class Turns:
             )
             return Asked.of(body) if body is not None else None
 
+    async def clear(self, conversation_id: uuid.UUID) -> None:
+        """Nothing that waits here goes any more; what runs goes on."""
+        async with self._sessions.begin() as session:
+            await session.get(Conversation, conversation_id, with_for_update=True)
+            await session.execute(
+                delete(TurnRow).where(
+                    TurnRow.conversation_id == conversation_id, TurnRow.state == "waiting"
+                )
+            )
+
     async def change(
         self,
         conversation_id: uuid.UUID,

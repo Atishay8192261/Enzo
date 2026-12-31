@@ -450,6 +450,23 @@ class Workflows:
             await self.store.set_result(run.id, result)
         return result
 
+    async def stop_for_delete(self, run_ids: Sequence[int]) -> None:
+        """The chat that started these runs is being deleted forever: they close and their steps
+        that have not started never do. Their step helpers are stopped with the chat's other
+        helpers (``Subagents.stop_for_delete``), each after any step it already began."""
+        for run_id in run_ids:
+            run = await self.store.get(run_id)
+            if run is None or not run.open:
+                continue
+            closed = await self.store.close(
+                run.id, "stopped", stopped_by="user", error="the chat that started it was deleted"
+            )
+            if closed is None:
+                continue
+            await self.store.skip_pending(run.id)
+            self._log_end(closed, await self.store.steps(run.id))
+        await self._unblock()
+
     async def stop(
         self,
         run_id: int,

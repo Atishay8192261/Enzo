@@ -47,18 +47,25 @@
 8. **Delete forever (added Dec 2026):**
    - `DELETE /conversations/trash/{id}` deletes one chat in the trash for good (404 if it is not
      in the trash); `DELETE /conversations/trash` deletes every chat in it. Both answer
-     `{"chats": n}`. A chat that is not in the trash is never touched.
+     `{"chats": n}`. A chat that is not in the trash is never touched, nor one that got there after the press, while
+     a helper's last step was still running.
    - What goes: the chat's messages, steps, approvals, summaries and search rows (the foreign
      keys cascade), its long texts on disk (`context/<chat id>/`), the pictures no other chat
      shows (a picture that a scheduled task, a memory or anything else that stays names is kept),
      and the prompt of any picture Enzo made for it (the picture goes too, unless another chat
      shows it). Temporary chats now take that prompt and picture with them too.
+   - The work only that chat started goes too (Atishay, 2026-12-23: "wipe that too"): its
+     helpers, the helpers they asked in turn, and their own working chats (with what those
+     held, the same way), and the workflow runs started from it, with their steps. A helper or
+     run still at work stops first: nothing new starts in its chat, and a step it already began
+     (an allowed action) finishes. The delete waits up to 20 seconds for that; past that it
+     answers 409, deletes nothing, and a later delete finishes the job.
    - What stays: what Enzo made from the chat. That is memories, people, goals, scheduled
-     tasks, watches, helper tasks (their brief, the user's request and the report, and the
-     helper's own working chat), workflow runs (inputs and result), ideas, tracked items, Home
-     panels, Library text, privacy rules said in it that hold for every chat, the spending
-     ledger (with a model call's error text) and every file in the Enzo folder. They lose their
-     link to the chat.
+     tasks, watches, ideas, tracked items, Home panels, Library text, privacy rules said in it
+     that hold for every chat, the spending ledger (with a model call's error text) and every
+     file in the Enzo folder. They lose their link to the chat. So do a workflow run a
+     scheduled task started and a helper another chat still asks for. A Library file a helper
+     made stays too, but not the helper: keeping it kept every word of its chat.
    - Outside Enzo's reach: a backup made earlier still holds the chat, and Postgres keeps
      deleted rows on disk until it reuses the space (a `VACUUM FULL` rewrites the tables).
    - The database work is one transaction, and it also lists what is left on disk (table
